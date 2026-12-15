@@ -1,6 +1,7 @@
 import { addDaysToDateString, getCageCheckStatus, toLocalDateString } from '../../../shared/src/index.js';
 import { escapeHtml, formatIsoShort, formatTimeClock } from '../utils/dom.js';
 import { iconHtml } from '../components/Icons.js';
+import { renderModalShell } from '../components/Modal.js';
 
 export function computeCountdownInfo(step, nowMs = Date.now()) {
   const durationSec = Math.max(60, Number(step.durationMinutes || 30) * 60);
@@ -21,6 +22,7 @@ export function computeCountdownInfo(step, nowMs = Date.now()) {
 
 export function renderTodayTab(state) {
   const today = toLocalDateString(new Date());
+  const selectedDate = state.todaySelectedDate || today;
   const allSteps = [];
   for (const sched of state.schedules) {
     for (const step of sched.steps || []) {
@@ -148,17 +150,22 @@ export function renderTodayTab(state) {
           <div>
             <div class="lab-eyebrow">当前无进行中计时 · 下一待办步骤</div>
             <h2 class="lab-title-lg">${escapeHtml(step.title)}</h2>
-            <p class="lab-help-text">所属排期：${escapeHtml(schedule.title)} · 计划耗时 ${step.durationMinutes} 分钟</p>
+            <p class="lab-help-text">所属排期：${escapeHtml(schedule.title)} · ${escapeHtml(step.scheduledDate)} ${escapeHtml(step.scheduledTime)} · 计划耗时 ${step.durationMinutes} 分钟</p>
           </div>
-          <button
-            type="button"
-            class="lab-btn lab-btn--primary lab-btn--glove"
-            data-action="start-step"
-            data-schedule-id="${escapeHtml(schedule.scheduleId)}"
-            data-step-id="${escapeHtml(step.stepId)}"
-          >
-            开始此步骤计时
-          </button>
+          <div class="lab-btn-row lab-wrap">
+            <button
+              type="button"
+              class="lab-btn lab-btn--primary lab-btn--glove"
+              data-action="start-step"
+              data-schedule-id="${escapeHtml(schedule.scheduleId)}"
+              data-step-id="${escapeHtml(step.stepId)}"
+            >
+              开始此步骤计时
+            </button>
+            <button type="button" class="lab-btn lab-btn--secondary" data-action="open-new-schedule-modal">
+              ${iconHtml('plus', 'w-4 h-4')} 新建日程 / 步骤
+            </button>
+          </div>
         </div>
       </section>
     `;
@@ -167,11 +174,16 @@ export function renderTodayTab(state) {
       <section class="lab-card">
         <div class="lab-row-between lab-wrap">
           <div>
-            <div class="lab-eyebrow">当前实验台空闲</div>
-            <h2 class="lab-title-md">当前排期步骤已全部完成</h2>
-            <p class="lab-help-text">可前往「样本与工具库 → SOP 模板」一键套用新流程排期。</p>
+            <div class="lab-eyebrow">${allSteps.length === 0 ? '工作台就绪' : '当前实验台空闲'}</div>
+            <h2 class="lab-title-md">${allSteps.length === 0 ? '暂无实验排期与步骤' : '当前排期步骤已全部完成'}</h2>
+            <p class="lab-help-text">点击「+ 新建日程 / 步骤」自建任务并启动步骤计时器，或前往「样本库 → SOP 模板」创建并套用周期流程。</p>
           </div>
-          <button type="button" class="lab-btn lab-btn--secondary" data-action="go-sop-tab">套用 SOP 模板</button>
+          <div class="lab-btn-row lab-wrap">
+            <button type="button" class="lab-btn lab-btn--primary lab-btn--glove" data-action="open-new-schedule-modal">
+              ${iconHtml('plus', 'w-4 h-4')} 新建日程 / 步骤
+            </button>
+            <button type="button" class="lab-btn lab-btn--secondary" data-action="go-sop-tab">SOP 模板库</button>
+          </div>
         </div>
       </section>
     `;
@@ -242,7 +254,7 @@ export function renderTodayTab(state) {
   const samplePullMap = new Map();
   for (const { step } of allSteps) {
     if (step.status === 'completed' || step.status === 'skipped') continue;
-    if (step.status !== 'in_progress' && step.scheduledDate !== today) continue;
+    if (step.status !== 'in_progress' && step.scheduledDate !== selectedDate) continue;
     for (const s of step.linkedSamples || []) {
       const key = `${s.boxId}::${s.coord}`;
       if (!samplePullMap.has(key)) {
@@ -311,7 +323,7 @@ export function renderTodayTab(state) {
             `
           )
           .join('')
-      : `<div class="lab-empty-inline">今日暂无关联的 -80℃ 冻存出库任务</div>`;
+      : `<div class="lab-empty-inline">该日期暂无关联的 -80℃ 冻存出库任务</div>`;
 
   // 3. Weekly Progress Strip (7-day window starting yesterday)
   const yesterday = addDaysToDateString(today, -1);
@@ -328,13 +340,95 @@ export function renderTodayTab(state) {
       shortLabel: `${m}/${d}`,
       weekday: `周${weekdayNames[dt.getDay()]}`,
       isToday: dStr === today,
+      isSelected: dStr === selectedDate,
       total: daySteps.length,
       done: doneCount,
       steps: daySteps
     });
   }
 
-  const todaySteps = allSteps.filter((e) => e.step.scheduledDate === today);
+  const selectedDateSteps = allSteps
+    .filter((e) => e.step.scheduledDate === selectedDate)
+    .sort((a, b) => (a.step.scheduledTime || '').localeCompare(b.step.scheduledTime || ''));
+
+  const schedulesManageHtml =
+    state.schedules.length > 0
+      ? state.schedules
+          .map((sched) => {
+            const steps = sched.steps || [];
+            return `
+              <article class="lab-schedule-card">
+                <div class="lab-row-between lab-wrap">
+                  <div>
+                    <div class="lab-text-strong">${escapeHtml(sched.title)}</div>
+                    <div class="lab-text-xs lab-text-muted">起始 ${escapeHtml(sched.startDate)} · 共 ${steps.length} 个步骤</div>
+                  </div>
+                  <div class="lab-btn-row-tight">
+                    <button
+                      type="button"
+                      class="lab-btn lab-btn--secondary lab-btn--sm"
+                      data-action="open-new-schedule-modal"
+                      data-schedule-id="${escapeHtml(sched.scheduleId)}"
+                    >
+                      ${iconHtml('plus', 'w-3 h-3')} 加步骤
+                    </button>
+                    <button
+                      type="button"
+                      class="lab-btn lab-btn--danger-soft lab-btn--sm"
+                      data-action="confirm-delete"
+                      data-entity-type="schedules"
+                      data-entity-id="${escapeHtml(sched.scheduleId)}"
+                      data-label="排期「${escapeHtml(sched.title)}」"
+                    >
+                      删除排期
+                    </button>
+                  </div>
+                </div>
+                <div class="lab-stack-xs" style="margin-top: 8px;">
+                  ${steps
+                    .map(
+                      (st) => `
+                        <div class="lab-row-between lab-wrap" style="padding: 6px 8px; background: var(--lab-surface); border-radius: 8px; border: 1px solid var(--lab-border);">
+                          <div class="lab-row-inline lab-wrap">
+                            <span class="lab-mono lab-text-xs lab-text-muted">${escapeHtml(st.scheduledDate)} ${escapeHtml(st.scheduledTime)}</span>
+                            <span class="lab-text-sm lab-text-strong">${escapeHtml(st.title)}</span>
+                            <span class="lab-badge lab-badge--neutral">${st.durationMinutes} min</span>
+                            <span class="lab-badge ${st.status === 'completed' ? 'lab-badge--sage' : st.status === 'in_progress' ? 'lab-badge--amber' : 'lab-badge--neutral'}">
+                              ${st.status === 'completed' ? '已完成' : st.status === 'in_progress' ? '进行中' : '待执行'}
+                            </span>
+                          </div>
+                          <div class="lab-btn-row-tight">
+                            <button
+                              type="button"
+                              class="lab-btn lab-btn--ghost lab-btn--sm"
+                              data-action="open-edit-step-modal"
+                              data-schedule-id="${escapeHtml(sched.scheduleId)}"
+                              data-step-id="${escapeHtml(st.stepId)}"
+                            >
+                              编辑
+                            </button>
+                            <button
+                              type="button"
+                              class="lab-btn lab-btn--ghost lab-btn--sm"
+                              data-action="confirm-delete"
+                              data-entity-type="schedule_step"
+                              data-parent-id="${escapeHtml(sched.scheduleId)}"
+                              data-entity-id="${escapeHtml(st.stepId)}"
+                              data-label="步骤「${escapeHtml(st.title)}」"
+                            >
+                              删除
+                            </button>
+                          </div>
+                        </div>
+                      `
+                    )
+                    .join('')}
+                </div>
+              </article>
+            `;
+          })
+          .join('')
+      : `<div class="lab-empty-inline">暂无排期记录，点击右上方「+ 新建日程 / 步骤」开始创建。</div>`;
 
   return `
     <div class="lab-stack-lg">
@@ -357,7 +451,7 @@ export function renderTodayTab(state) {
         <section class="lab-card">
           <div class="lab-card-subhead">
             <div>
-              <h3 class="lab-title-md">今日 -80℃ 取样清单</h3>
+              <h3 class="lab-title-md">${selectedDate === today ? '今日' : escapeHtml(selectedDate)} -80℃ 取样清单</h3>
               <p class="lab-help-text">点击任意坐标直接跳转至冻存盒并高亮格子</p>
             </div>
             <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="switch-tab" data-tab="biobank">
@@ -371,12 +465,12 @@ export function renderTodayTab(state) {
       <section class="lab-card">
         <div class="lab-card-subhead lab-wrap">
           <div>
-            <h3 class="lab-title-md">本周实验进度条与今日待办</h3>
-            <p class="lab-help-text">轻量跨天排期概览 · 支持一键勾选完成</p>
+            <h3 class="lab-title-md">本周实验进度条与单日待办</h3>
+            <p class="lab-help-text">点击下方日期格切换查看 · 支持一键勾选完成、编辑或新建步骤</p>
           </div>
-          <span class="lab-badge lab-badge--neutral" title="Google Calendar 同步接口将在 Phase 3/后续接入">
-            Google Calendar 同步占位：未配置
-          </span>
+          <button type="button" class="lab-btn lab-btn--primary lab-btn--sm" data-action="open-new-schedule-modal">
+            ${iconHtml('plus', 'w-3 h-3')} 新建日程 / 步骤
+          </button>
         </div>
 
         <div class="lab-week-strip">
@@ -384,7 +478,12 @@ export function renderTodayTab(state) {
             .map((day) => {
               const pct = day.total > 0 ? Math.round((day.done / day.total) * 100) : 0;
               return `
-                <div class="lab-week-day ${day.isToday ? 'is-today' : ''}">
+                <button
+                  type="button"
+                  class="lab-week-day ${day.isToday ? 'is-today' : ''} ${day.isSelected ? 'is-selected' : ''}"
+                  data-action="select-today-date"
+                  data-date="${escapeHtml(day.date)}"
+                >
                   <div class="lab-row-between">
                     <span class="lab-week-name">${day.isToday ? '今天' : day.weekday}</span>
                     <span class="lab-mono lab-text-xs">${day.shortLabel}</span>
@@ -395,17 +494,17 @@ export function renderTodayTab(state) {
                   <div class="lab-text-xs lab-text-muted">
                     ${day.total > 0 ? `${day.done}/${day.total} 步` : '无排期'}
                   </div>
-                </div>
+                </button>
               `;
             })
             .join('')}
         </div>
 
         <div class="lab-stack-xs" style="margin-top: 14px;">
-          <div class="lab-label-sm">今日待办步骤 (${todaySteps.length})</div>
+          <div class="lab-label-sm">${selectedDate === today ? '今日' : escapeHtml(selectedDate)} 待办步骤 (${selectedDateSteps.length})</div>
           ${
-            todaySteps.length > 0
-              ? todaySteps
+            selectedDateSteps.length > 0
+              ? selectedDateSteps
                   .map(({ schedule, step }) => {
                     const isDone = step.status === 'completed';
                     const isLive = step.status === 'in_progress';
@@ -427,7 +526,7 @@ export function renderTodayTab(state) {
                             ${escapeHtml(step.scheduledTime)} · 预计 ${step.durationMinutes} min · ${escapeHtml(schedule.title)}
                           </div>
                         </div>
-                        <div class="lab-todo-actions">
+                        <div class="lab-todo-actions lab-btn-row-tight lab-wrap">
                           ${
                             isLive
                               ? `<span class="lab-badge lab-badge--sage">进行中</span>`
@@ -441,15 +540,243 @@ export function renderTodayTab(state) {
                                   >开始计时</button>`
                                 : `<span class="lab-badge lab-badge--neutral">已完成</span>`
                           }
+                          <button
+                            type="button"
+                            class="lab-btn lab-btn--ghost lab-btn--sm"
+                            data-action="open-edit-step-modal"
+                            data-schedule-id="${escapeHtml(schedule.scheduleId)}"
+                            data-step-id="${escapeHtml(step.stepId)}"
+                          >编辑</button>
+                          <button
+                            type="button"
+                            class="lab-btn lab-btn--ghost lab-btn--sm"
+                            data-action="confirm-delete"
+                            data-entity-type="schedule_step"
+                            data-parent-id="${escapeHtml(schedule.scheduleId)}"
+                            data-entity-id="${escapeHtml(step.stepId)}"
+                            data-label="步骤「${escapeHtml(step.title)}」"
+                          >删除</button>
                         </div>
                       </div>
                     `;
                   })
                   .join('')
-              : `<div class="lab-empty-inline">今日排期中暂无待办步骤</div>`
+              : `<div class="lab-empty-inline">${escapeHtml(selectedDate)} 暂无待办步骤</div>`
           }
+        </div>
+      </section>
+
+      <section class="lab-card">
+        <div class="lab-card-subhead lab-wrap">
+          <div>
+            <h3 class="lab-title-md">全部排期与步骤管理 (${state.schedules.length})</h3>
+            <p class="lab-help-text">集中查看所有日期的排期计划，支持向已有排期追加步骤或删除。</p>
+          </div>
+          <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="open-new-schedule-modal">
+            ${iconHtml('plus', 'w-3 h-3')} 新建排期
+          </button>
+        </div>
+        <div class="lab-stack-sm">
+          ${schedulesManageHtml}
         </div>
       </section>
     </div>
   `;
 }
+
+function renderLinkedResourcesPickers(state, { linkedCohortId = '', linkedCageIds = [], linkedSamples = [] } = {}) {
+  const allCages = [];
+  for (const c of state.cohorts) {
+    for (const cg of c.cages || []) {
+      allCages.push({ cohortId: c.cohortId, cohortName: c.name, ...cg });
+    }
+  }
+  const allSamples = [];
+  for (const box of state.biobank) {
+    for (const slot of Object.values(box.slots || {})) {
+      if (slot.status !== 'used') {
+        allSamples.push({ boxId: box.boxId, boxName: box.name, coord: slot.coord, label: slot.label });
+      }
+    }
+  }
+  const selectedSampleKeys = new Set(linkedSamples.map((s) => `${s.boxId}::${s.coord}`));
+
+  return `
+    ${
+      state.cohorts.length > 0
+        ? `<div class="lab-inset-box lab-stack-xs">
+            <label class="lab-field">
+              <span class="lab-label-sm">关联动物批次（可选）</span>
+              <select name="linkedCohortId" class="lab-input lab-input--sm">
+                <option value="">不关联批次</option>
+                ${state.cohorts
+                  .map(
+                    (c) =>
+                      `<option value="${escapeHtml(c.cohortId)}" ${linkedCohortId === c.cohortId ? 'selected' : ''}>${escapeHtml(c.name)}</option>`
+                  )
+                  .join('')}
+              </select>
+            </label>
+            ${
+              allCages.length > 0
+                ? `<div>
+                    <div class="lab-text-xs lab-text-muted" style="margin-bottom: 4px;">关联笼位（可多选）：</div>
+                    <div class="lab-check-chip-grid">
+                      ${allCages
+                        .map(
+                          (cg) => `
+                            <label class="lab-row-inline lab-text-xs">
+                              <input type="checkbox" name="linkedCageIds" value="${escapeHtml(cg.cageId)}" ${linkedCageIds.includes(cg.cageId) ? 'checked' : ''} />
+                              <span>${escapeHtml(cg.cageId)} (${escapeHtml(cg.cohortName)})</span>
+                            </label>
+                          `
+                        )
+                        .join('')}
+                    </div>
+                  </div>`
+                : ''
+            }
+          </div>`
+        : ''
+    }
+    ${
+      allSamples.length > 0
+        ? `<details class="lab-inset-box">
+            <summary class="lab-label-sm" style="cursor: pointer;">关联 -80℃ 冻存管（可选，已存 ${allSamples.length} 管）</summary>
+            <div class="lab-check-chip-grid" style="margin-top: 8px; max-height: 140px; overflow-y: auto;">
+              ${allSamples
+                .map((s) => {
+                  const val = `${s.boxId}::${s.coord}::${s.label}`;
+                  const checked = selectedSampleKeys.has(`${s.boxId}::${s.coord}`);
+                  return `
+                    <label class="lab-row-inline lab-text-xs">
+                      <input type="checkbox" name="linkedSampleKeys" value="${escapeHtml(val)}" ${checked ? 'checked' : ''} />
+                      <span>${escapeHtml(s.boxName)} ${escapeHtml(s.coord)} · ${escapeHtml(s.label)}</span>
+                    </label>
+                  `;
+                })
+                .join('')}
+            </div>
+          </details>`
+        : ''
+    }
+  `;
+}
+
+export function renderTodayModal(state) {
+  const modal = state.modal;
+  if (!modal) return '';
+
+  if (modal.type === 'new-schedule') {
+    const today = toLocalDateString(new Date());
+    const defaultDate = state.todaySelectedDate || today;
+    const preScheduleId = modal.scheduleId || '';
+    const hasSchedules = state.schedules.length > 0;
+    return renderModalShell({
+      title: preScheduleId ? '向现有排期添加实验步骤' : '新建实验日程 / 步骤',
+      subtitle: '自建带日期、时间与倒计时的实验步骤，可关联动物笼位与冻存管',
+      bodyHtml: `
+        <form id="new-schedule-form" data-form="new-schedule" class="lab-stack-md">
+          ${
+            hasSchedules
+              ? `<div class="lab-grid-2">
+                  <label class="lab-field">
+                    <span class="lab-label-sm">所属排期 *</span>
+                    <select name="mode" class="lab-input" data-action="schedule-mode-toggle">
+                      <option value="new" ${!preScheduleId ? 'selected' : ''}>新建独立排期</option>
+                      <option value="existing" ${preScheduleId ? 'selected' : ''}>追加到已有排期</option>
+                    </select>
+                  </label>
+                  <label class="lab-field">
+                    <span class="lab-label-sm">选择已有排期（追加时有效）</span>
+                    <select name="existingScheduleId" class="lab-input">
+                      ${state.schedules
+                        .map(
+                          (s) =>
+                            `<option value="${escapeHtml(s.scheduleId)}" ${preScheduleId === s.scheduleId ? 'selected' : ''}>${escapeHtml(s.title)}</option>`
+                        )
+                        .join('')}
+                    </select>
+                  </label>
+                </div>`
+              : `<input type="hidden" name="mode" value="new" />`
+          }
+
+          <label class="lab-field">
+            <span class="lab-label-sm">排期标题（新建时生效，留空则自动使用步骤名）</span>
+            <input type="text" name="scheduleTitle" class="lab-input" placeholder="如：CRISPR sgRNA 细胞转染" />
+          </label>
+
+          <label class="lab-field">
+            <span class="lab-label-sm">步骤名称 *</span>
+            <input type="text" name="stepTitle" class="lab-input" placeholder="如：配置 Lipofectamine 转染复合物并孵育" required />
+          </label>
+
+          <div class="lab-grid-3">
+            <label class="lab-field">
+              <span class="lab-label-sm">计划日期 *</span>
+              <input type="date" name="scheduledDate" class="lab-input" value="${escapeHtml(defaultDate)}" required />
+            </label>
+            <label class="lab-field">
+              <span class="lab-label-sm">计划时间 *</span>
+              <input type="time" name="scheduledTime" class="lab-input lab-mono" value="09:00" required />
+            </label>
+            <label class="lab-field">
+              <span class="lab-label-sm">计时时长 (分钟) *</span>
+              <input type="number" name="durationMinutes" class="lab-input lab-mono" min="1" max="1440" value="30" required />
+            </label>
+          </div>
+
+          ${renderLinkedResourcesPickers(state)}
+        </form>
+      `,
+      footerHtml: `
+        <button type="button" class="lab-btn lab-btn--secondary" data-action="close-modal">取消</button>
+        <button type="submit" form="new-schedule-form" class="lab-btn lab-btn--primary">保存并加入日程</button>
+      `
+    });
+  }
+
+  if (modal.type === 'edit-step') {
+    const sched = state.schedules.find((s) => s.scheduleId === modal.scheduleId);
+    const step = sched?.steps?.find((st) => st.stepId === modal.stepId);
+    if (!sched || !step) return '';
+    return renderModalShell({
+      title: `编辑实验步骤 · ${sched.title}`,
+      bodyHtml: `
+        <form id="edit-step-form" data-form="edit-step" data-schedule-id="${escapeHtml(sched.scheduleId)}" data-step-id="${escapeHtml(step.stepId)}" class="lab-stack-md">
+          <label class="lab-field">
+            <span class="lab-label-sm">步骤名称 *</span>
+            <input type="text" name="title" class="lab-input" value="${escapeHtml(step.title)}" required />
+          </label>
+          <div class="lab-grid-3">
+            <label class="lab-field">
+              <span class="lab-label-sm">计划日期 *</span>
+              <input type="date" name="scheduledDate" class="lab-input" value="${escapeHtml(step.scheduledDate)}" required />
+            </label>
+            <label class="lab-field">
+              <span class="lab-label-sm">计划时间 *</span>
+              <input type="time" name="scheduledTime" class="lab-input lab-mono" value="${escapeHtml(step.scheduledTime || '09:00')}" required />
+            </label>
+            <label class="lab-field">
+              <span class="lab-label-sm">计时时长 (分钟) *</span>
+              <input type="number" name="durationMinutes" class="lab-input lab-mono" min="1" max="1440" value="${step.durationMinutes || 30}" required />
+            </label>
+          </div>
+          ${renderLinkedResourcesPickers(state, {
+            linkedCohortId: step.linkedCohortId || '',
+            linkedCageIds: step.linkedCageIds || [],
+            linkedSamples: step.linkedSamples || []
+          })}
+        </form>
+      `,
+      footerHtml: `
+        <button type="button" class="lab-btn lab-btn--secondary" data-action="close-modal">取消</button>
+        <button type="submit" form="edit-step-form" class="lab-btn lab-btn--primary">保存修改</button>
+      `
+    });
+  }
+
+  return '';
+}
+

@@ -1,5 +1,3 @@
-import { createDemoDataset } from '../../../shared/src/index.js';
-
 export const COLLECTIONS = [
   'cohorts',
   'biobank',
@@ -7,6 +5,7 @@ export const COLLECTIONS = [
   'templates',
   'schedules',
   'recipes',
+  'dilutions',
   'audit_logs'
 ];
 
@@ -17,11 +16,12 @@ export const ID_FIELDS = {
   templates: 'templateId',
   schedules: 'scheduleId',
   recipes: 'recipeId',
+  dilutions: 'dilutionId',
   audit_logs: 'logId'
 };
 
 const DB_NAME = 'lab_assistant_mvp_v1';
-const DB_VERSION = 2; // v2 adds dedicated `media` Blob store
+const DB_VERSION = 3; // v3 adds dilutions collection
 const LS_KEY = 'lab_assistant_mvp_fallback_v1';
 
 function clone(obj) {
@@ -325,35 +325,5 @@ export class IndexedDbStorageAdapter {
         await this.put(c, item);
       }
     }
-    await this.put('meta', { key: 'seeded_v1', value: true, importedAt: new Date().toISOString() });
   }
-}
-
-export async function seedIfEmpty(adapter) {
-  const marker = await adapter.get('meta', 'seeded_v1');
-  if (marker && marker.value) {
-    const cohorts = await adapter.list('cohorts');
-    const biobank = await adapter.list('biobank');
-    if (cohorts.length > 0 || biobank.length > 0) {
-      return false;
-    }
-  }
-  await writeDemoDataset(adapter);
-  return true;
-}
-
-export async function resetToDemoData(adapter) {
-  await adapter.clearAll();
-  await writeDemoDataset(adapter);
-}
-
-async function writeDemoDataset(adapter) {
-  const demo = createDemoDataset(new Date());
-  for (const c of COLLECTIONS) {
-    const items = demo[c] || [];
-    for (const item of items) {
-      await adapter.put(c, item);
-    }
-  }
-  await adapter.put('meta', { key: 'seeded_v1', value: true, seededAt: new Date().toISOString() });
 }

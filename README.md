@@ -9,9 +9,9 @@
 ```text
 lab-assistant/
 ├── packages/
-│   ├── shared/        # 分片 Schema 严格校验、Master Mix/缓冲液换算、终点取材分配与演示数据
+│   ├── shared/        # 分片 Schema 严格校验、Master Mix/缓冲液/微量稀释换算与终点取材分配
 │   ├── gelnote-core/  # 从 GelNote (shi-yo) 提炼并 100× 性能优化的纯粹胶图与条带算法库
-│   ├── web/           # 零构建离线 PWA（IndexedDB v2 / 桌面与安卓原生适配层 / 4 大工作台 Tab）
+│   ├── web/           # 零构建离线 PWA（IndexedDB v3 / 零内置演示数据 / 完整自录入与删除 / 4 大工作台 Tab）
 │   └── mcp-server/    # 零外部依赖 Node 22 stdio MCP Server + 写前快照审计 + CLI 回滚工具
 ├── apps/
 │   ├── desktop/       # Windows (.exe/.msi) & macOS (.dmg) Tauri v2 桌面端壳（直读本地分片目录 + MCP 共用）
@@ -38,7 +38,7 @@ lab-assistant/
 3. **两阶段缓存管线 (`GelImagePipeline`)**：几何变换（旋转 / 镜像 / 裁边）与像素调色解耦缓存；仅调节亮度、对比度、反相等参数时零成本复用几何缓存。
 4. **可分离 $O(N)$ 盒式滤波 (`boxBlurFloat32` / `boxBlurRgba`)**：替代四层嵌套邻域循环，复用同一基础模糊实现背景均衡化、去噪与锐化。
 5. **修复导出可见性 Bug 与代码去重**：导出渲染严格遵循 `marker.visible`、`marker.nameVisible`、`band.labelVisible`；统一 `luminanceAt`、距离计算与文字避让算法至 `packages/gelnote-core`。
-6. **媒体仓与 JSON 解耦**：IndexedDB 升级为 **v2**，增加独立 `media` 对象仓存储凝胶原图 `Blob`；`assays/*.json` 仅存 `mediaId`、SHA-256 与轻量 `gelnote-result` sidecar，避免大图片 Base64 重复落盘与同步阻塞。
+6. **媒体仓与 JSON 解耦**：IndexedDB 升级为 **v3**，增加独立 `media` 对象仓存储凝胶原图 `Blob` 及 `dilutions` 分片仓；`assays/*.json` 仅存 `mediaId`、SHA-256 与轻量 `gelnote-result` sidecar，避免大图片 Base64 重复落盘与同步阻塞，且启动时默认零示例数据。
 
 ---
 
@@ -70,7 +70,7 @@ npm run build:standalone
 4. 复制生成的 Client ID，填入页面右上角 **设置 ⚙️ → Google Drive Client ID** 输入框（或在部署注入 `window.__LAB_CONFIG__ = { googleClientId: "..." }` / `VITE_GOOGLE_CLIENT_ID`），点击「连接并授权 Google Drive」。
 
 ### 同步与安全边界
-- **5 秒防抖推送**：本地写入后 5 秒防抖合并推送至网盘 `/LabAssistant/{cohorts,biobank,assays,templates,schedules,recipes,audit_logs}/`。
+- **5 秒防抖推送**：本地写入后 5 秒防抖合并推送至网盘 `/LabAssistant/{cohorts,biobank,assays,templates,schedules,recipes,dilutions,audit_logs}/`。
 - **并发冲突保护**：上传前比对远端 `modifiedTime`，一旦检测到多端并发修改，**严禁静默覆盖**，自动另存为 `*_conflict_{deviceId}.json` 并提示人工合并。
 - **胶图原图隐私边界**：电泳原始大图默认**仅存本地 IndexedDB `media` 仓**，绝不自动外传；仅当你在 Tab 3「真实胶图标注」侧栏显式勾选 **「允许同步此胶图原图至云盘 `/LabAssistant/media/`」** 后，才会推送原图。
 
@@ -103,7 +103,7 @@ npm run build:standalone
 | 类别 | 工具名称 | 说明 |
 | :--- | :--- | :--- |
 | 只读 | `list_entities` / `get_entity` / `search_samples` | 按分片集合、ID 或冻存盒坐标/小鼠/组织检索 |
-| 写入 | `upsert_cohort` / `log_animal_measurements` / `batch_store_samples` / `create_assay` / `apply_sop_template` / `seed_demo_workspace` | 全部经过 Schema 严格校验；修改已有文件前**强制先写入完整 `beforeSnapshot` 到 `audit_logs/`** |
+| 写入 | `upsert_cohort` / `log_animal_measurements` / `batch_store_samples` / `create_assay` / `apply_sop_template` / `save_dilution` | 全部经过 Schema 严格校验；修改已有文件前**强制先写入完整 `beforeSnapshot` 到 `audit_logs/`** |
 | GelNote | `gelnote_list_marker_profiles` / `gelnote_inspect_image` / `gelnote_detect_lane` / `gelnote_record_result` | 支持零依赖 8-bit PNG 解码、保守条带匹配与基因型回写（绝不猜 `bp`、绝不往 JSON 内塞原图） |
 | 审计恢复 | `rollback_audit_log` | 根据审计日志恢复修改前完整旧快照 |
 

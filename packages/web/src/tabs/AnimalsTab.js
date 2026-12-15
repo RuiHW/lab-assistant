@@ -71,9 +71,9 @@ export function renderAnimalsTab(state) {
 
                 return `
                   <article class="lab-cage-card ${isHighlighted ? 'is-highlighted' : ''}" id="cage-${escapeHtml(cage.cageId)}">
-                    <div class="lab-cage-top">
+                    <div class="lab-cage-top lab-row-between lab-wrap">
                       <div>
-                        <div class="lab-row-inline">
+                        <div class="lab-row-inline lab-wrap">
                           <span class="lab-cage-id lab-mono">${escapeHtml(cage.cageId)}</span>
                           <span class="lab-text-strong">${escapeHtml(cage.label)}</span>
                           <span class="lab-badge lab-badge--neutral">${aliveCount}/${cageAnimals.length} 只在笼</span>
@@ -81,6 +81,24 @@ export function renderAnimalsTab(state) {
                         <div class="lab-text-xs lab-text-muted" style="margin-top: 2px;">
                           位置：${escapeHtml(cage.location || '未填写')} · 分组：${escapeHtml(cage.group || '默认')}
                         </div>
+                      </div>
+                      <div class="lab-btn-row-tight">
+                        <button
+                          type="button"
+                          class="lab-btn lab-btn--ghost lab-btn--sm"
+                          data-action="open-edit-cage-modal"
+                          data-cohort-id="${escapeHtml(cohort.cohortId)}"
+                          data-cage-id="${escapeHtml(cage.cageId)}"
+                        >编辑</button>
+                        <button
+                          type="button"
+                          class="lab-btn lab-btn--ghost lab-btn--sm"
+                          data-action="confirm-delete"
+                          data-entity-type="cages"
+                          data-parent-id="${escapeHtml(cohort.cohortId)}"
+                          data-entity-id="${escapeHtml(cage.cageId)}"
+                          data-label="笼位「${escapeHtml(cage.cageId)}」"
+                        >删除笼位</button>
                       </div>
                     </div>
 
@@ -183,21 +201,41 @@ export function renderAnimalsTab(state) {
         <section class="lab-card">
           <div class="lab-card-subhead lab-wrap">
             <div>
-              <div class="lab-row-inline">
+              <div class="lab-row-inline lab-wrap">
                 <h2 class="lab-title-md">${escapeHtml(cohort.name)}</h2>
                 <span class="lab-badge lab-badge--sage">${escapeHtml(cohort.strain)}</span>
               </div>
               <p class="lab-help-text">造模方式：${escapeHtml(cohort.modelingMethod)} · 起始日期 ${escapeHtml(cohort.startDate)}</p>
               ${cohort.notes ? `<p class="lab-text-xs lab-text-muted" style="margin-top: 2px;">${escapeHtml(cohort.notes)}</p>` : ''}
             </div>
-            <button
-              type="button"
-              class="lab-btn lab-btn--secondary lab-btn--sm"
-              data-action="open-add-cage-modal"
-              data-cohort-id="${escapeHtml(cohort.cohortId)}"
-            >
-              ${iconHtml('plus', 'w-4 h-4')} 新增笼位
-            </button>
+            <div class="lab-btn-row-tight lab-wrap">
+              <button
+                type="button"
+                class="lab-btn lab-btn--secondary lab-btn--sm"
+                data-action="open-add-cage-modal"
+                data-cohort-id="${escapeHtml(cohort.cohortId)}"
+              >
+                ${iconHtml('plus', 'w-4 h-4')} 新增笼位
+              </button>
+              <button
+                type="button"
+                class="lab-btn lab-btn--ghost lab-btn--sm"
+                data-action="open-edit-cohort-modal"
+                data-cohort-id="${escapeHtml(cohort.cohortId)}"
+              >
+                编辑批次
+              </button>
+              <button
+                type="button"
+                class="lab-btn lab-btn--danger-soft lab-btn--sm"
+                data-action="confirm-delete"
+                data-entity-type="cohorts"
+                data-entity-id="${escapeHtml(cohort.cohortId)}"
+                data-label="动物批次「${escapeHtml(cohort.name)}」"
+              >
+                删除批次
+              </button>
+            </div>
           </div>
 
           <div class="lab-stack-md">${cagesHtml}</div>
@@ -514,6 +552,77 @@ export function renderAnimalsModal(state) {
     });
   }
 
+  if (modal.type === 'edit-cohort') {
+    const cohort = state.cohorts.find((c) => c.cohortId === modal.cohortId);
+    if (!cohort) return '';
+    return renderModalShell({
+      title: `编辑动物批次 · ${cohort.name}`,
+      bodyHtml: `
+        <form id="edit-cohort-form" data-form="edit-cohort" data-cohort-id="${escapeHtml(cohort.cohortId)}" class="lab-stack-md">
+          <div class="lab-grid-2">
+            <label class="lab-field">
+              <span class="lab-label-sm">批次名称 *</span>
+              <input type="text" name="name" class="lab-input" value="${escapeHtml(cohort.name)}" required />
+            </label>
+            <label class="lab-field">
+              <span class="lab-label-sm">品系 *</span>
+              <input type="text" name="strain" class="lab-input" value="${escapeHtml(cohort.strain)}" required />
+            </label>
+          </div>
+          <div class="lab-grid-2">
+            <label class="lab-field">
+              <span class="lab-label-sm">造模方式 / 实验目的 *</span>
+              <input type="text" name="modelingMethod" class="lab-input" value="${escapeHtml(cohort.modelingMethod)}" required />
+            </label>
+            <label class="lab-field">
+              <span class="lab-label-sm">起始日期</span>
+              <input type="date" name="startDate" class="lab-input" value="${escapeHtml(cohort.startDate || '')}" />
+            </label>
+          </div>
+          <label class="lab-field">
+            <span class="lab-label-sm">备注</span>
+            <input type="text" name="notes" class="lab-input" value="${escapeHtml(cohort.notes || '')}" />
+          </label>
+        </form>
+      `,
+      footerHtml: `
+        <button type="button" class="lab-btn lab-btn--secondary" data-action="close-modal">取消</button>
+        <button type="submit" form="edit-cohort-form" class="lab-btn lab-btn--primary">保存修改</button>
+      `
+    });
+  }
+
+  if (modal.type === 'edit-cage') {
+    const cohort = state.cohorts.find((c) => c.cohortId === modal.cohortId);
+    const cage = cohort?.cages.find((cg) => cg.cageId === modal.cageId);
+    if (!cohort || !cage) return '';
+    return renderModalShell({
+      title: `编辑笼位信息 · ${cage.cageId}`,
+      bodyHtml: `
+        <form id="edit-cage-form" data-form="edit-cage" data-cohort-id="${escapeHtml(cohort.cohortId)}" data-cage-id="${escapeHtml(cage.cageId)}" class="lab-stack-md">
+          <label class="lab-field">
+            <span class="lab-label-sm">笼位名称 / 标签 *</span>
+            <input type="text" name="label" class="lab-input" value="${escapeHtml(cage.label)}" required />
+          </label>
+          <div class="lab-grid-2">
+            <label class="lab-field">
+              <span class="lab-label-sm">饲养位置</span>
+              <input type="text" name="location" class="lab-input" value="${escapeHtml(cage.location || '')}" />
+            </label>
+            <label class="lab-field">
+              <span class="lab-label-sm">分组标签</span>
+              <input type="text" name="group" class="lab-input" value="${escapeHtml(cage.group || '')}" />
+            </label>
+          </div>
+        </form>
+      `,
+      footerHtml: `
+        <button type="button" class="lab-btn lab-btn--secondary" data-action="close-modal">取消</button>
+        <button type="submit" form="edit-cage-form" class="lab-btn lab-btn--primary">保存笼位</button>
+      `
+    });
+  }
+
   if (modal.type === 'animal-detail') {
     const cohort = state.cohorts.find((c) => c.cohortId === modal.cohortId);
     const animal = cohort?.animals.find((a) => a.animalId === modal.animalId);
@@ -543,16 +652,56 @@ export function renderAnimalsModal(state) {
       subtitle: `${cohort.name} · 笼位 ${animal.cageId} · 耳标 ${animal.earTag}`,
       bodyHtml: `
         <div class="lab-stack-md">
-          <div class="lab-inset-box lab-row-between">
-            <div>
-              <div class="lab-label-sm">当前基因型</div>
-              <div style="margin-top: 4px;"><span class="lab-badge ${genotypeBadgeClass(animal.genotype)}">${escapeHtml(animal.genotype || '待鉴定')}</span></div>
+          <form id="edit-animal-form" data-form="edit-animal" data-cohort-id="${escapeHtml(cohort.cohortId)}" data-animal-id="${escapeHtml(animal.animalId)}" class="lab-inset-box lab-stack-sm">
+            <div class="lab-label-sm">编辑小鼠信息</div>
+            <div class="lab-grid-3">
+              <label class="lab-field">
+                <span class="lab-text-xs lab-text-muted">耳标号 *</span>
+                <input type="text" name="earTag" class="lab-input lab-input--sm" value="${escapeHtml(animal.earTag)}" required />
+              </label>
+              <label class="lab-field">
+                <span class="lab-text-xs lab-text-muted">性别</span>
+                <select name="sex" class="lab-input lab-input--sm">
+                  <option value="M" ${animal.sex === 'M' ? 'selected' : ''}>M (雄)</option>
+                  <option value="F" ${animal.sex === 'F' ? 'selected' : ''}>F (雌)</option>
+                </select>
+              </label>
+              <label class="lab-field">
+                <span class="lab-text-xs lab-text-muted">所在笼位</span>
+                <select name="cageId" class="lab-input lab-input--sm">
+                  ${(cohort.cages || [])
+                    .map(
+                      (cg) =>
+                        `<option value="${escapeHtml(cg.cageId)}" ${animal.cageId === cg.cageId ? 'selected' : ''}>${escapeHtml(cg.cageId)}</option>`
+                    )
+                    .join('')}
+                </select>
+              </label>
             </div>
-            <div>
-              <div class="lab-label-sm">分组与状态</div>
-              <div class="lab-text-sm" style="margin-top: 4px;">${escapeHtml(animal.group)} · ${animal.status === 'alive' ? '在笼' : escapeHtml(animal.status)}</div>
+            <div class="lab-grid-3">
+              <label class="lab-field">
+                <span class="lab-text-xs lab-text-muted">分组</span>
+                <input type="text" name="group" class="lab-input lab-input--sm" value="${escapeHtml(animal.group || '')}" />
+              </label>
+              <label class="lab-field">
+                <span class="lab-text-xs lab-text-muted">基因型</span>
+                <input type="text" name="genotype" class="lab-input lab-input--sm" value="${escapeHtml(animal.genotype || '待鉴定')}" />
+              </label>
+              <label class="lab-field">
+                <span class="lab-text-xs lab-text-muted">状态</span>
+                <select name="status" class="lab-input lab-input--sm">
+                  <option value="alive" ${animal.status === 'alive' ? 'selected' : ''}>在笼 (alive)</option>
+                  <option value="harvested" ${animal.status === 'harvested' ? 'selected' : ''}>已取材 (harvested)</option>
+                  <option value="euthanized" ${animal.status === 'euthanized' ? 'selected' : ''}>安乐死 (euthanized)</option>
+                  <option value="dead" ${animal.status === 'dead' ? 'selected' : ''}>自然死亡 (dead)</option>
+                </select>
+              </label>
             </div>
-          </div>
+            <label class="lab-field">
+              <span class="lab-text-xs lab-text-muted">备注</span>
+              <input type="text" name="notes" class="lab-input lab-input--sm" value="${escapeHtml(animal.notes || '')}" />
+            </label>
+          </form>
 
           <div class="lab-inset-box">
             <div class="lab-label-sm">关联 -80℃ 冻存样本 (${linkedSamples.length})</div>
@@ -594,7 +743,19 @@ export function renderAnimalsModal(state) {
           </div>
         </div>
       `,
-      footerHtml: `<button type="button" class="lab-btn lab-btn--secondary" data-action="close-modal">关闭</button>`
+      footerHtml: `
+        <button
+          type="button"
+          class="lab-btn lab-btn--danger-soft"
+          data-action="confirm-delete"
+          data-entity-type="animals"
+          data-parent-id="${escapeHtml(cohort.cohortId)}"
+          data-entity-id="${escapeHtml(animal.animalId)}"
+          data-label="小鼠「${escapeHtml(animal.animalId)}」"
+        >删除小鼠</button>
+        <button type="button" class="lab-btn lab-btn--secondary" data-action="close-modal">关闭</button>
+        <button type="submit" form="edit-animal-form" class="lab-btn lab-btn--primary">保存修改</button>
+      `
     });
   }
 

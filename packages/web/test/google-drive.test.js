@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { IndexedDbStorageAdapter, seedIfEmpty } from '../src/storage/adapter.js';
+import { IndexedDbStorageAdapter } from '../src/storage/adapter.js';
 import { DebouncedSyncManager, GoogleDriveAdapter } from '../src/storage/google-drive.js';
 
 function createMockDriveFetch() {
@@ -98,7 +98,32 @@ test('GoogleDriveAdapter creates /LabAssistant sharded folders, detects conflict
   const { fetchImpl, files } = createMockDriveFetch();
   const storage = new IndexedDbStorageAdapter();
   await storage.init();
-  await seedIfEmpty(storage);
+
+  await storage.put('cohorts', {
+    cohortId: 'cohort-drive-01',
+    name: 'Drive Sync Test',
+    strain: 'C57BL/6J',
+    modelingMethod: 'WT',
+    cages: [],
+    animals: []
+  });
+  await storage.put('dilutions', {
+    dilutionId: 'dil-drive-01',
+    title: 'sgRNA dilution -> 50 ng/µL',
+    targetConc: 50,
+    targetUnit: 'ng/µL',
+    items: [
+      {
+        name: 'sgRNA-1',
+        stockConc: 500,
+        stockUnit: 'ng/µL',
+        stockUl: 1,
+        diluentUl: 9,
+        finalUl: 10,
+        status: 'ok'
+      }
+    ]
+  });
 
   const drive = new GoogleDriveAdapter({
     clientId: 'test-client-id.apps.googleusercontent.com',
@@ -118,10 +143,11 @@ test('GoogleDriveAdapter creates /LabAssistant sharded folders, detects conflict
   const c0 = cohorts[0];
   mgr.markDirty('cohorts', c0.cohortId);
   mgr.markDirty('cohorts', c0.cohortId); // coalesced into 1 pending item
-  assert.equal(mgr.getStatus().pendingCount, 1);
+  mgr.markDirty('dilutions', 'dil-drive-01');
+  assert.equal(mgr.getStatus().pendingCount, 2);
 
   const res1 = await mgr.flush();
-  assert.equal(res1.pushed, 1);
+  assert.equal(res1.pushed, 2);
   assert.equal(res1.conflicts.length, 0);
 
   const folderNames = Array.from(files.values())
@@ -129,6 +155,7 @@ test('GoogleDriveAdapter creates /LabAssistant sharded folders, detects conflict
     .map((f) => f.name);
   assert.ok(folderNames.includes('LabAssistant'));
   assert.ok(folderNames.includes('cohorts'));
+  assert.ok(folderNames.includes('dilutions'));
   assert.ok(folderNames.includes('media'));
 
   // 2. Simulate concurrent remote edit on Drive (different modifiedTime!) -> creates *_conflict_macbook-01.json

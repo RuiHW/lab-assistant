@@ -1,5 +1,8 @@
 import {
+  MOLECULE_PRESETS,
+  formatDilutionCsv,
   getCageCheckStatus,
+  parseDilutionPasteText,
   toLocalDateString,
   validateGridDimensions
 } from '../../shared/src/index.js';
@@ -19,7 +22,7 @@ import { iconHtml } from './components/Icons.js';
 import { renderModalShell } from './components/Modal.js';
 import {
   applyGelGeometryOp,
-  createSyntheticGelMediaRecord,
+  clearGelRuntime,
   decodeImageFileToRecord,
   getGelRuntime,
   handleAddBandOnMarker,
@@ -30,8 +33,9 @@ import {
   triggerAnnotatedPngExport,
   triggerAutoLayout
 } from './components/GelAnnotator.js';
+import { refreshDilutionResultsDom } from './components/DilutionCalculator.js';
 import { renderSettingsModal } from './components/SettingsModal.js';
-import { computeCountdownInfo, renderTodayTab } from './tabs/TodayTab.js';
+import { computeCountdownInfo, renderTodayModal, renderTodayTab } from './tabs/TodayTab.js';
 import { renderAnimalsModal, renderAnimalsTab } from './tabs/AnimalsTab.js';
 import { renderMolecularModal, renderMolecularTab } from './tabs/MolecularTab.js';
 import { renderBiobankModal, renderBiobankTab } from './tabs/BiobankTab.js';
@@ -58,6 +62,42 @@ function countDueCages(state) {
 function renderActiveModal(state) {
   if (!state.modal) return '';
   if (state.modal.type === 'settings') return renderSettingsModal(state);
+  if (state.modal.type === 'confirm-clear-all') {
+    return renderModalShell({
+      title: '确认清空全部本地数据',
+      subtitle: '此操作将永久删除当前设备上的全部实验数据与凝胶原图（不含已同步云端数据），建议先导出 JSON 备份。',
+      size: 'sm',
+      bodyHtml: `
+        <div class="lab-tip-callout">
+          <div class="lab-tip-icon">${iconHtml('alert', 'w-5 h-5')}</div>
+          <div>
+            <div class="lab-tip-title">高风险不可逆操作</div>
+            <div class="lab-tip-body">确认清空动物批次、冻存盒、孔板、胶图、SOP、配方、稀释记录及审计日志吗？</div>
+          </div>
+        </div>
+      `,
+      footerHtml: `
+        <button type="button" class="lab-btn lab-btn--secondary" data-action="close-modal">取消</button>
+        <button type="button" class="lab-btn lab-btn--danger-soft" data-action="confirm-clear-all-submit">确认全部清空</button>
+      `
+    });
+  }
+  if (state.modal.type === 'confirm-delete') {
+    return renderModalShell({
+      title: '确认删除',
+      subtitle: '删除后本地记录无法撤销（若之前已使用 MCP 快照，审计日志仍会保留）',
+      size: 'sm',
+      bodyHtml: `
+        <div class="lab-inset-box">
+          <p class="lab-text-sm" style="margin: 0;">确定要删除 <strong>${escapeHtml(state.modal.label || '所选条目')}</strong> 吗？</p>
+        </div>
+      `,
+      footerHtml: `
+        <button type="button" class="lab-btn lab-btn--secondary" data-action="close-modal">取消</button>
+        <button type="button" class="lab-btn lab-btn--danger-soft" data-action="confirm-delete-submit">确认删除</button>
+      `
+    });
+  }
   if (state.modal.type === 'gelnote-add-text') {
     const pt = state.modal.point || { x: 0, y: 0 };
     return renderModalShell({
@@ -79,6 +119,7 @@ function renderActiveModal(state) {
     });
   }
   return (
+    renderTodayModal(state) ||
     renderAnimalsModal(state) ||
     renderMolecularModal(state) ||
     renderBiobankModal(state) ||
@@ -92,7 +133,7 @@ function renderAppShell(state) {
       <div class="lab-app">
         <div class="lab-main" style="text-align: center; padding-top: 80px;">
           <div class="lab-title-md">正在加载个人湿实验工作台…</div>
-          <p class="lab-help-text">初始化本地离线存储与演示数据</p>
+          <p class="lab-help-text">初始化本地离线存储…</p>
         </div>
       </div>
     `;
@@ -574,6 +615,23 @@ export function mountLabApp(rootEl) {
         break;
 
       // Tab 1: Today
+      case 'select-today-date':
+        store.setState({ todaySelectedDate: actionEl.dataset.date || null });
+        break;
+      case 'open-new-schedule-modal':
+        store.setState({
+          modal: { type: 'new-schedule', scheduleId: actionEl.dataset.scheduleId || '' }
+        });
+        break;
+      case 'open-edit-step-modal':
+        store.setState({
+          modal: {
+            type: 'edit-step',
+            scheduleId: actionEl.dataset.scheduleId,
+            stepId: actionEl.dataset.stepId
+          }
+        });
+        break;
       case 'restart-step-timer':
         await store.restartStepTimer(actionEl.dataset.scheduleId, actionEl.dataset.stepId);
         break;
@@ -612,8 +670,16 @@ export function mountLabApp(rootEl) {
       case 'open-new-cohort-modal':
         store.setState({ modal: { type: 'new-cohort' } });
         break;
+      case 'open-edit-cohort-modal':
+        store.setState({ modal: { type: 'edit-cohort', cohortId: actionEl.dataset.cohortId } });
+        break;
       case 'open-add-cage-modal':
         store.setState({ modal: { type: 'add-cage', cohortId: actionEl.dataset.cohortId } });
+        break;
+      case 'open-edit-cage-modal':
+        store.setState({
+          modal: { type: 'edit-cage', cohortId: actionEl.dataset.cohortId, cageId: actionEl.dataset.cageId }
+        });
         break;
       case 'open-add-animal-modal':
         store.setState({
@@ -628,6 +694,13 @@ export function mountLabApp(rootEl) {
       case 'open-harvest-modal': {
         const firstCohort = store.state.cohorts[0];
         const firstBox = store.state.biobank[0];
+        if (!firstCohort || !firstBox) {
+          store.toast(
+            !firstCohort ? '请先在动物页新建至少 1 个动物批次' : '请先在样本库新建至少 1 个冻存盒',
+            'info'
+          );
+          break;
+        }
         const defaultAlive = (firstCohort?.animals || [])
           .filter((a) => a.status === 'alive')
           .slice(0, 2)
@@ -635,8 +708,8 @@ export function mountLabApp(rootEl) {
         store.setState({
           modal: {
             type: 'endpoint-harvest',
-            cohortId: firstCohort?.cohortId || '',
-            boxId: firstBox?.boxId || '',
+            cohortId: firstCohort.cohortId,
+            boxId: firstBox.boxId,
             animalIds: defaultAlive,
             tissues: ['血清', '肝脏'],
             markHarvested: true
@@ -686,6 +759,12 @@ export function mountLabApp(rootEl) {
       case 'open-new-plate-modal':
         store.setState({ modal: { type: 'new-plate', rows: 8, cols: 12 } });
         break;
+      case 'open-edit-plate-groups-modal':
+        store.setState({ modal: { type: 'edit-plate-groups', assayId: actionEl.dataset.assayId } });
+        break;
+      case 'open-edit-plate-mix-modal':
+        store.setState({ modal: { type: 'edit-plate-mix', assayId: actionEl.dataset.assayId } });
+        break;
       case 'plate-preset-dims': {
         const rows = Number(actionEl.dataset.rows);
         const cols = Number(actionEl.dataset.cols);
@@ -713,6 +792,9 @@ export function mountLabApp(rootEl) {
       case 'open-new-gel-modal':
         store.setState({ modal: { type: 'new-gel' } });
         break;
+      case 'add-gel-lane':
+        await store.addGelLane(actionEl.dataset.assayId);
+        break;
       case 'clear-gel-image':
         await store.updateGelImage(actionEl.dataset.assayId, '');
         break;
@@ -729,6 +811,9 @@ export function mountLabApp(rootEl) {
         break;
       case 'open-new-box-modal':
         store.setState({ modal: { type: 'new-box', rows: 9, cols: 9 } });
+        break;
+      case 'open-edit-box-modal':
+        store.setState({ modal: { type: 'edit-box', boxId: actionEl.dataset.boxId } });
         break;
       case 'box-preset-dims': {
         const rows = Number(actionEl.dataset.rows);
@@ -787,9 +872,153 @@ export function mountLabApp(rootEl) {
       case 'open-new-recipe-modal':
         store.setState({ modal: { type: 'new-recipe' } });
         break;
+      case 'open-edit-recipe-modal':
+        store.setState({ modal: { type: 'edit-recipe', recipeId: actionEl.dataset.recipeId } });
+        break;
+      case 'open-new-template-modal':
+        store.setState({ modal: { type: 'new-template' } });
+        break;
+      case 'open-edit-template-modal':
+        store.setState({ modal: { type: 'edit-template', templateId: actionEl.dataset.templateId } });
+        break;
       case 'open-apply-sop-modal':
         store.setState({ modal: { type: 'apply-sop', templateId: actionEl.dataset.templateId } });
         break;
+
+      // Dilution Calculator Actions
+      case 'dilution-set-input-mode': {
+        const mode = actionEl.dataset.mode === 'single' ? 'single' : 'batch';
+        store.setState({
+          dilutionDraft: { ...store.state.dilutionDraft, inputMode: mode }
+        });
+        break;
+      }
+      case 'dilution-set-calc-mode': {
+        const mode = actionEl.dataset.mode === 'fixed_final' ? 'fixed_final' : 'fixed_stock';
+        store.setState({
+          dilutionDraft: { ...store.state.dilutionDraft, calcMode: mode }
+        });
+        break;
+      }
+      case 'dilution-add-row': {
+        const draft = store.state.dilutionDraft;
+        const nextIdx = (draft.rows?.length || 0) + 1;
+        const nextRow = {
+          rowId: uid('dil-row'),
+          name: `Sample-${nextIdx}`,
+          stockConc: '',
+          stockUnit: draft.defaultStockUnit || 'ng/µL'
+        };
+        store.setState({
+          dilutionDraft: { ...draft, rows: [...(draft.rows || []), nextRow] }
+        });
+        break;
+      }
+      case 'dilution-del-row': {
+        const draft = store.state.dilutionDraft;
+        const remaining = (draft.rows || []).filter((r) => r.rowId !== actionEl.dataset.rowId);
+        const rows =
+          remaining.length > 0
+            ? remaining
+            : [{ rowId: uid('dil-row'), name: 'Sample-1', stockConc: '', stockUnit: draft.defaultStockUnit || 'ng/µL' }];
+        store.setState({ dilutionDraft: { ...draft, rows } });
+        break;
+      }
+      case 'dilution-clear-rows': {
+        const draft = store.state.dilutionDraft;
+        const unit = draft.defaultStockUnit || 'ng/µL';
+        store.setState({
+          dilutionDraft: {
+            ...draft,
+            rows: [{ rowId: uid('dil-row'), name: 'Sample-1', stockConc: '', stockUnit: unit }]
+          }
+        });
+        break;
+      }
+      case 'dilution-toggle-paste': {
+        const draft = store.state.dilutionDraft;
+        store.setState({
+          dilutionDraft: { ...draft, pasteOpen: !draft.pasteOpen }
+        });
+        break;
+      }
+      case 'dilution-apply-paste': {
+        const draft = store.state.dilutionDraft;
+        const parsed = parseDilutionPasteText(draft.pasteText || '', draft.defaultStockUnit || 'ng/µL');
+        if (parsed.length === 0) {
+          store.toast('未识别到有效浓度行，请检查格式（如：名称<Tab>浓度）', 'error');
+          break;
+        }
+        const newRows = parsed.map((p) => ({
+          rowId: uid('dil-row'),
+          name: p.name,
+          stockConc: p.stockConc,
+          stockUnit: p.stockUnit
+        }));
+        const mode = actionEl.dataset.mode || 'replace';
+        const existingNonEmpty =
+          mode === 'append'
+            ? (draft.rows || []).filter((r) => String(r.stockConc ?? '').trim() !== '')
+            : [];
+        store.setState({
+          dilutionDraft: {
+            ...draft,
+            rows: [...existingNonEmpty, ...newRows],
+            pasteOpen: false
+          }
+        });
+        store.toast(`已识别并导入 ${newRows.length} 条样本`, 'success');
+        break;
+      }
+      case 'dilution-save-record':
+        await store.saveDilutionRecord();
+        break;
+      case 'dilution-export-csv': {
+        const payload = store.getDilutionExportPayload();
+        if (!payload.items || payload.items.length === 0) {
+          store.toast('请先填写至少 1 条有效的原液浓度', 'error');
+          break;
+        }
+        const csv = formatDilutionCsv(payload);
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `dilution-plan-${toLocalDateString(new Date())}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        store.toast('已导出稀释方案 CSV 表格', 'success');
+        break;
+      }
+      case 'dilution-toggle-record': {
+        const id = actionEl.dataset.dilutionId;
+        const cur = store.state.expandedDilutionIds || [];
+        const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
+        store.setState({ expandedDilutionIds: next });
+        break;
+      }
+      case 'dilution-load-record':
+        store.loadDilutionRecordIntoDraft(actionEl.dataset.dilutionId);
+        break;
+      case 'dilution-export-record-csv': {
+        const rec = store.state.dilutions.find((d) => d.dilutionId === actionEl.dataset.dilutionId);
+        if (!rec) break;
+        const csv = formatDilutionCsv(rec);
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${rec.dilutionId}-${toLocalDateString(new Date())}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        store.toast('已导出历史稀释记录 CSV', 'success');
+        break;
+      }
+
       case 'toggle-audit-snapshot': {
         const id = actionEl.dataset.logId;
         const cur = store.state.expandedAuditIds;
@@ -801,7 +1030,7 @@ export function mountLabApp(rootEl) {
         await store.rollbackAuditLog(actionEl.dataset.logId);
         break;
 
-      // Settings / Backup
+      // Settings / Backup & Confirmations
       case 'export-backup': {
         const bundle = await store.exportJsonBackup();
         const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
@@ -819,43 +1048,6 @@ export function mountLabApp(rootEl) {
       case 'set-gel-view-mode':
         store.setState({ gelViewMode: actionEl.dataset.mode || 'annotator' });
         break;
-      case 'gelnote-load-demo': {
-        const assayId = actionEl.dataset.assayId;
-        const profile =
-          DEFAULT_MARKER_PROFILES.find((p) => p.id === 'profile-vazyme-dl2000-plus') ||
-          DEFAULT_MARKER_PROFILES[4];
-        const { record, ladderRect } = await createSyntheticGelMediaRecord(profile);
-        const { imageData, ...dbRecord } = record;
-        await store.adapter.putMedia(dbRecord);
-        const entry = setGelRuntimeImage(assayId, record.mediaId, imageData);
-        let detectedMarkerId = null;
-        await store.saveGelAssay(assayId, (gel) => {
-          gel.gelNote = {
-            mediaId: record.mediaId,
-            imageName: record.name,
-            imageSha256: record.sha256,
-            width: record.width,
-            height: record.height,
-            dpiX: record.dpiX,
-            dpiY: record.dpiY,
-            syncImageToCloud: false,
-            processing: { ...DEFAULT_PROCESSING },
-            markers: [],
-            annotations: [],
-            sidecar: null
-          };
-          const detected = handleDetectMarkerBox(gel, ladderRect, profile.id, entry);
-          detectedMarkerId = detected?.id || null;
-          updateGelSidecar(gel, null, null);
-        });
-        store.setState({
-          gelNoteProfileId: profile.id,
-          gelNoteSelectedMarkerId: detectedMarkerId,
-          gelNoteSelectedTarget: detectedMarkerId ? { kind: 'marker', id: detectedMarkerId } : null
-        });
-        store.toast('已加载示例胶图并自动识别 7/7 条 DL2000 Plus 条带', 'success');
-        break;
-      }
       case 'gelnote-tool':
         store.setState({ gelNoteTool: actionEl.dataset.tool || 'marker' });
         break;
@@ -999,7 +1191,7 @@ export function mountLabApp(rootEl) {
         const entry = getGelRuntime(assayId);
         const gel = store.state.assays.find((a) => a.assayId === assayId && a.type === 'dna_gel');
         if (!gel || !entry) {
-          store.toast('胶图像素尚未就绪，请先导入或加载示例胶图', 'info');
+          store.toast('胶图像素尚未就绪，请先导入胶图', 'info');
           break;
         }
         const blob = await triggerAnnotatedPngExport(gel, entry, { scale, dpi });
@@ -1077,10 +1269,33 @@ export function mountLabApp(rootEl) {
       case 'send-test-notif':
         await store.sendTestNotification();
         break;
-      case 'reset-demo':
-        await store.resetDemo();
+      case 'open-clear-all-modal':
+        store.setState({ modal: { type: 'confirm-clear-all' } });
+        break;
+      case 'confirm-clear-all-submit':
+        for (const a of store.state.assays) clearGelRuntime(a.assayId);
+        await store.clearAllData();
         store.setState({ modal: null });
         break;
+      case 'confirm-delete':
+        store.setState({
+          modal: {
+            type: 'confirm-delete',
+            entityType: actionEl.dataset.entityType,
+            entityId: actionEl.dataset.entityId,
+            parentId: actionEl.dataset.parentId || '',
+            label: actionEl.dataset.label || '所选记录'
+          }
+        });
+        break;
+      case 'confirm-delete-submit': {
+        const m = store.state.modal;
+        if (!m || m.type !== 'confirm-delete') break;
+        if (m.entityType === 'assays') clearGelRuntime(m.entityId);
+        await store.deleteEntityConfirmed(m);
+        store.setState({ modal: null });
+        break;
+      }
       default:
         break;
     }
@@ -1108,6 +1323,10 @@ export function mountLabApp(rootEl) {
       store.setState({ selectedGelId: target.value });
     } else if (action === 'select-box') {
       store.setState({ selectedBoxId: target.value, selectedSlotCoord: 'A1', highlightedSlotCoords: [], boxSelectedCoords: [] });
+    } else if (action === 'gel-lane-label') {
+      await store.updateGelLane(target.dataset.assayId, Number(target.dataset.laneNumber), {
+        label: target.value.trim()
+      });
     } else if (action === 'gel-lane-animal') {
       const opt = target.selectedOptions[0];
       const cohortId = opt?.dataset?.cohortId || null;
@@ -1118,7 +1337,38 @@ export function mountLabApp(rootEl) {
       });
     } else if (action === 'gel-lane-genotype') {
       await store.updateGelLane(target.dataset.assayId, Number(target.dataset.laneNumber), {
-        calledGenotype: target.value || ''
+        calledGenotype: target.value.trim()
+      });
+    } else if (action === 'dilution-param-select') {
+      const field = target.dataset.field;
+      const draft = { ...store.state.dilutionDraft, [field]: target.value };
+      if (field === 'moleculeType') {
+        const preset = MOLECULE_PRESETS.find((p) => p.id === target.value);
+        if (preset && preset.id !== 'custom') {
+          draft.lengthNt = preset.defaultLength;
+        }
+      } else if (field === 'defaultStockUnit') {
+        draft.rows = (draft.rows || []).map((r) =>
+          String(r.stockConc ?? '').trim() === '' ? { ...r, stockUnit: target.value } : r
+        );
+      }
+      store.setState({ dilutionDraft: draft });
+    } else if (action === 'dilution-single-unit') {
+      const draft = store.state.dilutionDraft;
+      store.setState({
+        dilutionDraft: {
+          ...draft,
+          singleItem: { ...draft.singleItem, stockUnit: target.value }
+        }
+      });
+    } else if (action === 'dilution-row-unit') {
+      const draft = store.state.dilutionDraft;
+      const rowId = target.dataset.rowId;
+      store.setState({
+        dilutionDraft: {
+          ...draft,
+          rows: (draft.rows || []).map((r) => (r.rowId === rowId ? { ...r, stockUnit: target.value } : r))
+        }
       });
     } else if (action === 'upload-gel-image') {
       const file = target.files?.[0];
@@ -1245,6 +1495,31 @@ export function mountLabApp(rootEl) {
 
     if (action === 'search-box-slots') {
       store.setState({ boxSearchQuery: target.value, highlightedSlotCoords: [] });
+    } else if (action === 'dilution-param-input') {
+      const field = target.dataset.field;
+      const numericFields = ['targetConc', 'fixedStockUl', 'fixedFinalUl', 'minPipetteUl', 'lengthNt', 'customMwKda'];
+      store.state.dilutionDraft[field] = numericFields.includes(field)
+        ? target.value === ''
+          ? ''
+          : Number(target.value)
+        : target.value;
+      refreshDilutionResultsDom(rootEl, store.state);
+    } else if (action === 'dilution-single-input') {
+      const field = target.dataset.field;
+      store.state.dilutionDraft.singleItem[field] =
+        field === 'stockConc' ? (target.value === '' ? '' : Number(target.value)) : target.value;
+      refreshDilutionResultsDom(rootEl, store.state);
+    } else if (action === 'dilution-row-input') {
+      const field = target.dataset.field;
+      const rowId = target.dataset.rowId;
+      const row = (store.state.dilutionDraft.rows || []).find((r) => r.rowId === rowId);
+      if (row) {
+        row[field] =
+          field === 'stockConc' ? (target.value === '' ? '' : Number(target.value)) : target.value;
+        refreshDilutionResultsDom(rootEl, store.state);
+      }
+    } else if (action === 'dilution-paste-input') {
+      store.state.dilutionDraft.pasteText = target.value;
     } else if (action === 'gelnote-proc-slider') {
       // Real-time 256-LUT canvas repaint without rebuilding DOM or touching IndexedDB on every tick
       const { assayId, key } = target.dataset;
@@ -1305,6 +1580,12 @@ export function mountLabApp(rootEl) {
     const formType = form.dataset.form;
     const fd = new FormData(form);
 
+    const parseLinkedSamples = () =>
+      fd.getAll('linkedSampleKeys').map((raw) => {
+        const [boxId, coord, ...rest] = String(raw).split('::');
+        return { boxId, coord, label: rest.join('::') };
+      });
+
     if (formType === 'step-observation') {
       const ok = await store.addStepObservation(
         form.dataset.scheduleId,
@@ -1312,6 +1593,31 @@ export function mountLabApp(rootEl) {
         String(fd.get('observationText') || '')
       );
       if (ok) form.reset();
+    } else if (formType === 'new-schedule') {
+      const ok = await store.createScheduleOrStep({
+        mode: String(fd.get('mode') || 'new'),
+        existingScheduleId: String(fd.get('existingScheduleId') || ''),
+        scheduleTitle: String(fd.get('scheduleTitle') || ''),
+        stepTitle: String(fd.get('stepTitle') || ''),
+        scheduledDate: String(fd.get('scheduledDate') || ''),
+        scheduledTime: String(fd.get('scheduledTime') || '09:00'),
+        durationMinutes: fd.get('durationMinutes'),
+        linkedCohortId: String(fd.get('linkedCohortId') || ''),
+        linkedCageIds: fd.getAll('linkedCageIds').map(String).filter(Boolean),
+        linkedSamples: parseLinkedSamples()
+      });
+      if (ok) store.setState({ modal: null });
+    } else if (formType === 'edit-step') {
+      const ok = await store.editScheduleStep(form.dataset.scheduleId, form.dataset.stepId, {
+        title: String(fd.get('title') || ''),
+        scheduledDate: String(fd.get('scheduledDate') || ''),
+        scheduledTime: String(fd.get('scheduledTime') || '09:00'),
+        durationMinutes: fd.get('durationMinutes'),
+        linkedCohortId: String(fd.get('linkedCohortId') || ''),
+        linkedCageIds: fd.getAll('linkedCageIds').map(String).filter(Boolean),
+        linkedSamples: parseLinkedSamples()
+      });
+      if (ok) store.setState({ modal: null });
     } else if (formType === 'complete-cage-check') {
       await store.completeCageCheck(
         form.dataset.cohortId,
@@ -1340,6 +1646,15 @@ export function mountLabApp(rootEl) {
         checkPurpose: String(fd.get('checkPurpose') || '')
       });
       if (ok) store.setState({ modal: null });
+    } else if (formType === 'edit-cohort') {
+      const ok = await store.updateCohortInfo(form.dataset.cohortId, {
+        name: String(fd.get('name') || ''),
+        strain: String(fd.get('strain') || ''),
+        modelingMethod: String(fd.get('modelingMethod') || ''),
+        startDate: String(fd.get('startDate') || ''),
+        notes: String(fd.get('notes') || '')
+      });
+      if (ok) store.setState({ modal: null });
     } else if (formType === 'add-cage') {
       const ok = await store.addCageToCohort(form.dataset.cohortId, {
         cageId: String(fd.get('cageId') || ''),
@@ -1351,6 +1666,13 @@ export function mountLabApp(rootEl) {
         checkPurpose: String(fd.get('checkPurpose') || '')
       });
       if (ok) store.setState({ modal: null });
+    } else if (formType === 'edit-cage') {
+      const ok = await store.updateCageInfo(form.dataset.cohortId, form.dataset.cageId, {
+        label: String(fd.get('label') || ''),
+        location: String(fd.get('location') || ''),
+        group: String(fd.get('group') || '')
+      });
+      if (ok) store.setState({ modal: null });
     } else if (formType === 'add-animal') {
       const ok = await store.addAnimalToCage(form.dataset.cohortId, form.dataset.cageId, {
         animalId: String(fd.get('animalId') || ''),
@@ -1358,6 +1680,17 @@ export function mountLabApp(rootEl) {
         sex: String(fd.get('sex') || 'M'),
         group: String(fd.get('group') || ''),
         genotype: String(fd.get('genotype') || '待鉴定'),
+        notes: String(fd.get('notes') || '')
+      });
+      if (ok) store.setState({ modal: null });
+    } else if (formType === 'edit-animal') {
+      const ok = await store.updateAnimal(form.dataset.cohortId, form.dataset.animalId, {
+        earTag: String(fd.get('earTag') || ''),
+        sex: String(fd.get('sex') || 'M'),
+        cageId: String(fd.get('cageId') || ''),
+        group: String(fd.get('group') || ''),
+        genotype: String(fd.get('genotype') || ''),
+        status: String(fd.get('status') || 'alive'),
         notes: String(fd.get('notes') || '')
       });
       if (ok) store.setState({ modal: null });
@@ -1376,6 +1709,48 @@ export function mountLabApp(rootEl) {
         cols: Number(fd.get('cols')),
         reactionVolumeUl: Number(fd.get('reactionVolumeUl') || 20),
         overagePercent: Number(fd.get('overagePercent') || 10)
+      });
+      if (ok) store.setState({ modal: null });
+    } else if (formType === 'edit-plate-groups') {
+      const palette = ['#3F6F58', '#C27A2C', '#3B6E8C', '#78756E', '#8F4F6D', '#2D7D7A'];
+      const plate = store.state.assays.find((a) => a.assayId === form.dataset.assayId);
+      const oldGroups = plate?.groups || [];
+      const lines = String(fd.get('groupsText') || '')
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean);
+      const groups = lines.map((line, idx) => {
+        const parts = line.split(/[|｜]/).map((s) => s.trim());
+        const name = parts[0] || `Group ${idx + 1}`;
+        const rawColor = parts[1] || '';
+        const color = /^#[0-9A-Fa-f]{3,8}$/.test(rawColor) ? rawColor : palette[idx % palette.length];
+        return {
+          groupId: oldGroups[idx]?.groupId || uid('grp'),
+          name,
+          color
+        };
+      });
+      const ok = await store.updatePlateGroups(form.dataset.assayId, groups);
+      if (ok) store.setState({ modal: null });
+    } else if (formType === 'edit-plate-mix') {
+      const lines = String(fd.get('reagentsText') || '')
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean);
+      const reagents = lines.map((line) => {
+        const parts = line.split(/[|｜]/).map((s) => s.trim());
+        return {
+          reagentId: uid('r'),
+          name: parts[0] || '试剂组分',
+          perReactionUl: Number.parseFloat(parts[1] || '0') || 0,
+          stockConc: parts[2] || '-',
+          finalConc: parts[3] || '-'
+        };
+      });
+      const ok = await store.updatePlateMixConfig(form.dataset.assayId, {
+        reactionVolumeUl: Number(fd.get('reactionVolumeUl') || 20),
+        overagePercent: Number(fd.get('overagePercent') || 10),
+        reagents
       });
       if (ok) store.setState({ modal: null });
     } else if (formType === 'edit-plate-well') {
@@ -1405,6 +1780,13 @@ export function mountLabApp(rootEl) {
         notes: String(fd.get('notes') || '')
       });
       if (ok) store.setState({ modal: null });
+    } else if (formType === 'edit-box') {
+      const ok = await store.updateCryoBoxInfo(form.dataset.boxId, {
+        name: String(fd.get('name') || ''),
+        freezerLocation: String(fd.get('freezerLocation') || ''),
+        notes: String(fd.get('notes') || '')
+      });
+      if (ok) store.setState({ modal: null });
     } else if (formType === 'edit-cryo-slot') {
       const animalSelect = form.elements.animalId;
       const cohortId = animalSelect?.selectedOptions?.[0]?.dataset?.cohortId || null;
@@ -1424,7 +1806,23 @@ export function mountLabApp(rootEl) {
         linkedCohortId: String(fd.get('linkedCohortId') || '') || null
       });
       if (ok) store.setState({ modal: null });
-    } else if (formType === 'new-recipe') {
+    } else if (formType === 'new-template') {
+      const ok = await store.addTemplate({
+        name: String(fd.get('name') || ''),
+        category: String(fd.get('category') || ''),
+        description: String(fd.get('description') || ''),
+        stepsText: String(fd.get('stepsText') || '')
+      });
+      if (ok) store.setState({ modal: null });
+    } else if (formType === 'edit-template') {
+      const ok = await store.updateTemplate(form.dataset.templateId, {
+        name: String(fd.get('name') || ''),
+        category: String(fd.get('category') || ''),
+        description: String(fd.get('description') || ''),
+        stepsText: String(fd.get('stepsText') || '')
+      });
+      if (ok) store.setState({ modal: null });
+    } else if (formType === 'new-recipe' || formType === 'edit-recipe') {
       const rawLines = String(fd.get('componentsText') || '')
         .split('\n')
         .map((l) => l.trim())
@@ -1438,7 +1836,7 @@ export function mountLabApp(rootEl) {
           concentrationNote: parts[3] || ''
         };
       });
-      const ok = await store.addRecipe({
+      const payload = {
         name: String(fd.get('name') || ''),
         category: String(fd.get('category') || ''),
         baseVolumeMl: Number(fd.get('baseVolumeMl') || 100),
@@ -1446,7 +1844,11 @@ export function mountLabApp(rootEl) {
         storage: String(fd.get('storage') || ''),
         benchTip: String(fd.get('benchTip') || ''),
         components
-      });
+      };
+      const ok =
+        formType === 'edit-recipe'
+          ? await store.updateRecipe(form.dataset.recipeId, payload)
+          : await store.addRecipe(payload);
       if (ok) store.setState({ modal: null });
     } else if (formType === 'save-google-client-id') {
       store.saveGoogleCredentials({

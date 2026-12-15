@@ -9,6 +9,7 @@ export const COLLECTIONS = [
   'templates',
   'schedules',
   'recipes',
+  'dilutions',
   'audit_logs'
 ];
 
@@ -19,6 +20,7 @@ export const ID_FIELDS = {
   templates: 'templateId',
   schedules: 'scheduleId',
   recipes: 'recipeId',
+  dilutions: 'dilutionId',
   audit_logs: 'logId'
 };
 

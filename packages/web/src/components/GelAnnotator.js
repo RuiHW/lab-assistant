@@ -4,7 +4,6 @@ import {
   GelImagePipeline,
   autoCropRect,
   buildGelNoteResultSidecar,
-  createSyntheticGelImageData,
   detectMarkerRegion,
   drawGelOverlay,
   exportAnnotatedPngBlob,
@@ -40,6 +39,10 @@ export async function sha256Hex(buffer) {
 
 export function getGelRuntime(assayId) {
   return runtimePipelines.get(assayId) || null;
+}
+
+export function clearGelRuntime(assayId) {
+  runtimePipelines.delete(assayId);
 }
 
 export function setGelRuntimeImage(assayId, mediaId, imageData) {
@@ -98,43 +101,6 @@ export async function decodeImageFileToRecord(file) {
   } finally {
     URL.revokeObjectURL(url);
   }
-}
-
-export async function createSyntheticGelMediaRecord(profile = DEFAULT_MARKER_PROFILES[4]) {
-  const synth = createSyntheticGelImageData({
-    width: 840,
-    height: 520,
-    ladderBands: profile.bands
-  });
-  let blob = null;
-  let sha256 = `synth-${profile.id}`;
-  if (typeof document !== 'undefined') {
-    const c = document.createElement('canvas');
-    c.width = synth.imageData.width;
-    c.height = synth.imageData.height;
-    c.getContext('2d').putImageData(synth.imageData, 0, 0);
-    blob = await new Promise((resolve) => c.toBlob(resolve, 'image/png'));
-    if (blob) {
-      sha256 = await sha256Hex(await blob.arrayBuffer());
-    }
-  }
-  return {
-    record: {
-      mediaId: uid('media-demo'),
-      name: 'demo_DL2000_plus_gel.png',
-      sha256,
-      width: synth.imageData.width,
-      height: synth.imageData.height,
-      dpiX: 300,
-      dpiY: 300,
-      mimeType: 'image/png',
-      blob,
-      imageData: synth.imageData,
-      createdAt: new Date().toISOString()
-    },
-    ladderRect: synth.ladderRect,
-    laneCentersX: synth.laneCentersX
-  };
 }
 
 export async function ensureGelMediaLoaded(assay, storageAdapter, onLoaded) {
@@ -292,9 +258,6 @@ export function renderGelAnnotatorSection(state, gel) {
               📷 相机直拍胶图
               <input type="file" accept="image/*" capture="environment" class="lab-sr-only" data-action="gelnote-import-image" data-assay-id="${escapeHtml(gel.assayId)}" />
             </label>
-            <button type="button" class="lab-btn lab-btn--secondary lab-btn--glove" data-action="gelnote-load-demo" data-assay-id="${escapeHtml(gel.assayId)}">
-              加载示例胶图 (DL2000 Plus)
-            </button>
           </div>
         </div>
       </section>

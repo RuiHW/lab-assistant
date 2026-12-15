@@ -6,7 +6,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **Windows / macOS** | Tauri v2 桌面端（`.exe`/`.msi`/`.dmg`，约 10 MB） | 本地分片文件夹（可直选网盘同步目录） | 直连电脑同步盘与 **MCP Server 无缝共用**；或系统浏览器 OAuth PKCE 直连 Drive | 桌面系统弹窗提醒（倒计时 & 笼位） |
 | **Android** | Capacitor 6 原生 `.apk` | App 私有持久目录（清理浏览器缓存不丢数据） | Chrome Custom Tabs OAuth PKCE + 5 秒防抖分片同步；支持相机直拍胶图 | 原生高优先级频道闹钟（锁屏可响） |
-| **Web / PWA** | `npm run serve` 或静态 HTTPS | IndexedDB v2（含 `media` Blob 独立仓） | Google Identity Services OAuth 2.0 | 前台浏览器通知 |
+| **Web / PWA** | `npm run serve` 或静态 HTTPS | IndexedDB v3（含 `media` Blob 独立仓，默认零示例数据） | Google Identity Services OAuth 2.0 | 前台浏览器通知 |
 
 ---
 
@@ -21,7 +21,7 @@
    - **Android 安装包**：`android-apk`（默认包含免签名可直接侧载安装的 `app-debug.apk`）
 3. 如果想直接生成 **GitHub Release 发布页**：给代码打上版本标签并推送：
    ```bash
-   git tag v0.2.0 && git push origin v0.2.0
+   git tag v0.3.0 && git push origin v0.3.0
    ```
 
 ### 可选：启用正式签名 Android Release APK
@@ -44,7 +44,7 @@
 2. 打开 **湿实验助手桌面端 → 右上角设置 ⚙️ → 存储引擎**：
    - 点击 **「选择本地同步目录」**，选中上述 `LabAssistant` 文件夹。
    - 点击 **「复制桌面 AI MCP 配置 JSON」**，粘贴到 Claude Desktop / Cursor / Antigravity 的 MCP 配置文件。
-3. 桌面端与 MCP Server 读写完全一致的分片 JSON 结构（`cohorts/`、`biobank/`、`assays/`、`schedules/`、`templates/`、`recipes/`、`audit_logs/`）。AI 通过 MCP 修改数据后，切回桌面端窗口会自动重载最新状态。
+3. 桌面端与 MCP Server 读写完全一致的分片 JSON 结构（`cohorts/`、`biobank/`、`assays/`、`schedules/`、`templates/`、`recipes/`、`dilutions/`、`audit_logs/`）。AI 通过 MCP 修改数据后，切回桌面端窗口会自动重载最新状态。
 
 ### 2. macOS 首次打开未签名安装包提示处理
 由于 GitHub Actions 默认构建未付费 Apple Developer 公证的开源个人应用，macOS 首次双击打开如提示“无法验证开发者”或“已损坏”，在终端运行一次即可放行：

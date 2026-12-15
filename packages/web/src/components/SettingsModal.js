@@ -210,14 +210,14 @@ export function renderSettingsModal(state) {
 
       <section class="lab-inset-box">
         <div class="lab-label-sm">JSON 完整数据备份与迁移</div>
-        <p class="lab-help-text">随时导出全部 7 类分片数据为 JSON 备份，或从本地备份恢复。</p>
+        <p class="lab-help-text">随时导出全部 8 类分片数据（含稀释记录）为 JSON 备份，或从本地备份恢复。</p>
         <div class="lab-btn-row" style="margin-top: 10px;">
           <button type="button" class="lab-btn lab-btn--primary" data-action="export-backup">导出完整 JSON 备份</button>
           <label class="lab-btn lab-btn--secondary lab-file-label">
             导入 JSON 恢复
             <input type="file" accept="application/json,.json" data-action="import-backup" class="lab-sr-only" />
           </label>
-          <button type="button" class="lab-btn lab-btn--danger-soft" data-action="reset-demo">重置演示数据</button>
+          <button type="button" class="lab-btn lab-btn--danger-soft" data-action="open-clear-all-modal">清空全部本地数据</button>
         </div>
       </section>
     </div>

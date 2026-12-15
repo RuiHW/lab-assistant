@@ -22,10 +22,13 @@ export {
   validateTemplate,
   validateSchedule,
   validateRecipe,
-  validateAuditLog
+  validateAuditLog,
+  validateDilution
 } from './schemas.js';
 
 export {
+  DILUTION_UNITS,
+  MOLECULE_PRESETS,
   toLocalDateString,
   addDaysToDateString,
   diffDaysBetweenDates,
@@ -33,7 +36,15 @@ export {
   scaleRecipe,
   getCageCheckStatus,
   instantiateSopTemplate,
-  planEndpointHarvest
+  planEndpointHarvest,
+  normalizeConcUnit,
+  isMolarUnit,
+  computeMolecularWeightDa,
+  convertConcentration,
+  calculateDilutionItem,
+  calculateBatchDilution,
+  parseDilutionPasteText,
+  formatDilutionCsv,
+  parseSopStepsText
 } from './calculations.js';
 
-export { createDemoDataset } from './demo-data.js';

@@ -73,12 +73,22 @@ function renderPlateView(state, plates) {
           <span class="lab-badge lab-badge--neutral lab-mono">已加样 ${mix.checkedCount} / ${mix.occupiedCount} 孔</span>
         </div>
 
-        <div class="lab-btn-row">
+        <div class="lab-btn-row lab-wrap">
           <button type="button" class="lab-btn lab-btn--secondary lab-btn--glove" data-action="open-new-plate-modal">
             ${iconHtml('plus', 'w-4 h-4')} 新建孔板（支持自定义）
           </button>
           <button type="button" class="lab-btn lab-btn--primary lab-btn--glove" data-action="enter-bench-mode">
             全屏台面加样打卡
+          </button>
+          <button
+            type="button"
+            class="lab-btn lab-btn--danger-soft lab-btn--sm"
+            data-action="confirm-delete"
+            data-entity-type="assays"
+            data-entity-id="${escapeHtml(plate.assayId)}"
+            data-label="孔板「${escapeHtml(plate.name)}」"
+          >
+            删除孔板
           </button>
         </div>
       </section>
@@ -113,6 +123,14 @@ function renderPlateView(state, plates) {
                 `
               )
               .join('')}
+            <button
+              type="button"
+              class="lab-btn lab-btn--ghost lab-btn--sm"
+              data-action="open-edit-plate-groups-modal"
+              data-assay-id="${escapeHtml(plate.assayId)}"
+            >
+              管理分组
+            </button>
           </div>
         </div>
 
@@ -217,19 +235,29 @@ function renderPlateView(state, plates) {
               <div class="lab-eyebrow">自动配液核算</div>
               <h3 class="lab-title-md">整板 Master Mix 配液单</h3>
             </div>
-            <label class="lab-row-inline">
-              <span class="lab-text-xs lab-text-muted">余量 %</span>
-              <input
-                type="number"
-                min="0"
-                max="50"
-                step="1"
-                class="lab-input lab-input--xs lab-mono"
-                value="${mix.overagePercent}"
-                data-action="change-plate-overage"
+            <div class="lab-row-inline lab-wrap">
+              <label class="lab-row-inline">
+                <span class="lab-text-xs lab-text-muted">余量 %</span>
+                <input
+                  type="number"
+                  min="0"
+                  max="50"
+                  step="1"
+                  class="lab-input lab-input--xs lab-mono"
+                  value="${mix.overagePercent}"
+                  data-action="change-plate-overage"
+                  data-assay-id="${escapeHtml(plate.assayId)}"
+                />
+              </label>
+              <button
+                type="button"
+                class="lab-btn lab-btn--secondary lab-btn--sm"
+                data-action="open-edit-plate-mix-modal"
                 data-assay-id="${escapeHtml(plate.assayId)}"
-              />
-            </label>
+              >
+                编辑配方
+              </button>
+            </div>
           </div>
 
           <div class="lab-inset-box lab-inset-box--sage" style="margin-bottom: 12px;">
@@ -391,7 +419,7 @@ function renderGelView(state, gels) {
           </div>
         </div>
 
-        <div class="lab-btn-row">
+        <div class="lab-btn-row lab-wrap">
           <button type="button" class="lab-btn lab-btn--secondary lab-btn--glove" data-action="open-new-gel-modal">
             ${iconHtml('plus', 'w-4 h-4')} 新建电泳胶
           </button>
@@ -402,6 +430,16 @@ function renderGelView(state, gels) {
             data-assay-id="${escapeHtml(gel.assayId)}"
           >
             ${iconHtml('check', 'w-4 h-4')} 一键回写全部已标定基因型 (${pendingSyncCount} 条待同步)
+          </button>
+          <button
+            type="button"
+            class="lab-btn lab-btn--danger-soft lab-btn--sm"
+            data-action="confirm-delete"
+            data-entity-type="assays"
+            data-entity-id="${escapeHtml(gel.assayId)}"
+            data-label="电泳胶图「${escapeHtml(gel.name)}」"
+          >
+            删除胶图
           </button>
         </div>
       </section>
@@ -481,12 +519,38 @@ function renderGelView(state, gels) {
       }
 
       <section class="lab-card">
-        <div class="lab-card-subhead">
+        <div class="lab-card-subhead lab-wrap">
           <div>
             <h3 class="lab-title-md">泳道标注与基因型回写</h3>
-            <p class="lab-help-text">修改「判读基因型」后可单条回写，或点击上方按钮批量写入对应小鼠</p>
+            <p class="lab-help-text">可直接修改泳道名、自定义输入或选择基因型，修改后可一键批量回写动物表。</p>
           </div>
+          <button
+            type="button"
+            class="lab-btn lab-btn--secondary lab-btn--sm"
+            data-action="add-gel-lane"
+            data-assay-id="${escapeHtml(gel.assayId)}"
+          >
+            ${iconHtml('plus', 'w-3 h-3')} 新增泳道
+          </button>
         </div>
+
+        <datalist id="gel-genotype-options-${escapeHtml(gel.assayId)}">
+          ${Array.from(
+            new Set([
+              'WT',
+              'Het',
+              'KO',
+              '+/+',
+              '+/-',
+              '-/-',
+              'Cre+',
+              'Flox/Flox',
+              ...(gel.genotypeRules || []).map((r) => r.genotype)
+            ])
+          )
+            .map((gt) => `<option value="${escapeHtml(gt)}"></option>`)
+            .join('')}
+        </datalist>
 
         <div class="lab-table-wrap">
           <table class="lab-table">
@@ -508,7 +572,17 @@ function renderGelView(state, gels) {
                     return `
                       <tr>
                         <td class="lab-mono">L${lane.laneNumber}</td>
-                        <td class="lab-text-strong">${escapeHtml(lane.label)}</td>
+                        <td>
+                          <input
+                            type="text"
+                            class="lab-input lab-input--sm"
+                            style="min-width: 110px;"
+                            value="${escapeHtml(lane.label)}"
+                            data-action="gel-lane-label"
+                            data-assay-id="${escapeHtml(gel.assayId)}"
+                            data-lane-number="${lane.laneNumber}"
+                          />
+                        </td>
                         <td class="lab-text-muted">-</td>
                         <td class="lab-mono lab-text-xs">${escapeHtml((lane.observedBandsBp || []).join(', '))}</td>
                         <td><span class="lab-badge lab-badge--neutral">Ladder</span></td>
@@ -517,14 +591,24 @@ function renderGelView(state, gels) {
                       </tr>
                     `;
                   }
-                  const ruleOptions = ['WT', 'Het', 'KO'];
                   return `
                     <tr>
                       <td class="lab-mono">L${lane.laneNumber}</td>
-                      <td><strong>${escapeHtml(lane.label)}</strong></td>
+                      <td>
+                        <input
+                          type="text"
+                          class="lab-input lab-input--sm"
+                          style="min-width: 105px;"
+                          value="${escapeHtml(lane.label)}"
+                          data-action="gel-lane-label"
+                          data-assay-id="${escapeHtml(gel.assayId)}"
+                          data-lane-number="${lane.laneNumber}"
+                        />
+                      </td>
                       <td>
                         <select
                           class="lab-input lab-input--sm"
+                          style="min-width: 130px;"
                           data-action="gel-lane-animal"
                           data-assay-id="${escapeHtml(gel.assayId)}"
                           data-lane-number="${lane.laneNumber}"
@@ -540,20 +624,17 @@ function renderGelView(state, gels) {
                       </td>
                       <td class="lab-mono lab-text-xs">${escapeHtml((lane.observedBandsBp || []).join(' + ') || '无条带')}</td>
                       <td>
-                        <select
+                        <input
+                          type="text"
+                          list="gel-genotype-options-${escapeHtml(gel.assayId)}"
                           class="lab-input lab-input--sm"
+                          style="min-width: 110px;"
+                          value="${escapeHtml(lane.calledGenotype || '')}"
+                          placeholder="如 WT / Het / KO"
                           data-action="gel-lane-genotype"
                           data-assay-id="${escapeHtml(gel.assayId)}"
                           data-lane-number="${lane.laneNumber}"
-                        >
-                          <option value="">未判读</option>
-                          ${ruleOptions
-                            .map(
-                              (gt) =>
-                                `<option value="${gt}" ${lane.calledGenotype === gt ? 'selected' : ''}>${gt}</option>`
-                            )
-                            .join('')}
-                        </select>
+                        />
                       </td>
                       <td>
                         ${
@@ -565,17 +646,28 @@ function renderGelView(state, gels) {
                         }
                       </td>
                       <td>
-                        ${
-                          lane.animalId && lane.calledGenotype
-                            ? `<button
-                                type="button"
-                                class="lab-btn lab-btn--secondary lab-btn--sm"
-                                data-action="write-back-single-lane"
-                                data-assay-id="${escapeHtml(gel.assayId)}"
-                                data-lane-number="${lane.laneNumber}"
-                              >${lane.syncedToAnimal ? '再次同步' : '回写'}</button>`
-                            : '-'
-                        }
+                        <div class="lab-btn-row-tight">
+                          ${
+                            lane.animalId && lane.calledGenotype
+                              ? `<button
+                                  type="button"
+                                  class="lab-btn lab-btn--secondary lab-btn--sm"
+                                  data-action="write-back-single-lane"
+                                  data-assay-id="${escapeHtml(gel.assayId)}"
+                                  data-lane-number="${lane.laneNumber}"
+                                >${lane.syncedToAnimal ? '再次同步' : '回写'}</button>`
+                              : ''
+                          }
+                          <button
+                            type="button"
+                            class="lab-btn lab-btn--ghost lab-btn--sm"
+                            data-action="confirm-delete"
+                            data-entity-type="gel_lane"
+                            data-parent-id="${escapeHtml(gel.assayId)}"
+                            data-entity-id="${lane.laneNumber}"
+                            data-label="泳道 L${lane.laneNumber} (${escapeHtml(lane.label)})"
+                          >删</button>
+                        </div>
                       </td>
                     </tr>
                   `;
@@ -701,6 +793,65 @@ export function renderMolecularModal(state) {
       footerHtml: `
         <button type="button" class="lab-btn lab-btn--secondary" data-action="close-modal">取消</button>
         <button type="submit" form="new-plate-form" class="lab-btn lab-btn--primary">创建孔板</button>
+      `
+    });
+  }
+
+  if (modal.type === 'edit-plate-groups') {
+    const plate = state.assays.find((a) => a.assayId === modal.assayId && a.type === 'plate_96');
+    if (!plate) return '';
+    const groupsText = (plate.groups || [])
+      .map((g) => `${g.name} | ${g.color || '#3F6F58'}`)
+      .join('\n');
+    return renderModalShell({
+      title: `管理孔板条件分组 · ${plate.name}`,
+      subtitle: '每行定义一个分组，格式：分组名称 | 颜色HEX（可选）',
+      bodyHtml: `
+        <form id="edit-plate-groups-form" data-form="edit-plate-groups" data-assay-id="${escapeHtml(plate.assayId)}" class="lab-stack-md">
+          <label class="lab-field">
+            <span class="lab-label-sm">分组列表（至少 1 个）*</span>
+            <textarea name="groupsText" rows="6" class="lab-input lab-mono" required placeholder="Control | #3F6F58&#10;Treatment | #C27A2C">${escapeHtml(groupsText)}</textarea>
+          </label>
+        </form>
+      `,
+      footerHtml: `
+        <button type="button" class="lab-btn lab-btn--secondary" data-action="close-modal">取消</button>
+        <button type="submit" form="edit-plate-groups-form" class="lab-btn lab-btn--primary">保存分组</button>
+      `
+    });
+  }
+
+  if (modal.type === 'edit-plate-mix') {
+    const plate = state.assays.find((a) => a.assayId === modal.assayId && a.type === 'plate_96');
+    if (!plate) return '';
+    const mm = plate.masterMix || { reactionVolumeUl: 20, overagePercent: 10, reagents: [] };
+    const reagentsText = (mm.reagents || [])
+      .map((r) => `${r.name} | ${r.perReactionUl} | ${r.stockConc || '-'} | ${r.finalConc || '-'}`)
+      .join('\n');
+    return renderModalShell({
+      title: `编辑 Master Mix 配液配方 · ${plate.name}`,
+      subtitle: '自定义单孔总体系与试剂组分',
+      bodyHtml: `
+        <form id="edit-plate-mix-form" data-form="edit-plate-mix" data-assay-id="${escapeHtml(plate.assayId)}" class="lab-stack-md">
+          <div class="lab-grid-2">
+            <label class="lab-field">
+              <span class="lab-label-sm">单孔反应总体积 (µL) *</span>
+              <input type="number" name="reactionVolumeUl" class="lab-input lab-mono" min="0.5" step="0.5" value="${mm.reactionVolumeUl || 20}" required />
+            </label>
+            <label class="lab-field">
+              <span class="lab-label-sm">默认余量 (%) *</span>
+              <input type="number" name="overagePercent" class="lab-input lab-mono" min="0" max="50" step="1" value="${mm.overagePercent ?? 10}" required />
+            </label>
+          </div>
+          <label class="lab-field">
+            <span class="lab-label-sm">组分列表（每行：<code>组分名 | 单孔µL | 母液浓度 | 终浓度</code>）*</span>
+            <textarea name="reagentsText" rows="6" class="lab-input lab-mono" required placeholder="2× SYBR Mix | 10 | 2× | 1×">${escapeHtml(reagentsText)}</textarea>
+          </label>
+        </form>
+      `,
+      footerHtml: `
+        <button type="button" class="lab-btn lab-btn--secondary" data-action="close-modal">取消</button>
+        <button type="submit" form="edit-plate-mix-form" class="lab-btn lab-btn--primary">保存配方</button>
       `
     });
   }

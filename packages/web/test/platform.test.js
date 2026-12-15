@@ -81,8 +81,11 @@ test('TauriFsStorageAdapter & createPlatformStorageAdapter route through Tauri i
   assert.equal(info.dataDir, '/Users/test/GoogleDrive/LabAssistant');
 
   await adapter.put('cohorts', { cohortId: 'c1', name: 'C57', strain: 'C57BL/6J', modelingMethod: 'WT', cages: [], animals: [] });
+  await adapter.put('dilutions', { dilutionId: 'd1', title: 'sgRNA dil', targetConc: 50, targetUnit: 'ng/µL', items: [] });
   assert.equal((await adapter.list('cohorts')).length, 1);
   assert.equal((await adapter.get('cohorts', 'c1')).name, 'C57');
+  assert.equal((await adapter.list('dilutions')).length, 1);
+  assert.equal((await adapter.get('dilutions', 'd1')).title, 'sgRNA dil');
 
   await adapter.putMedia({
     mediaId: 'med-1',
@@ -132,9 +135,11 @@ test('CapacitorFsStorageAdapter reads/writes JSON shards and binary media files 
   assert.equal(info.persistent, true);
 
   await adapter.put('biobank', { boxId: 'b1', name: 'Box1', freezerLocation: '-80', rows: 9, cols: 9, slots: {} });
+  await adapter.put('dilutions', { dilutionId: 'd-cap', title: 'Primer dil', targetConc: 10, targetUnit: 'µM', items: [] });
   const listed = await adapter.list('biobank');
   assert.equal(listed.length, 1);
   assert.equal(listed[0].boxId, 'b1');
+  assert.equal((await adapter.list('dilutions')).length, 1);
 
   await adapter.putMedia({
     mediaId: 'gel-cap',
@@ -282,6 +287,10 @@ test('prepareWebDist & configureAndroidProject bundle dist/web and patch Android
     assert.ok(prep.moduleCount >= 30);
     const html = await fs.readFile(path.join(webOut, 'index.html'), 'utf8');
     assert.match(html, /app\.bundle\.js/);
+    const bundleJs = await fs.readFile(path.join(webOut, 'app.bundle.js'), 'utf8');
+    for (const forbidden of ['cohort-c57-hfd', 'rec-pbs-10x', 'gelnote-load-demo', 'createDemoDataset', '重置演示数据']) {
+      assert.equal(bundleJs.includes(forbidden), false, `Bundle must not include demo string: ${forbidden}`);
+    }
 
     const mobileDir = path.join(tmpDir, 'mobile');
     const manifestDir = path.join(mobileDir, 'android/app/src/main');

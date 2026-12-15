@@ -22,13 +22,91 @@ async function makeTempDir(prefix = 'lab-mcp-test-') {
   return fs.mkdtemp(path.join(os.tmpdir(), prefix));
 }
 
+async function setupWorkspaceFixtures(storage, execRw) {
+  await execRw('upsert_cohort', {
+    cohort: {
+      cohortId: 'cohort-test-01',
+      name: 'Test C57BL/6J Cohort',
+      strain: 'C57BL/6J',
+      modelingMethod: 'WT',
+      startDate: '2026-12-15',
+      cages: [
+        {
+          cageId: 'C1-A',
+          label: 'C1-A Control',
+          location: 'SPF Room 1',
+          group: 'Control',
+          checkIntervalDays: 3,
+          nextCheckAt: '2026-12-15',
+          checkPurpose: 'Routine check'
+        }
+      ],
+      animals: [
+        { animalId: 'M-05', cageId: 'C1-A', earTag: '05', sex: 'M', group: 'Control', genotype: '待鉴定', status: 'alive' },
+        { animalId: 'M-06', cageId: 'C1-A', earTag: '06', sex: 'F', group: 'Control', genotype: '待鉴定', status: 'alive' }
+      ]
+    }
+  });
+
+  await storage.putWithAudit(
+    'biobank',
+    {
+      boxId: 'box-test-01',
+      name: 'Test Box #01',
+      freezerLocation: 'Freezer A',
+      rows: 9,
+      cols: 9,
+      slots: {
+        A1: {
+          sampleId: 'smp-init-01',
+          coord: 'A1',
+          label: 'M-05 血清',
+          animalId: 'M-05',
+          tissueType: '血清',
+          status: 'stored'
+        }
+      }
+    },
+    { toolName: 'test-init', summary: 'init box' }
+  );
+
+  await storage.putWithAudit(
+    'templates',
+    {
+      templateId: 'tpl-test-01',
+      name: 'Test SOP',
+      steps: [
+        { title: 'Step 1', offsetLabel: 'Day 0', offsetHours: 0, durationMinutes: 30 },
+        { title: 'Step 2', offsetLabel: '+24h', offsetHours: 24, durationMinutes: 45 }
+      ]
+    },
+    { toolName: 'test-init', summary: 'init template' }
+  );
+
+  await execRw('create_assay', {
+    assay: {
+      assayId: 'assay-gel-01',
+      type: 'dna_gel',
+      name: 'PCR Test Gel',
+      date: '2026-12-15',
+      gelPercent: 1.5,
+      ladderSpec: 'DL2000 Plus',
+      ladderBands: [2000, 1500, 1000, 750, 500, 250, 100],
+      lanes: [
+        { laneNumber: 1, label: 'Marker', isLadder: true, expectedBandsBp: [2000, 1500, 1000, 750, 500, 250, 100], observedBandsBp: [2000, 1500, 1000, 750, 500, 250, 100] },
+        { laneNumber: 2, label: 'M-05', isLadder: false, animalId: 'M-05', cohortId: 'cohort-test-01' },
+        { laneNumber: 3, label: 'M-06', isLadder: false, animalId: 'M-06', cohortId: 'cohort-test-01' }
+      ]
+    }
+  });
+}
+
 test('FileShardedStorage enforces read-only, allowDelete=false, and path traversal safety', async () => {
   const dir = await makeTempDir();
   try {
     const rw = new FileShardedStorage({ dataDir: dir, mode: 'read-write', allowDelete: false });
     const execRw = createToolExecutor(rw);
-    const seedRes = await execRw('seed_demo_workspace', {});
-    assert.ok(seedRes.seededCount >= 7);
+    await setupWorkspaceFixtures(rw, execRw);
 
     // Path traversal blocked
     assert.throws(() => rw.resolveEntityPath('cohorts', '../etc/passwd'));
@@ -42,7 +120,7 @@ test('FileShardedStorage enforces read-only, allowDelete=false, and path travers
     await assert.rejects(
       () =>
         execRo('log_animal_measurements', {
-          cohortId: 'cohort-c57-hfd',
+          cohortId: 'cohort-test-01',
           cageId: 'C1-A',
           markCageChecked: true
         }),
@@ -51,30 +129,30 @@ test('FileShardedStorage enforces read-only, allowDelete=false, and path travers
 
     // Delete disabled by default even in read-write
     await assert.rejects(
-      () => rw.deleteEntity('cohorts', 'cohort-c57-hfd'),
+      () => rw.deleteEntity('cohorts', 'cohort-test-01'),
       /ALLOW_DELETE=true/
     );
 
     // ALLOW_DELETE=true allows delete AFTER snapshotting, and rollback restores it
     const rwDel = new FileShardedStorage({ dataDir: dir, mode: 'read-write', allowDelete: true });
-    const delRes = await rwDel.deleteEntity('cohorts', 'cohort-c57-hfd', {
+    const delRes = await rwDel.deleteEntity('cohorts', 'cohort-test-01', {
       summary: '测试删除恢复'
     });
     assert.ok(delRes.auditLogId);
-    assert.equal(await rwDel.getEntity('cohorts', 'cohort-c57-hfd'), null);
+    assert.equal(await rwDel.getEntity('cohorts', 'cohort-test-01'), null);
     await rwDel.rollbackAuditLog(delRes.auditLogId);
-    assert.ok(await rwDel.getEntity('cohorts', 'cohort-c57-hfd'));
+    assert.ok(await rwDel.getEntity('cohorts', 'cohort-test-01'));
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
 
-test('MCP write tools write pre-write snapshots and support rollback + batch_store_samples + SOP', async () => {
+test('MCP write tools write pre-write snapshots and support rollback + save_dilution + batch_store_samples + SOP', async () => {
   const dir = await makeTempDir();
   try {
     const storage = new FileShardedStorage({ dataDir: dir, mode: 'read-write' });
     const exec = createToolExecutor(storage);
-    await exec('seed_demo_workspace', {});
+    await setupWorkspaceFixtures(storage, exec);
 
     // 1. Custom 24-well assay creation
     const assayRes = await exec('create_assay', {
@@ -88,7 +166,7 @@ test('MCP write tools write pre-write snapshots and support rollback + batch_sto
         date: '2026-12-15',
         groups: [{ groupId: 'g1', name: 'Sample', color: '#3F6F58' }],
         wells: {
-          A1: { coord: 'A1', label: 'M-01 血清', groupId: 'g1', checked: false }
+          A1: { coord: 'A1', label: 'M-05 血清', groupId: 'g1', checked: false }
         },
         masterMix: {
           reactionVolumeUl: 100,
@@ -99,13 +177,54 @@ test('MCP write tools write pre-write snapshots and support rollback + batch_sto
     });
     assert.equal(assayRes.targetPath, 'assays/assay-elisa-24.json');
 
-    // 2. batch_store_samples updates both box and cohort with snapshots
-    const beforeBox = await storage.getEntity('biobank', 'box-minus80-01');
+    // 2. save_dilution creates, summarizes, and supports snapshot rollback
+    const dilCreate = await exec('save_dilution', {
+      dilution: {
+        dilutionId: 'dil-mcp-01',
+        title: 'sgRNA Batch -> 50 ng/µL',
+        inputMode: 'batch',
+        calcMode: 'fixed_stock',
+        targetConc: 50,
+        targetUnit: 'ng/µL',
+        fixedStockUl: 1,
+        minPipetteUl: 0.5,
+        items: [
+          { name: 'sgRNA-1', stockConc: 500, stockUnit: 'ng/µL', stockUl: 1, diluentUl: 9, finalUl: 10, status: 'ok' }
+        ]
+      }
+    });
+    assert.equal(dilCreate.targetPath, 'dilutions/dil-mcp-01.json');
+
+    const dilList = await exec('list_entities', { collection: 'dilutions', summaryOnly: true });
+    assert.equal(dilList.count, 1);
+    assert.equal(dilList.items[0].itemCount, 1);
+
+    const dilUpdate = await exec('save_dilution', {
+      dilution: {
+        dilutionId: 'dil-mcp-01',
+        title: 'sgRNA Batch Updated',
+        inputMode: 'batch',
+        calcMode: 'fixed_stock',
+        targetConc: 100,
+        targetUnit: 'ng/µL',
+        fixedStockUl: 1,
+        minPipetteUl: 0.5,
+        items: [
+          { name: 'sgRNA-1', stockConc: 500, stockUnit: 'ng/µL', stockUl: 1, diluentUl: 4, finalUl: 5, status: 'ok' }
+        ]
+      }
+    });
+    assert.ok(dilUpdate.auditLogId);
+    await exec('rollback_audit_log', { logId: dilUpdate.auditLogId });
+    assert.equal((await storage.getEntity('dilutions', 'dil-mcp-01')).targetConc, 50);
+
+    // 3. batch_store_samples updates both box and cohort with snapshots
+    const beforeBox = await storage.getEntity('biobank', 'box-test-01');
     const beforeOccupied = Object.keys(beforeBox.slots).length;
     const beforeSearchM05 = await exec('search_samples', { animalId: 'M-05' });
     const harvestRes = await exec('batch_store_samples', {
-      boxId: 'box-minus80-01',
-      cohortId: 'cohort-c57-hfd',
+      boxId: 'box-test-01',
+      cohortId: 'cohort-test-01',
       animalIds: ['M-05', 'M-06'],
       tissues: ['肝脏', '血清'],
       harvestDate: '2026-12-15',
@@ -115,24 +234,24 @@ test('MCP write tools write pre-write snapshots and support rollback + batch_sto
     assert.ok(harvestRes.boxAuditLogId);
     assert.ok(harvestRes.cohortAuditLogId);
 
-    const afterBox = await storage.getEntity('biobank', 'box-minus80-01');
+    const afterBox = await storage.getEntity('biobank', 'box-test-01');
     assert.equal(Object.keys(afterBox.slots).length, beforeOccupied + 4);
 
     // Search samples verifies newly stored samples
     const searchRes = await exec('search_samples', { animalId: 'M-05' });
     assert.equal(searchRes.count, beforeSearchM05.count + 2);
 
-    // 3. Apply SOP template
+    // 4. Apply SOP template
     const tpls = await exec('list_entities', { collection: 'templates' });
     assert.ok(tpls.count >= 1);
     const sopRes = await exec('apply_sop_template', {
       templateId: tpls.items[0].templateId,
       startDate: '2026-12-15',
-      linkedCohortId: 'cohort-c57-hfd'
+      linkedCohortId: 'cohort-test-01'
     });
     assert.match(sopRes.targetPath, /^schedules\/sched-/);
 
-    // 4. Rollback cohort via CLI!
+    // 5. Rollback cohort via CLI!
     const { stdout: listOut } = await execFileAsync('node', [
       path.join(pkgRoot, 'src/cli-rollback.js'),
       '--dir',
@@ -147,12 +266,12 @@ test('MCP write tools write pre-write snapshots and support rollback + batch_sto
       dir,
       harvestRes.cohortAuditLogId
     ]);
-    const rolledCohort = await storage.getEntity('cohorts', 'cohort-c57-hfd');
+    const rolledCohort = await storage.getEntity('cohorts', 'cohort-test-01');
     assert.equal(rolledCohort.animals.find((a) => a.animalId === 'M-05').status, 'alive');
 
-    // 5. Rollback box via MCP tool
+    // 6. Rollback box via MCP tool
     await exec('rollback_audit_log', { logId: harvestRes.boxAuditLogId });
-    const rolledBox = await storage.getEntity('biobank', 'box-minus80-01');
+    const rolledBox = await storage.getEntity('biobank', 'box-test-01');
     assert.equal(Object.keys(rolledBox.slots).length, beforeOccupied);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
@@ -164,7 +283,7 @@ test('GelNote PNG decoder + gelnote_detect_lane (exact & mismatch) + genotype wr
   try {
     const storage = new FileShardedStorage({ dataDir: dir, mode: 'read-write' });
     const exec = createToolExecutor(storage);
-    await exec('seed_demo_workspace', {});
+    await setupWorkspaceFixtures(storage, exec);
 
     const dl2000Plus = DEFAULT_MARKER_PROFILES.find((p) => p.id === 'profile-vazyme-dl2000-plus');
     const synth = createSyntheticGelImageData({
@@ -174,6 +293,7 @@ test('GelNote PNG decoder + gelnote_detect_lane (exact & mismatch) + genotype wr
     });
     const pngBuf = encodeRgbaToPng(synth.imageData, 600, 600);
     const pngPath = path.join(dir, 'media', 'test-gel.png');
+    await fs.mkdir(path.dirname(pngPath), { recursive: true });
     await fs.writeFile(pngPath, pngBuf);
 
     // Roundtrip PNG decoder check
@@ -219,17 +339,17 @@ test('GelNote PNG decoder + gelnote_detect_lane (exact & mismatch) + genotype wr
       reviewedBy: 'Tester',
       writeBackGenotypes: true,
       laneCalls: [
-        { laneNumber: 2, animalId: 'M-05', cohortId: 'cohort-c57-hfd', observedBandsBp: [420], calledGenotype: 'WT' },
-        { laneNumber: 3, animalId: 'M-06', cohortId: 'cohort-c57-hfd', observedBandsBp: [420, 680], calledGenotype: 'Het' }
+        { laneNumber: 2, animalId: 'M-05', cohortId: 'cohort-test-01', observedBandsBp: [420], calledGenotype: 'WT' },
+        { laneNumber: 3, animalId: 'M-06', cohortId: 'cohort-test-01', observedBandsBp: [420, 680], calledGenotype: 'Het' }
       ]
     });
-    assert.equal(recRes.updatedAnimals.length, 6);
+    assert.equal(recRes.updatedAnimals.length, 2);
     assert.ok(recRes.updatedAnimals.some((u) => u.animalId === 'M-05' && u.genotype === 'WT'));
     assert.ok(recRes.updatedAnimals.some((u) => u.animalId === 'M-06' && u.genotype === 'Het'));
     assert.ok(recRes.assayAuditLogId);
     assert.equal(recRes.cohortAuditIds.length, 1);
 
-    const savedCohort = await storage.getEntity('cohorts', 'cohort-c57-hfd');
+    const savedCohort = await storage.getEntity('cohorts', 'cohort-test-01');
     assert.equal(savedCohort.animals.find((a) => a.animalId === 'M-05').genotype, 'WT');
     assert.equal(savedCohort.animals.find((a) => a.animalId === 'M-06').genotype, 'Het');
 
@@ -279,22 +399,35 @@ test('Stdio JSON-RPC 2.0 MCP process handles initialize, tools/list (14 tools), 
     assert.equal(listRes.result.tools.length, TOOL_DEFINITIONS.length);
     assert.equal(listRes.result.tools.length, 14);
 
-    const seedRes = await sendAndWait({
+    const dilRes = await sendAndWait({
       jsonrpc: '2.0',
       id: 3,
       method: 'tools/call',
-      params: { name: 'seed_demo_workspace', arguments: {} }
+      params: {
+        name: 'save_dilution',
+        arguments: {
+          dilution: {
+            dilutionId: 'dil-stdio-01',
+            title: 'Stdio Dilution Test',
+            targetConc: 50,
+            targetUnit: 'ng/µL',
+            items: [
+              { name: 'sgRNA-1', stockConc: 500, stockUnit: 'ng/µL', stockUl: 1, diluentUl: 9, finalUl: 10, status: 'ok' }
+            ]
+          }
+        }
+      }
     });
-    assert.equal(seedRes.result.isError, false);
+    assert.equal(dilRes.result.isError, false);
 
     const callRes = await sendAndWait({
       jsonrpc: '2.0',
       id: 4,
       method: 'tools/call',
-      params: { name: 'search_samples', arguments: { tissueType: '血清' } }
+      params: { name: 'list_entities', arguments: { collection: 'dilutions', summaryOnly: true } }
     });
     const payload = JSON.parse(callRes.result.content[0].text);
-    assert.ok(payload.count >= 4);
+    assert.equal(payload.count, 1);
 
     child.stdin.end();
     await new Promise((resolve) => child.once('close', resolve));

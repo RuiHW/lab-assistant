@@ -1583,3 +1583,88 @@ textarea.lab-input {
 .lab-gelnote-sidebar {
   min-width: 0;
 }
+
+/* Mobile overflow safeguard & Dilution Calculator */
+.lab-card {
+  min-width: 0;
+  max-width: 100%;
+}
+.lab-table-wrap {
+  max-width: 100%;
+}
+.lab-select--compact {
+  width: auto;
+  min-width: 82px;
+  flex-shrink: 0;
+}
+.lab-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.lab-dilution-metric-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+@media (max-width: 780px) {
+  .lab-grid-4,
+  .lab-dilution-metric-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 480px) {
+  .lab-grid-4 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.lab-dilution-metric {
+  background: var(--lab-surface);
+  border: 1px solid var(--lab-border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.lab-dilution-metric.is-sage {
+  background: var(--lab-sage-soft);
+  border-color: var(--lab-sage-border);
+}
+.lab-dilution-metric-val {
+  font-size: 20px;
+  font-weight: 700;
+}
+.lab-dilution-plan-box {
+  background: var(--lab-amber-soft);
+  border: 1px solid var(--lab-amber-border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.lab-dilution-plan-item {
+  font-size: 12px;
+  color: var(--lab-text);
+  line-height: 1.45;
+  margin-top: 2px;
+}
+.lab-schedule-card {
+  border: 1px solid var(--lab-border);
+  border-radius: 12px;
+  padding: 12px 14px;
+  background: var(--lab-surface-subtle);
+}
+.lab-week-day {
+  cursor: pointer;
+  border: 1px solid var(--lab-border);
+  text-align: left;
+  font-family: inherit;
+  color: inherit;
+}
+.lab-week-day.is-selected {
+  outline: 2px solid var(--lab-sage);
+  outline-offset: 1px;
+}
+

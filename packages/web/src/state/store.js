@@ -1,21 +1,24 @@
 import {
   addDaysToDateString,
+  calculateBatchDilution,
+  calculateDilutionItem,
   findEmptyCoords,
   instantiateSopTemplate,
+  parseSopStepsText,
   planEndpointHarvest,
   toLocalDateString,
   validateAssay,
   validateCohort,
   validateCryoBox,
+  validateDilution,
   validateGridDimensions,
   validateRecipe,
-  validateSchedule
+  validateSchedule,
+  validateTemplate
 } from '../../../shared/src/index.js';
 import {
   COLLECTIONS,
-  ID_FIELDS,
-  resetToDemoData,
-  seedIfEmpty
+  ID_FIELDS
 } from '../storage/adapter.js';
 import {
   createPlatformStorageAdapter,
@@ -31,6 +34,7 @@ import {
   resolveGoogleClientId,
   resolveGoogleClientSecret
 } from '../storage/google-drive.js';
+import { createDefaultDilutionDraft } from '../components/DilutionCalculator.js';
 import { uid } from '../utils/dom.js';
 
 function clone(v) {
@@ -81,7 +85,7 @@ export class LabStore {
       mcpConfigSnippet: '',
       activeTab: 'today', // 'today' | 'animals' | 'molecular' | 'biobank'
       molecularSubTab: 'plate', // 'plate' | 'gel'
-      biobankSubTab: 'cryobox', // 'cryobox' | 'recipes' | 'sop_audit'
+      biobankSubTab: 'cryobox', // 'cryobox' | 'dilution' | 'recipes' | 'sop_audit'
 
       // Collections
       cohorts: [],
@@ -90,9 +94,11 @@ export class LabStore {
       templates: [],
       schedules: [],
       recipes: [],
+      dilutions: [],
       audit_logs: [],
 
       // UI selections & filters
+      todaySelectedDate: null,
       animalFilter: 'all', // 'all' | 'due'
       selectedCohortFilter: 'all',
       highlightedCageId: null,
@@ -122,6 +128,9 @@ export class LabStore {
 
       selectedRecipeId: null,
       recipeTargetVolumeMl: null,
+
+      dilutionDraft: createDefaultDilutionDraft(),
+      expandedDilutionIds: [],
 
       expandedAuditIds: [],
 
@@ -170,7 +179,6 @@ export class LabStore {
 
   async init() {
     const backendInfo = await this.adapter.init();
-    await seedIfEmpty(this.adapter);
     await this.syncManager.loadSyncMeta();
     const notificationPrefs = await this.notifications.loadPrefs();
     const notificationPermission = await this.notifications.getPermissionStatus();
@@ -200,6 +208,7 @@ export class LabStore {
       loaded[c] = await this.adapter.list(c);
     }
     loaded.audit_logs.sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
+    loaded.dilutions.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
 
     const plates = loaded.assays.filter((a) => a.type === 'plate_96');
     const gels = loaded.assays.filter((a) => a.type === 'dna_gel');
@@ -357,6 +366,123 @@ export class LabStore {
       });
     });
     this.toast('观察记录已挂载到当前步骤', 'success');
+    return true;
+  }
+
+  async createScheduleOrStep(payload) {
+    const today = toLocalDateString(new Date());
+    const stepTitle = (payload.stepTitle || '').trim();
+    if (!stepTitle) {
+      this.toast('请填写实验步骤名称', 'error');
+      return false;
+    }
+    const scheduledDate = (payload.scheduledDate || '').trim() || today;
+    const scheduledTime = (payload.scheduledTime || '').trim() || '09:00';
+    const durationMinutes = Math.max(1, Number.parseInt(payload.durationMinutes || '30', 10) || 30);
+    const linkedCohortId = (payload.linkedCohortId || '').trim() || null;
+    const linkedCageIds = Array.isArray(payload.linkedCageIds) ? payload.linkedCageIds.filter(Boolean) : [];
+    const linkedSamples = Array.isArray(payload.linkedSamples) ? payload.linkedSamples : [];
+
+    const newStep = {
+      stepId: uid('step'),
+      title: stepTitle,
+      offsetLabel: payload.offsetLabel || '自定义',
+      scheduledDate,
+      scheduledTime,
+      durationMinutes,
+      status: 'pending',
+      startedAt: null,
+      completedAt: null,
+      linkedCohortId,
+      linkedCageIds,
+      linkedSamples,
+      observations: []
+    };
+
+    let targetSched;
+    if (payload.mode === 'existing' && payload.existingScheduleId) {
+      targetSched = clone(this.state.schedules.find((s) => s.scheduleId === payload.existingScheduleId));
+      if (!targetSched) {
+        this.toast('未找到所选排期', 'error');
+        return false;
+      }
+      targetSched.steps.push(newStep);
+    } else {
+      const scheduleTitle = (payload.scheduleTitle || '').trim() || `${stepTitle} (${scheduledDate})`;
+      targetSched = {
+        scheduleId: uid('sched'),
+        title: scheduleTitle,
+        templateId: null,
+        startDate: scheduledDate,
+        status: 'active',
+        googleCalendarSyncStatus: 'unconfigured',
+        steps: [newStep]
+      };
+    }
+
+    const res = validateSchedule(targetSched);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('schedules', res.data);
+    this.state.todaySelectedDate = scheduledDate;
+    await this.reloadAll();
+    this.toast(`已添加实验步骤「${stepTitle}」`, 'success');
+    return true;
+  }
+
+  async editScheduleStep(scheduleId, stepId, patch) {
+    const cleanTitle = (patch.title || '').trim();
+    if (!cleanTitle) {
+      this.toast('步骤名称不能为空', 'error');
+      return false;
+    }
+    let ok = false;
+    await this._updateScheduleStep(scheduleId, stepId, (step) => {
+      step.title = cleanTitle;
+      if (patch.scheduledDate) step.scheduledDate = patch.scheduledDate;
+      if (patch.scheduledTime) step.scheduledTime = patch.scheduledTime;
+      if (patch.durationMinutes !== undefined) {
+        step.durationMinutes = Math.max(1, Number.parseInt(patch.durationMinutes, 10) || 30);
+      }
+      if (patch.linkedCohortId !== undefined) step.linkedCohortId = patch.linkedCohortId || null;
+      if (Array.isArray(patch.linkedCageIds)) step.linkedCageIds = patch.linkedCageIds;
+      if (Array.isArray(patch.linkedSamples)) step.linkedSamples = patch.linkedSamples;
+      ok = true;
+    });
+    if (ok) {
+      if (patch.scheduledDate) this.setState({ todaySelectedDate: patch.scheduledDate });
+      this.toast('已更新实验步骤', 'success');
+    }
+    return ok;
+  }
+
+  async deleteScheduleStep(scheduleId, stepId) {
+    const sched = clone(this.state.schedules.find((s) => s.scheduleId === scheduleId));
+    if (!sched) return false;
+    sched.steps = (sched.steps || []).filter((st) => st.stepId !== stepId);
+    if (sched.steps.length === 0) {
+      await this.adapter.delete('schedules', scheduleId);
+      await this.reloadAll();
+      this.toast('已删除该步骤及空排期', 'info');
+      return true;
+    }
+    const res = validateSchedule(sched);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('schedules', res.data);
+    await this.reloadAll();
+    this.toast('已删除实验步骤', 'info');
+    return true;
+  }
+
+  async deleteSchedule(scheduleId) {
+    await this.adapter.delete('schedules', scheduleId);
+    await this.reloadAll();
+    this.toast('已删除整个排期', 'info');
     return true;
   }
 
@@ -551,6 +677,110 @@ export class LabStore {
     return true;
   }
 
+  async updateCohortInfo(cohortId, patch) {
+    const cohort = clone(this.state.cohorts.find((c) => c.cohortId === cohortId));
+    if (!cohort) return false;
+    cohort.name = (patch.name || '').trim();
+    cohort.strain = (patch.strain || '').trim();
+    cohort.modelingMethod = (patch.modelingMethod || '').trim();
+    if (patch.startDate) cohort.startDate = patch.startDate;
+    cohort.notes = (patch.notes || '').trim();
+    const res = validateCohort(cohort);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('cohorts', res.data);
+    await this.reloadAll();
+    this.toast(`已更新动物批次「${res.data.name}」`, 'success');
+    return true;
+  }
+
+  async deleteCohort(cohortId) {
+    await this.adapter.delete('cohorts', cohortId);
+    if (this.state.selectedCohortFilter === cohortId) {
+      this.state.selectedCohortFilter = 'all';
+    }
+    this.state.highlightedCageId = null;
+    await this.reloadAll();
+    this.toast('已删除动物批次', 'info');
+    return true;
+  }
+
+  async updateCageInfo(cohortId, cageId, patch) {
+    const cohort = clone(this.state.cohorts.find((c) => c.cohortId === cohortId));
+    if (!cohort) return false;
+    const cage = cohort.cages.find((cg) => cg.cageId === cageId);
+    if (!cage) return false;
+    cage.label = (patch.label || '').trim() || cage.cageId;
+    cage.location = (patch.location || '').trim();
+    cage.group = (patch.group || '').trim();
+    const res = validateCohort(cohort);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('cohorts', res.data);
+    await this.reloadAll();
+    this.toast(`已更新笼位 ${cage.cageId}`, 'success');
+    return true;
+  }
+
+  async deleteCage(cohortId, cageId) {
+    const cohort = clone(this.state.cohorts.find((c) => c.cohortId === cohortId));
+    if (!cohort) return false;
+    cohort.cages = cohort.cages.filter((cg) => cg.cageId !== cageId);
+    cohort.animals = cohort.animals.filter((a) => a.cageId !== cageId);
+    const res = validateCohort(cohort);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('cohorts', res.data);
+    if (this.state.highlightedCageId === cageId) this.state.highlightedCageId = null;
+    await this.reloadAll();
+    this.toast(`已删除笼位 ${cageId} 及其笼内小鼠记录`, 'info');
+    return true;
+  }
+
+  async updateAnimal(cohortId, animalId, patch) {
+    const cohort = clone(this.state.cohorts.find((c) => c.cohortId === cohortId));
+    if (!cohort) return false;
+    const animal = cohort.animals.find((a) => a.animalId === animalId);
+    if (!animal) return false;
+    if (patch.earTag !== undefined) animal.earTag = String(patch.earTag).trim() || animal.earTag;
+    if (patch.sex !== undefined) animal.sex = patch.sex || animal.sex;
+    if (patch.group !== undefined) animal.group = String(patch.group).trim();
+    if (patch.genotype !== undefined) animal.genotype = String(patch.genotype).trim() || '待鉴定';
+    if (patch.status !== undefined) animal.status = patch.status || 'alive';
+    if (patch.cageId !== undefined && patch.cageId) animal.cageId = patch.cageId;
+    if (patch.notes !== undefined) animal.notes = String(patch.notes).trim();
+    const res = validateCohort(cohort);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('cohorts', res.data);
+    await this.reloadAll();
+    this.toast(`已保存小鼠 ${animalId} 档案`, 'success');
+    return true;
+  }
+
+  async deleteAnimal(cohortId, animalId) {
+    const cohort = clone(this.state.cohorts.find((c) => c.cohortId === cohortId));
+    if (!cohort) return false;
+    cohort.animals = cohort.animals.filter((a) => a.animalId !== animalId);
+    const res = validateCohort(cohort);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('cohorts', res.data);
+    await this.reloadAll();
+    this.toast(`已删除小鼠 ${animalId}`, 'info');
+    return true;
+  }
+
   async executeEndpointHarvest({ cohortId, animalIds, tissues, boxId, markHarvested = true }) {
     const cohort = clone(this.state.cohorts.find((c) => c.cohortId === cohortId));
     const box = clone(this.state.biobank.find((b) => b.boxId === boxId));
@@ -737,6 +967,67 @@ export class LabStore {
     await this.reloadAll();
   }
 
+  async updatePlateGroups(assayId, groups) {
+    const plate = clone(this.state.assays.find((a) => a.assayId === assayId && a.type === 'plate_96'));
+    if (!plate) return false;
+    if (!Array.isArray(groups) || groups.length === 0) {
+      this.toast('请至少保留 1 个分组', 'error');
+      return false;
+    }
+    plate.groups = groups;
+    const res = validateAssay(plate);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('assays', res.data);
+    if (this.state.platePaintGroupId && !groups.some((g) => g.groupId === this.state.platePaintGroupId)) {
+      this.state.platePaintGroupId = null;
+    }
+    await this.reloadAll();
+    this.toast('已更新孔板条件分组', 'success');
+    return true;
+  }
+
+  async updatePlateMixConfig(assayId, { reactionVolumeUl, overagePercent, reagents }) {
+    const plate = clone(this.state.assays.find((a) => a.assayId === assayId && a.type === 'plate_96'));
+    if (!plate) return false;
+    plate.masterMix = {
+      reactionVolumeUl: Number(reactionVolumeUl),
+      overagePercent: Math.max(0, Number(overagePercent) || 0),
+      reagents: Array.isArray(reagents) ? reagents : []
+    };
+    const res = validateAssay(plate);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('assays', res.data);
+    this.state.plateOverageOverride = null;
+    await this.reloadAll();
+    this.toast('已更新 Master Mix 配液配方', 'success');
+    return true;
+  }
+
+  async deleteAssay(assayId) {
+    const assay = this.state.assays.find((a) => a.assayId === assayId);
+    if (assay?.gelNote?.mediaId && typeof this.adapter.deleteMedia === 'function') {
+      await this.adapter.deleteMedia(assay.gelNote.mediaId).catch(() => {});
+    }
+    await this.adapter.delete('assays', assayId);
+    if (this.state.selectedPlateId === assayId) {
+      this.state.selectedPlateId = null;
+      this.state.selectedWellCoord = 'A1';
+      this.state.plateBenchMode = false;
+    }
+    if (this.state.selectedGelId === assayId) {
+      this.state.selectedGelId = null;
+    }
+    await this.reloadAll();
+    this.toast('已删除该分子实验', 'info');
+    return true;
+  }
+
   async createCustomGel({ name, gelPercent = 1.5, ladderSpec = 'DL2000 DNA Marker', laneCount = 8 }) {
     const count = Math.max(2, Math.min(24, Number.parseInt(laneCount, 10) || 8));
     const lanes = [
@@ -801,11 +1092,68 @@ export class LabStore {
     return true;
   }
 
+  async addGelLane(assayId, label = '') {
+    const gel = clone(this.state.assays.find((a) => a.assayId === assayId && a.type === 'dna_gel'));
+    if (!gel) return false;
+    const maxNum = (gel.lanes || []).reduce((mx, l) => Math.max(mx, l.laneNumber || 0), 0);
+    const nextNum = maxNum + 1;
+    gel.lanes.push({
+      laneNumber: nextNum,
+      label: (label || '').trim() || `Sample-${nextNum}`,
+      isLadder: false,
+      cohortId: null,
+      animalId: null,
+      expectedBandsBp: [],
+      observedBandsBp: [],
+      calledGenotype: '',
+      syncedToAnimal: false,
+      notes: ''
+    });
+    const res = validateAssay(gel);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('assays', res.data);
+    await this.reloadAll();
+    this.toast(`已新增泳道 L${nextNum}`, 'success');
+    return true;
+  }
+
+  async deleteGelLane(assayId, laneNumber) {
+    const gel = clone(this.state.assays.find((a) => a.assayId === assayId && a.type === 'dna_gel'));
+    if (!gel) return false;
+    const target = gel.lanes.find((l) => l.laneNumber === laneNumber);
+    if (!target) return false;
+    if (target.isLadder) {
+      this.toast('Marker 泳道不可删除', 'error');
+      return false;
+    }
+    if (gel.lanes.length <= 1) {
+      this.toast('至少保留 1 个泳道', 'error');
+      return false;
+    }
+    gel.lanes = gel.lanes.filter((l) => l.laneNumber !== laneNumber);
+    const res = validateAssay(gel);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('assays', res.data);
+    await this.reloadAll();
+    this.toast(`已删除泳道 L${laneNumber}`, 'info');
+    return true;
+  }
+
   async updateGelLane(assayId, laneNumber, patch) {
     const gel = clone(this.state.assays.find((a) => a.assayId === assayId && a.type === 'dna_gel'));
     if (!gel) return;
     const lane = gel.lanes.find((l) => l.laneNumber === laneNumber);
     if (!lane) return;
+    if (patch.label !== undefined && !String(patch.label).trim()) {
+      this.toast('泳道标签不能为空', 'error');
+      return;
+    }
     Object.assign(lane, patch);
     if (patch.calledGenotype !== undefined) {
       lane.syncedToAnimal = false;
@@ -1029,6 +1377,37 @@ export class LabStore {
     return true;
   }
 
+  async updateCryoBoxInfo(boxId, patch) {
+    const box = clone(this.state.biobank.find((b) => b.boxId === boxId));
+    if (!box) return false;
+    box.name = (patch.name || '').trim();
+    box.freezerLocation = (patch.freezerLocation || '').trim();
+    box.notes = (patch.notes || '').trim();
+    box.updatedAt = toLocalDateString(new Date());
+    const res = validateCryoBox(box);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('biobank', res.data);
+    await this.reloadAll();
+    this.toast(`已更新冻存盒「${res.data.name}」`, 'success');
+    return true;
+  }
+
+  async deleteCryoBox(boxId) {
+    await this.adapter.delete('biobank', boxId);
+    if (this.state.selectedBoxId === boxId) {
+      this.state.selectedBoxId = null;
+      this.state.selectedSlotCoord = 'A1';
+      this.state.highlightedSlotCoords = [];
+      this.state.boxSelectedCoords = [];
+    }
+    await this.reloadAll();
+    this.toast('已删除冻存盒', 'info');
+    return true;
+  }
+
   async addRecipe(payload) {
     const recipe = {
       recipeId: uid('rec'),
@@ -1051,6 +1430,238 @@ export class LabStore {
     await this.reloadAll();
     this.toast(`已新增配方「${res.data.name}」`, 'success');
     return true;
+  }
+
+  async updateRecipe(recipeId, payload) {
+    const existing = this.state.recipes.find((r) => r.recipeId === recipeId);
+    if (!existing) return false;
+    const recipe = {
+      ...clone(existing),
+      name: (payload.name || '').trim(),
+      category: (payload.category || '').trim() || '常用缓冲液',
+      baseVolumeMl: Number(payload.baseVolumeMl),
+      ph: (payload.ph || '').trim(),
+      storage: (payload.storage || '').trim() || '室温',
+      benchTip: (payload.benchTip || '').trim(),
+      components: payload.components
+    };
+    const res = validateRecipe(recipe);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('recipes', res.data);
+    this.state.recipeTargetVolumeMl = res.data.baseVolumeMl;
+    await this.reloadAll();
+    this.toast(`已更新配方「${res.data.name}」`, 'success');
+    return true;
+  }
+
+  async deleteRecipe(recipeId) {
+    await this.adapter.delete('recipes', recipeId);
+    if (this.state.selectedRecipeId === recipeId) {
+      this.state.selectedRecipeId = null;
+      this.state.recipeTargetVolumeMl = null;
+    }
+    await this.reloadAll();
+    this.toast('已删除配方', 'info');
+    return true;
+  }
+
+  async addTemplate({ name, category, description, stepsText }) {
+    let steps;
+    try {
+      steps = parseSopStepsText(stepsText);
+    } catch (err) {
+      this.toast(err.message, 'error');
+      return false;
+    }
+    const tpl = {
+      templateId: uid('tpl'),
+      name: (name || '').trim(),
+      category: (category || '').trim() || '常规实验',
+      description: (description || '').trim(),
+      steps
+    };
+    const res = validateTemplate(tpl);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('templates', res.data);
+    await this.reloadAll();
+    this.toast(`已新增 SOP 模板「${res.data.name}」`, 'success');
+    return true;
+  }
+
+  async updateTemplate(templateId, { name, category, description, stepsText }) {
+    const existing = this.state.templates.find((t) => t.templateId === templateId);
+    if (!existing) return false;
+    let steps;
+    try {
+      steps = parseSopStepsText(stepsText);
+    } catch (err) {
+      this.toast(err.message, 'error');
+      return false;
+    }
+    const tpl = {
+      ...clone(existing),
+      name: (name || '').trim(),
+      category: (category || '').trim() || '常规实验',
+      description: (description || '').trim(),
+      steps
+    };
+    const res = validateTemplate(tpl);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('templates', res.data);
+    await this.reloadAll();
+    this.toast(`已更新 SOP 模板「${res.data.name}」`, 'success');
+    return true;
+  }
+
+  async deleteTemplate(templateId) {
+    await this.adapter.delete('templates', templateId);
+    await this.reloadAll();
+    this.toast('已删除 SOP 模板', 'info');
+    return true;
+  }
+
+  getDilutionExportPayload() {
+    const draft = this.state.dilutionDraft;
+    if (draft.inputMode === 'single') {
+      const res = calculateDilutionItem(draft.singleItem || {}, draft);
+      return {
+        title: (draft.recordTitle || '').trim() || `${res.name} → ${draft.targetConc} ${draft.targetUnit}`,
+        targetConc: Number(draft.targetConc),
+        targetUnit: draft.targetUnit,
+        diluentName: draft.diluentName || 'Nuclease-free Water',
+        items: String(draft.singleItem?.stockConc ?? '').trim() !== '' ? [res] : []
+      };
+    }
+    const activeRows = (draft.rows || []).filter((r) => String(r.stockConc ?? '').trim() !== '');
+    const batch = calculateBatchDilution({ ...draft, items: activeRows });
+    return {
+      title:
+        (draft.recordTitle || '').trim() ||
+        `${activeRows[0]?.name || '批量稀释'} 等 ${activeRows.length} 条 → ${draft.targetConc} ${draft.targetUnit}`,
+      targetConc: Number(draft.targetConc),
+      targetUnit: draft.targetUnit,
+      diluentName: draft.diluentName || 'Nuclease-free Water',
+      items: batch.items
+    };
+  }
+
+  async saveDilutionRecord() {
+    const draft = this.state.dilutionDraft;
+    const payload = this.getDilutionExportPayload();
+    if (!payload.items || payload.items.length === 0) {
+      this.toast('请先填写至少 1 条有效的原液浓度', 'error');
+      return null;
+    }
+    const entity = {
+      dilutionId: uid('dil'),
+      title: payload.title,
+      createdAt: new Date().toISOString(),
+      inputMode: draft.inputMode,
+      calcMode: draft.calcMode,
+      targetConc: Number(draft.targetConc),
+      targetUnit: draft.targetUnit,
+      fixedStockUl: Number(draft.fixedStockUl || 1),
+      fixedFinalUl: Number(draft.fixedFinalUl || 20),
+      minPipetteUl: Number(draft.minPipetteUl || 0.5),
+      diluentName: draft.diluentName || 'Nuclease-free Water',
+      moleculeType: draft.moleculeType || 'ssRNA',
+      lengthNt: Number(draft.lengthNt || 100),
+      customMwKda: Number(draft.customMwKda || 160),
+      notes: (draft.recordNotes || '').trim(),
+      items: payload.items.map((it) => ({
+        name: it.name,
+        stockConc: it.stockConc,
+        stockUnit: it.stockUnit,
+        targetConc: it.targetConc,
+        targetUnit: it.targetUnit,
+        dilutionFactor: it.dilutionFactor,
+        stockUl: it.stockUl,
+        diluentUl: it.diluentUl,
+        finalUl: it.finalUl,
+        status: it.status,
+        warnings: it.warnings || [],
+        enlargedPlan: it.enlargedPlan || null,
+        twoStepPlan: it.twoStepPlan || null,
+        suggestionText: it.suggestionText || ''
+      }))
+    };
+
+    const res = validateDilution(entity);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return null;
+    }
+    await this.adapter.put('dilutions', res.data);
+    this.state.expandedDilutionIds = Array.from(new Set([res.data.dilutionId, ...(this.state.expandedDilutionIds || [])]));
+    await this.reloadAll();
+    this.toast(`已保存稀释记录「${res.data.title}」`, 'success');
+    return res.data;
+  }
+
+  async deleteDilutionRecord(dilutionId) {
+    await this.adapter.delete('dilutions', dilutionId);
+    this.state.expandedDilutionIds = (this.state.expandedDilutionIds || []).filter((id) => id !== dilutionId);
+    await this.reloadAll();
+    this.toast('已删除稀释记录', 'info');
+    return true;
+  }
+
+  loadDilutionRecordIntoDraft(dilutionId) {
+    const rec = this.state.dilutions.find((d) => d.dilutionId === dilutionId);
+    if (!rec) return false;
+    const rows = (rec.items || []).map((it, idx) => ({
+      rowId: uid(`dil-row-${idx + 1}`),
+      name: it.name,
+      stockConc: it.stockConc,
+      stockUnit: it.stockUnit
+    }));
+    const first = rows[0] || { rowId: 'single', name: 'Sample-1', stockConc: '', stockUnit: 'ng/µL' };
+    this.setState({
+      dilutionDraft: {
+        ...createDefaultDilutionDraft(),
+        inputMode: rec.inputMode || 'batch',
+        calcMode: rec.calcMode || 'fixed_stock',
+        targetConc: rec.targetConc,
+        targetUnit: rec.targetUnit,
+        fixedStockUl: rec.fixedStockUl || 1,
+        fixedFinalUl: rec.fixedFinalUl || 20,
+        minPipetteUl: rec.minPipetteUl || 0.5,
+        diluentName: rec.diluentName || 'Nuclease-free Water',
+        moleculeType: rec.moleculeType || 'ssRNA',
+        lengthNt: rec.lengthNt || 100,
+        customMwKda: rec.customMwKda || 160,
+        recordTitle: rec.title || '',
+        recordNotes: rec.notes || '',
+        singleItem: { ...first, rowId: 'single' },
+        rows: rows.length > 0 ? rows : createDefaultDilutionDraft().rows
+      }
+    });
+    this.toast(`已将「${rec.title}」载入计算器`, 'info');
+    return true;
+  }
+
+  async deleteEntityConfirmed({ entityType, entityId, parentId } = {}) {
+    if (entityType === 'schedules') return this.deleteSchedule(entityId);
+    if (entityType === 'schedule_step') return this.deleteScheduleStep(parentId, entityId);
+    if (entityType === 'cohorts') return this.deleteCohort(entityId);
+    if (entityType === 'cages') return this.deleteCage(parentId, entityId);
+    if (entityType === 'animals') return this.deleteAnimal(parentId, entityId);
+    if (entityType === 'assays') return this.deleteAssay(entityId);
+    if (entityType === 'gel_lane') return this.deleteGelLane(parentId, Number(entityId));
+    if (entityType === 'biobank') return this.deleteCryoBox(entityId);
+    if (entityType === 'recipes') return this.deleteRecipe(entityId);
+    if (entityType === 'templates') return this.deleteTemplate(entityId);
+    if (entityType === 'dilutions') return this.deleteDilutionRecord(entityId);
+    return false;
   }
 
   async applySopTemplate(templateId, options) {
@@ -1155,7 +1766,6 @@ export class LabStore {
     if (typeof this.adapter.pickDataDir !== 'function') return;
     const picked = await this.adapter.pickDataDir();
     if (!picked) return;
-    await seedIfEmpty(this.adapter);
     const mcpConfigSnippet =
       (await this.adapter.getMcpConfigSnippet?.().catch(() => '')) || this.state.mcpConfigSnippet;
     await this.reloadAll();
@@ -1247,8 +1857,9 @@ export class LabStore {
     this.toast('已从 JSON 备份恢复全部实验数据', 'success');
   }
 
-  async resetDemo() {
-    await resetToDemoData(this.adapter);
+  async clearAllData() {
+    await this.adapter.clearAll();
+    this.syncManager.dirtyQueue?.clear();
     this.state.selectedPlateId = null;
     this.state.selectedGelId = null;
     this.state.selectedBoxId = null;
@@ -1256,7 +1867,13 @@ export class LabStore {
     this.state.selectedSlotCoord = null;
     this.state.selectedWellCoord = null;
     this.state.highlightedSlotCoords = [];
+    this.state.highlightedCageId = null;
+    this.state.selectedCohortFilter = 'all';
+    this.state.expandedDilutionIds = [];
+    this.state.expandedAuditIds = [];
+    this.state.todaySelectedDate = null;
+    this.state.dilutionDraft = createDefaultDilutionDraft();
     await this.reloadAll();
-    this.toast('已重置为开箱演示数据', 'info');
+    this.toast('已清空全部本地数据', 'info');
   }
 }

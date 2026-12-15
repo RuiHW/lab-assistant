@@ -476,3 +476,105 @@ export function validateAuditLog(input) {
     rolledBackAt: input.rolledBackAt || null
   });
 }
+
+const VALID_DILUTION_UNITS = ['ng/µL', 'µg/mL', 'mg/mL', 'µM', 'nM'];
+
+function normDilutionUnit(unit) {
+  const s = String(unit || '').trim().replace(/μ/g, 'µ').toLowerCase();
+  if (s === 'ng/µl' || s === 'ng/ul') return 'ng/µL';
+  if (s === 'µg/ml' || s === 'ug/ml') return 'µg/mL';
+  if (s === 'mg/ml') return 'mg/mL';
+  if (s === 'µm' || s === 'um') return 'µM';
+  if (s === 'nm') return 'nM';
+  return '';
+}
+
+/**
+ * 7. 稀释计算记录 (dilutions/{dilutionId}.json)
+ */
+export function validateDilution(input) {
+  const errors = [];
+  if (!isPlainObject(input)) return fail(['dilution 必须为对象']);
+
+  if (!isNonEmptyString(input.dilutionId)) errors.push('dilutionId 不能为空');
+  if (!isNonEmptyString(input.title)) errors.push('记录标题 title 不能为空');
+
+  const inputMode = input.inputMode || 'batch';
+  if (inputMode !== 'batch' && inputMode !== 'single') {
+    errors.push('inputMode 必须为 batch 或 single');
+  }
+  const calcMode = input.calcMode || 'fixed_stock';
+  if (calcMode !== 'fixed_stock' && calcMode !== 'fixed_final') {
+    errors.push('calcMode 必须为 fixed_stock 或 fixed_final');
+  }
+  if (!isFiniteNumber(input.targetConc) || input.targetConc <= 0) {
+    errors.push('targetConc 必须为正数');
+  }
+  const normTargetUnit = normDilutionUnit(input.targetUnit);
+  if (!VALID_DILUTION_UNITS.includes(normTargetUnit)) {
+    errors.push(`targetUnit 必须为 ${VALID_DILUTION_UNITS.join(' / ')}`);
+  }
+
+  const fixedStockUl = input.fixedStockUl ?? 1;
+  const fixedFinalUl = input.fixedFinalUl ?? 20;
+  const minPipetteUl = input.minPipetteUl ?? 0.5;
+  if (!isFiniteNumber(fixedStockUl) || fixedStockUl <= 0) {
+    errors.push('fixedStockUl 必须为正数');
+  }
+  if (!isFiniteNumber(fixedFinalUl) || fixedFinalUl <= 0) {
+    errors.push('fixedFinalUl 必须为正数');
+  }
+  if (!isFiniteNumber(minPipetteUl) || minPipetteUl <= 0) {
+    errors.push('minPipetteUl 必须为正数');
+  }
+
+  const moleculeType = input.moleculeType || 'ssRNA';
+  if (!['ssRNA', 'ssDNA', 'dsDNA', 'custom'].includes(moleculeType)) {
+    errors.push('moleculeType 必须为 ssRNA / ssDNA / dsDNA / custom');
+  }
+
+  if (!Array.isArray(input.items) || input.items.length === 0) {
+    errors.push('items 必须为非空数组');
+  } else {
+    input.items.forEach((it, idx) => {
+      if (!isPlainObject(it)) {
+        errors.push(`items[${idx}] 必须为对象`);
+        return;
+      }
+      if (!isNonEmptyString(it.name)) errors.push(`items[${idx}].name 不能为空`);
+      if (!isFiniteNumber(it.stockConc) || it.stockConc < 0) errors.push(`items[${idx}].stockConc 必须为非负数`);
+      if (!VALID_DILUTION_UNITS.includes(normDilutionUnit(it.stockUnit))) {
+        errors.push(`items[${idx}].stockUnit 无效`);
+      }
+      if (!isFiniteNumber(it.stockUl)) errors.push(`items[${idx}].stockUl 必须为数字`);
+      if (!isFiniteNumber(it.diluentUl)) errors.push(`items[${idx}].diluentUl 必须为数字`);
+      if (!isFiniteNumber(it.finalUl)) errors.push(`items[${idx}].finalUl 必须为数字`);
+      if (!isNonEmptyString(it.status)) errors.push(`items[${idx}].status 不能为空`);
+    });
+  }
+
+  if (errors.length > 0) return fail(errors);
+
+  return pass({
+    ...input,
+    createdAt: isNonEmptyString(input.createdAt) ? input.createdAt : new Date().toISOString(),
+    inputMode,
+    calcMode,
+    targetUnit: normTargetUnit,
+    fixedStockUl,
+    fixedFinalUl,
+    minPipetteUl,
+    diluentName: isNonEmptyString(input.diluentName) ? input.diluentName.trim() : 'Nuclease-free Water',
+    moleculeType,
+    lengthNt: isFiniteNumber(input.lengthNt) ? input.lengthNt : 100,
+    customMwKda: isFiniteNumber(input.customMwKda) ? input.customMwKda : 160,
+    notes: input.notes || '',
+    items: input.items.map((it) => ({
+      ...it,
+      stockUnit: normDilutionUnit(it.stockUnit),
+      suggestionText: it.suggestionText || '',
+      warnings: Array.isArray(it.warnings) ? it.warnings : []
+    }))
+  });
+}
+

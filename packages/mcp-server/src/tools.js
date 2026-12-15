@@ -2,13 +2,13 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
   addDaysToDateString,
-  createDemoDataset,
   instantiateSopTemplate,
   planEndpointHarvest,
   toLocalDateString,
   validateAssay,
   validateCohort,
   validateCryoBox,
+  validateDilution,
   validateSchedule
 } from '../../shared/src/index.js';
 import {
@@ -27,13 +27,13 @@ export const TOOL_DEFINITIONS = [
   {
     name: 'list_entities',
     description:
-      '列出指定集合中的全部实体（cohorts / biobank / assays / templates / schedules / recipes / audit_logs）。只读操作。',
+      '列出指定集合中的全部实体（cohorts / biobank / assays / templates / schedules / recipes / dilutions / audit_logs）。只读操作。',
     inputSchema: {
       type: 'object',
       properties: {
         collection: {
           type: 'string',
-          enum: ['cohorts', 'biobank', 'assays', 'templates', 'schedules', 'recipes', 'audit_logs']
+          enum: ['cohorts', 'biobank', 'assays', 'templates', 'schedules', 'recipes', 'dilutions', 'audit_logs']
         },
         summaryOnly: { type: 'boolean', description: '为 true 时只返回核心摘要字段' }
       },
@@ -48,7 +48,7 @@ export const TOOL_DEFINITIONS = [
       properties: {
         collection: {
           type: 'string',
-          enum: ['cohorts', 'biobank', 'assays', 'templates', 'schedules', 'recipes', 'audit_logs']
+          enum: ['cohorts', 'biobank', 'assays', 'templates', 'schedules', 'recipes', 'dilutions', 'audit_logs']
         },
         entityId: { type: 'string' }
       },
@@ -165,13 +165,15 @@ export const TOOL_DEFINITIONS = [
     }
   },
   {
-    name: 'seed_demo_workspace',
-    description: '初始化或补充开箱即用湿实验演示数据到 LAB_DATA_DIR（含队列、冻存盒、孔板、凝胶、SOP 模板、配方与审计日志）。',
+    name: 'save_dilution',
+    description: '保存稀释计算记录 JSON（dilutions/{dilutionId}.json），强制通过 Schema 校验并在覆盖前写快照到 audit_logs/。',
     inputSchema: {
       type: 'object',
       properties: {
-        overwrite: { type: 'boolean', description: '若实体已存在是否覆盖（覆盖前同样写快照）' }
-      }
+        dilution: { type: 'object', description: '完整 dilution 记录对象（包含 dilutionId, title, targetConc, targetUnit, items 等）' },
+        summary: { type: 'string' }
+      },
+      required: ['dilution']
     }
   },
   {
@@ -314,6 +316,16 @@ export function createToolExecutor(storage) {
               name: item.name,
               type: item.type,
               hasGelNote: Boolean(item.gelNote?.mediaId || item.gelNote?.sidecar)
+            };
+          }
+          if (col === 'dilutions') {
+            return {
+              dilutionId: item.dilutionId,
+              title: item.title,
+              targetConc: item.targetConc,
+              targetUnit: item.targetUnit,
+              itemCount: item.items?.length || 0,
+              createdAt: item.createdAt
             };
           }
           return item;
@@ -523,29 +535,17 @@ export function createToolExecutor(storage) {
       case 'rollback_audit_log':
         return storage.rollbackAuditLog(args.logId);
 
-      case 'seed_demo_workspace': {
-        storage.assertWritable('seed_demo_workspace');
-        const demo = createDemoDataset();
-        const seeded = [];
-        for (const [col, items] of Object.entries(demo)) {
-          for (const item of items) {
-            const idKey = col === 'cohorts' ? 'cohortId' : col === 'biobank' ? 'boxId' : col === 'assays' ? 'assayId' : col === 'templates' ? 'templateId' : col === 'schedules' ? 'scheduleId' : col === 'recipes' ? 'recipeId' : 'logId';
-            const existing = await storage.getEntity(col, item[idKey]);
-            if (existing && !args.overwrite) continue;
-            if (col === 'audit_logs') {
-              await storage.ensureDirs();
-              const { target } = storage.resolveEntityPath('audit_logs', item.logId);
-              await storage.writeJsonAtomic(target, item);
-            } else {
-              await storage.putWithAudit(col, item, {
-                toolName: 'seed_demo_workspace',
-                summary: `写入演示数据 ${col}/${item[idKey]}`
-              });
-            }
-            seeded.push(`${col}/${item[idKey]}.json`);
-          }
+      case 'save_dilution': {
+        storage.assertWritable('save_dilution');
+        const check = validateDilution(args.dilution);
+        if (!check.ok) {
+          throw new Error(`Dilution 数据校验失败: ${check.errors.join('; ')}`);
         }
-        return { seededCount: seeded.length, files: seeded };
+        return storage.putWithAudit('dilutions', check.data, {
+          toolName: 'save_dilution',
+          summary: args.summary || `保存稀释记录 ${check.data.title}`,
+          afterSummary: `${check.data.items.length} 条 → ${check.data.targetConc} ${check.data.targetUnit}`
+        });
       }
 
       case 'gelnote_list_marker_profiles':

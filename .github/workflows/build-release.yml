@@ -129,7 +129,7 @@ jobs:
           chmod +x android/gradlew
           npm run android:build:debug
           VER="${GITHUB_REF_NAME#v}"
-          VER="${VER:-0.2.0}"
+          VER="${VER:-0.3.0}"
           cp android/app/build/outputs/apk/debug/app-debug.apk "android/app/build/outputs/apk/LabAssistant-${VER}-android-debug.apk"
       - name: Build Signed Release APK (when keystore secrets configured)
         working-directory: apps/mobile/android
