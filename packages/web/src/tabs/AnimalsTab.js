@@ -1,0 +1,736 @@
+import { getCageCheckStatus, planEndpointHarvest, toLocalDateString } from '../../../shared/src/index.js';
+import { escapeHtml, formatIsoShort } from '../utils/dom.js';
+import { iconHtml } from '../components/Icons.js';
+import { renderModalShell } from '../components/Modal.js';
+
+function genotypeBadgeClass(genotype) {
+  if (!genotype || genotype === '待鉴定') return 'lab-badge--neutral';
+  if (genotype === 'WT') return 'lab-badge--sage';
+  if (genotype === 'Het') return 'lab-badge--amber';
+  if (genotype === 'KO') return 'lab-badge--info';
+  return 'lab-badge--neutral';
+}
+
+export function renderAnimalsTab(state) {
+  const today = toLocalDateString(new Date());
+
+  // Compute global cage & animal stats
+  let totalCages = 0;
+  let totalAliveMice = 0;
+  let dueNowCages = 0;
+  let upcomingCages = 0;
+
+  for (const cohort of state.cohorts) {
+    totalCages += (cohort.cages || []).length;
+    totalAliveMice += (cohort.animals || []).filter((a) => a.status === 'alive').length;
+    for (const cage of cohort.cages || []) {
+      const status = getCageCheckStatus(cage, today);
+      if (status.state === 'overdue' || status.state === 'today') dueNowCages += 1;
+      else if (status.state === 'upcoming') upcomingCages += 1;
+    }
+  }
+
+  const filteredCohorts = state.cohorts.filter(
+    (c) => state.selectedCohortFilter === 'all' || c.cohortId === state.selectedCohortFilter
+  );
+
+  const cohortsHtml = filteredCohorts
+    .map((cohort) => {
+      const cages = (cohort.cages || []).filter((cage) => {
+        if (state.animalFilter !== 'due') return true;
+        const st = getCageCheckStatus(cage, today);
+        return st.state === 'overdue' || st.state === 'today' || st.state === 'upcoming';
+      });
+
+      const cagesHtml =
+        cages.length > 0
+          ? cages
+              .map((cage) => {
+                const checkStatus = getCageCheckStatus(cage, today);
+                const cageAnimals = (cohort.animals || []).filter((a) => a.cageId === cage.cageId);
+                const aliveCount = cageAnimals.filter((a) => a.status === 'alive').length;
+                const isHighlighted = state.highlightedCageId === cage.cageId;
+
+                const statusBannerClass =
+                  checkStatus.state === 'overdue'
+                    ? 'is-overdue'
+                    : checkStatus.state === 'today'
+                      ? 'is-today'
+                      : checkStatus.state === 'upcoming'
+                        ? 'is-upcoming'
+                        : 'is-ok';
+
+                const badgeClass =
+                  checkStatus.state === 'overdue'
+                    ? 'lab-badge--danger'
+                    : checkStatus.state === 'today'
+                      ? 'lab-badge--amber'
+                      : checkStatus.state === 'upcoming'
+                        ? 'lab-badge--info'
+                        : 'lab-badge--sage';
+
+                return `
+                  <article class="lab-cage-card ${isHighlighted ? 'is-highlighted' : ''}" id="cage-${escapeHtml(cage.cageId)}">
+                    <div class="lab-cage-top">
+                      <div>
+                        <div class="lab-row-inline">
+                          <span class="lab-cage-id lab-mono">${escapeHtml(cage.cageId)}</span>
+                          <span class="lab-text-strong">${escapeHtml(cage.label)}</span>
+                          <span class="lab-badge lab-badge--neutral">${aliveCount}/${cageAnimals.length} 只在笼</span>
+                        </div>
+                        <div class="lab-text-xs lab-text-muted" style="margin-top: 2px;">
+                          位置：${escapeHtml(cage.location || '未填写')} · 分组：${escapeHtml(cage.group || '默认')}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="lab-check-banner ${statusBannerClass}">
+                      <div class="lab-check-banner-main">
+                        <div class="lab-row-inline">
+                          <span class="lab-badge ${badgeClass}">${escapeHtml(checkStatus.label)}</span>
+                          <span class="lab-mono lab-text-sm">下次检查：<strong>${escapeHtml(cage.nextCheckAt)}</strong></span>
+                          <span class="lab-text-xs lab-text-muted">（每 ${cage.checkIntervalDays} 天一次）</span>
+                        </div>
+                        <div class="lab-text-sm" style="margin-top: 4px;">检查目的：${escapeHtml(cage.checkPurpose)}</div>
+                        <div class="lab-text-xs lab-text-muted" style="margin-top: 2px;">
+                          上次检查：${cage.lastCheckedAt ? escapeHtml(cage.lastCheckedAt) : '暂无记录'}
+                          ${cage.checkHistory?.[0]?.note ? ` · ${escapeHtml(cage.checkHistory[0].note)}` : ''}
+                        </div>
+                      </div>
+
+                      <div class="lab-check-banner-actions">
+                        <button
+                          type="button"
+                          class="lab-btn lab-btn--primary lab-btn--glove"
+                          data-action="open-complete-check-modal"
+                          data-cohort-id="${escapeHtml(cohort.cohortId)}"
+                          data-cage-id="${escapeHtml(cage.cageId)}"
+                        >
+                          ${iconHtml('check', 'w-4 h-4')} 完成本次检查
+                        </button>
+                        <div class="lab-btn-row-tight">
+                          <button
+                            type="button"
+                            class="lab-btn lab-btn--secondary lab-btn--sm"
+                            data-action="open-edit-cage-check-modal"
+                            data-cohort-id="${escapeHtml(cohort.cohortId)}"
+                            data-cage-id="${escapeHtml(cage.cageId)}"
+                          >
+                            调整计划
+                          </button>
+                          <button
+                            type="button"
+                            class="lab-btn lab-btn--ghost lab-btn--sm"
+                            data-action="open-cage-history-modal"
+                            data-cohort-id="${escapeHtml(cohort.cohortId)}"
+                            data-cage-id="${escapeHtml(cage.cageId)}"
+                          >
+                            历史 (${(cage.checkHistory || []).length})
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="lab-cage-animals-head">
+                      <span class="lab-label-sm">笼内小鼠与基因型（支持电泳自动回写）</span>
+                      <button
+                        type="button"
+                        class="lab-btn lab-btn--ghost lab-btn--sm"
+                        data-action="open-add-animal-modal"
+                        data-cohort-id="${escapeHtml(cohort.cohortId)}"
+                        data-cage-id="${escapeHtml(cage.cageId)}"
+                      >
+                        ${iconHtml('plus', 'w-3 h-3')} 加鼠
+                      </button>
+                    </div>
+
+                    <div class="lab-mouse-grid">
+                      ${cageAnimals
+                        .map(
+                          (animal) => `
+                            <button
+                              type="button"
+                              class="lab-mouse-chip ${animal.status !== 'alive' ? 'is-inactive' : ''}"
+                              data-action="open-animal-detail"
+                              data-cohort-id="${escapeHtml(cohort.cohortId)}"
+                              data-animal-id="${escapeHtml(animal.animalId)}"
+                            >
+                              <div class="lab-row-between">
+                                <span class="lab-mono lab-text-strong">${escapeHtml(animal.animalId)}</span>
+                                <span class="lab-badge ${genotypeBadgeClass(animal.genotype)}">${escapeHtml(animal.genotype || '待鉴定')}</span>
+                              </div>
+                              <div class="lab-row-between lab-text-xs lab-text-muted" style="margin-top: 4px;">
+                                <span>耳标 ${escapeHtml(animal.earTag)} · ${escapeHtml(animal.sex)}</span>
+                                <span>${escapeHtml(animal.group)}</span>
+                              </div>
+                              ${
+                                animal.status !== 'alive'
+                                  ? `<div class="lab-text-xs lab-text-amber" style="margin-top: 2px;">状态：${animal.status === 'harvested' ? '已取材入库' : escapeHtml(animal.status)}</div>`
+                                  : ''
+                              }
+                            </button>
+                          `
+                        )
+                        .join('')}
+                    </div>
+                  </article>
+                `;
+              })
+              .join('')
+          : `<div class="lab-empty-inline">该筛选条件下暂无笼位</div>`;
+
+      return `
+        <section class="lab-card">
+          <div class="lab-card-subhead lab-wrap">
+            <div>
+              <div class="lab-row-inline">
+                <h2 class="lab-title-md">${escapeHtml(cohort.name)}</h2>
+                <span class="lab-badge lab-badge--sage">${escapeHtml(cohort.strain)}</span>
+              </div>
+              <p class="lab-help-text">造模方式：${escapeHtml(cohort.modelingMethod)} · 起始日期 ${escapeHtml(cohort.startDate)}</p>
+              ${cohort.notes ? `<p class="lab-text-xs lab-text-muted" style="margin-top: 2px;">${escapeHtml(cohort.notes)}</p>` : ''}
+            </div>
+            <button
+              type="button"
+              class="lab-btn lab-btn--secondary lab-btn--sm"
+              data-action="open-add-cage-modal"
+              data-cohort-id="${escapeHtml(cohort.cohortId)}"
+            >
+              ${iconHtml('plus', 'w-4 h-4')} 新增笼位
+            </button>
+          </div>
+
+          <div class="lab-stack-md">${cagesHtml}</div>
+        </section>
+      `;
+    })
+    .join('');
+
+  return `
+    <div class="lab-stack-lg">
+      <section class="lab-stat-strip">
+        <div class="lab-stat-card">
+          <div class="lab-stat-label">当前共有小鼠笼位</div>
+          <div class="lab-stat-value lab-mono">${totalCages} <span class="lab-stat-unit">笼</span></div>
+        </div>
+        <div class="lab-stat-card">
+          <div class="lab-stat-label">在笼存活小鼠总数</div>
+          <div class="lab-stat-value lab-mono">${totalAliveMice} <span class="lab-stat-unit">只</span></div>
+        </div>
+        <div class="lab-stat-card ${dueNowCages > 0 ? 'is-alert' : ''}">
+          <div class="lab-stat-label">今日 / 逾期需检查</div>
+          <div class="lab-stat-value lab-mono">${dueNowCages} <span class="lab-stat-unit">笼</span></div>
+        </div>
+        <div class="lab-stat-card">
+          <div class="lab-stat-label">未来 2 天待查</div>
+          <div class="lab-stat-value lab-mono">${upcomingCages} <span class="lab-stat-unit">笼</span></div>
+        </div>
+      </section>
+
+      <section class="lab-toolbar">
+        <div class="lab-pill-group">
+          <button
+            type="button"
+            class="lab-pill ${state.animalFilter === 'all' ? 'is-active' : ''}"
+            data-action="set-animal-filter"
+            data-filter="all"
+          >
+            全部笼位 (${totalCages})
+          </button>
+          <button
+            type="button"
+            class="lab-pill ${state.animalFilter === 'due' ? 'is-active' : ''}"
+            data-action="set-animal-filter"
+            data-filter="due"
+          >
+            只看近期/需检查 (${dueNowCages + upcomingCages})
+          </button>
+          <select class="lab-select" data-action="set-cohort-filter" aria-label="按批次筛选">
+            <option value="all" ${state.selectedCohortFilter === 'all' ? 'selected' : ''}>所有动物批次</option>
+            ${state.cohorts
+              .map(
+                (c) =>
+                  `<option value="${escapeHtml(c.cohortId)}" ${state.selectedCohortFilter === c.cohortId ? 'selected' : ''}>${escapeHtml(c.name)}</option>`
+              )
+              .join('')}
+          </select>
+        </div>
+
+        <div class="lab-btn-row">
+          <button type="button" class="lab-btn lab-btn--secondary lab-btn--glove" data-action="open-new-cohort-modal">
+            ${iconHtml('plus', 'w-4 h-4')} 新建批次/笼位
+          </button>
+          <button type="button" class="lab-btn lab-btn--primary lab-btn--glove" data-action="open-harvest-modal">
+            一键终点取材入库
+          </button>
+        </div>
+      </section>
+
+      ${cohortsHtml || '<div class="lab-card"><div class="lab-empty-inline">暂无动物批次，点击「新建批次/笼位」开始管理。</div></div>'}
+    </div>
+  `;
+}
+
+export function renderAnimalsModal(state) {
+  const modal = state.modal;
+  if (!modal) return '';
+
+  if (modal.type === 'complete-check') {
+    const cohort = state.cohorts.find((c) => c.cohortId === modal.cohortId);
+    const cage = cohort?.cages.find((cg) => cg.cageId === modal.cageId);
+    if (!cohort || !cage) return '';
+    return renderModalShell({
+      title: `完成检查 · ${cage.cageId}`,
+      subtitle: `${cage.label} · 每 ${cage.checkIntervalDays} 天周期`,
+      bodyHtml: `
+        <form id="complete-check-form" data-form="complete-cage-check" data-cohort-id="${escapeHtml(cohort.cohortId)}" data-cage-id="${escapeHtml(cage.cageId)}" class="lab-stack-md">
+          <div class="lab-inset-box">
+            <div class="lab-text-sm">检查目的：<strong>${escapeHtml(cage.checkPurpose)}</strong></div>
+            <div class="lab-text-xs lab-text-muted" style="margin-top: 4px;">确认后将记录本次检查时间，并自动将下次检查日期顺延 ${cage.checkIntervalDays} 天。</div>
+          </div>
+          <label class="lab-field">
+            <span class="lab-label-sm">本次检查备注（可选）</span>
+            <input type="text" name="note" class="lab-input" placeholder="如：精神良好、垫料已更换、饮水充足" />
+          </label>
+        </form>
+      `,
+      footerHtml: `
+        <button type="button" class="lab-btn lab-btn--secondary" data-action="close-modal">取消</button>
+        <button type="submit" form="complete-check-form" class="lab-btn lab-btn--primary lab-btn--glove">确认已检查</button>
+      `
+    });
+  }
+
+  if (modal.type === 'edit-cage-check') {
+    const cohort = state.cohorts.find((c) => c.cohortId === modal.cohortId);
+    const cage = cohort?.cages.find((cg) => cg.cageId === modal.cageId);
+    if (!cohort || !cage) return '';
+    return renderModalShell({
+      title: `调整检查计划 · ${cage.cageId}`,
+      subtitle: cage.label,
+      bodyHtml: `
+        <form id="edit-check-form" data-form="edit-cage-check" data-cohort-id="${escapeHtml(cohort.cohortId)}" data-cage-id="${escapeHtml(cage.cageId)}" class="lab-stack-md">
+          <label class="lab-field">
+            <span class="lab-label-sm">下次检查日期</span>
+            <input type="date" name="nextCheckAt" class="lab-input" value="${escapeHtml(cage.nextCheckAt.slice(0, 10))}" required />
+          </label>
+          <label class="lab-field">
+            <span class="lab-label-sm">循环检查周期（天）</span>
+            <input type="number" name="checkIntervalDays" class="lab-input" min="1" max="90" value="${cage.checkIntervalDays}" required />
+          </label>
+          <label class="lab-field">
+            <span class="lab-label-sm">检查目的 / 关注重点</span>
+            <input type="text" name="checkPurpose" class="lab-input" value="${escapeHtml(cage.checkPurpose)}" required />
+          </label>
+        </form>
+      `,
+      footerHtml: `
+        <button type="button" class="lab-btn lab-btn--secondary" data-action="close-modal">取消</button>
+        <button type="submit" form="edit-check-form" class="lab-btn lab-btn--primary">保存计划</button>
+      `
+    });
+  }
+
+  if (modal.type === 'cage-history') {
+    const cohort = state.cohorts.find((c) => c.cohortId === modal.cohortId);
+    const cage = cohort?.cages.find((cg) => cg.cageId === modal.cageId);
+    if (!cohort || !cage) return '';
+    const historyHtml =
+      (cage.checkHistory || []).length > 0
+        ? cage.checkHistory
+            .map(
+              (h) => `
+                <div class="lab-obs-item">
+                  <span class="lab-mono lab-text-muted">${escapeHtml(formatIsoShort(h.checkedAt))}</span>
+                  <span>${escapeHtml(h.note)}</span>
+                </div>
+              `
+            )
+            .join('')
+        : '<div class="lab-empty-inline">暂无历史检查记录</div>';
+    return renderModalShell({
+      title: `巡检历史 · ${cage.cageId}`,
+      subtitle: `${cage.label} · 下次检查 ${cage.nextCheckAt}`,
+      bodyHtml: `<div class="lab-stack-sm">${historyHtml}</div>`,
+      footerHtml: `<button type="button" class="lab-btn lab-btn--secondary" data-action="close-modal">关闭</button>`
+    });
+  }
+
+  if (modal.type === 'new-cohort') {
+    const today = toLocalDateString(new Date());
+    return renderModalShell({
+      title: '新建动物批次与首个笼位',
+      subtitle: '只需填写笼位数量与检查时间，即可纳入提醒清单',
+      bodyHtml: `
+        <form id="new-cohort-form" data-form="new-cohort" class="lab-stack-md">
+          <div class="lab-grid-2">
+            <label class="lab-field">
+              <span class="lab-label-sm">批次名称 *</span>
+              <input type="text" name="name" class="lab-input" placeholder="如：C57 药物筛选队列 #02" required />
+            </label>
+            <label class="lab-field">
+              <span class="lab-label-sm">品系 *</span>
+              <input type="text" name="strain" class="lab-input" value="C57BL/6J" required />
+            </label>
+          </div>
+          <label class="lab-field">
+            <span class="lab-label-sm">造模方式 / 实验目的 *</span>
+            <input type="text" name="modelingMethod" class="lab-input" placeholder="如：野生型繁育观察 / HFD 喂养" required />
+          </label>
+          <div class="lab-grid-2">
+            <label class="lab-field">
+              <span class="lab-label-sm">首个笼位编号 *</span>
+              <input type="text" name="cageId" class="lab-input" placeholder="如：C2-A" required />
+            </label>
+            <label class="lab-field">
+              <span class="lab-label-sm">饲养位置</span>
+              <input type="text" name="cageLocation" class="lab-input" value="SPF 动物房 · B区" />
+            </label>
+          </div>
+          <div class="lab-grid-2">
+            <label class="lab-field">
+              <span class="lab-label-sm">笼内小鼠数</span>
+              <input type="number" name="animalCount" class="lab-input" min="1" max="12" value="4" required />
+            </label>
+            <label class="lab-field">
+              <span class="lab-label-sm">分组标签</span>
+              <input type="text" name="group" class="lab-input" value="Control" />
+            </label>
+          </div>
+          <div class="lab-grid-2">
+            <label class="lab-field">
+              <span class="lab-label-sm">下次检查日期</span>
+              <input type="date" name="nextCheckAt" class="lab-input" value="${today}" required />
+            </label>
+            <label class="lab-field">
+              <span class="lab-label-sm">循环周期（天）</span>
+              <input type="number" name="checkIntervalDays" class="lab-input" min="1" max="60" value="3" required />
+            </label>
+          </div>
+          <label class="lab-field">
+            <span class="lab-label-sm">检查内容</span>
+            <input type="text" name="checkPurpose" class="lab-input" value="常规体况与垫料饮水巡检" />
+          </label>
+        </form>
+      `,
+      footerHtml: `
+        <button type="button" class="lab-btn lab-btn--secondary" data-action="close-modal">取消</button>
+        <button type="submit" form="new-cohort-form" class="lab-btn lab-btn--primary">创建批次与笼位</button>
+      `
+    });
+  }
+
+  if (modal.type === 'add-cage') {
+    const today = toLocalDateString(new Date());
+    return renderModalShell({
+      title: '向批次添加新笼位',
+      bodyHtml: `
+        <form id="add-cage-form" data-form="add-cage" data-cohort-id="${escapeHtml(modal.cohortId)}" class="lab-stack-md">
+          <div class="lab-grid-2">
+            <label class="lab-field">
+              <span class="lab-label-sm">笼位编号 *</span>
+              <input type="text" name="cageId" class="lab-input" placeholder="如：C1-D" required />
+            </label>
+            <label class="lab-field">
+              <span class="lab-label-sm">笼内小鼠数量</span>
+              <input type="number" name="animalCount" class="lab-input" min="0" max="12" value="4" />
+            </label>
+          </div>
+          <div class="lab-grid-2">
+            <label class="lab-field">
+              <span class="lab-label-sm">饲养位置</span>
+              <input type="text" name="cageLocation" class="lab-input" value="SPF 动物房 · B区" />
+            </label>
+            <label class="lab-field">
+              <span class="lab-label-sm">分组标签</span>
+              <input type="text" name="group" class="lab-input" value="Experiment" />
+            </label>
+          </div>
+          <div class="lab-grid-2">
+            <label class="lab-field">
+              <span class="lab-label-sm">下次检查日期</span>
+              <input type="date" name="nextCheckAt" class="lab-input" value="${today}" required />
+            </label>
+            <label class="lab-field">
+              <span class="lab-label-sm">检查周期（天）</span>
+              <input type="number" name="checkIntervalDays" class="lab-input" min="1" max="60" value="3" required />
+            </label>
+          </div>
+          <label class="lab-field">
+            <span class="lab-label-sm">检查目的</span>
+            <input type="text" name="checkPurpose" class="lab-input" value="常规体况与耳标巡检" />
+          </label>
+        </form>
+      `,
+      footerHtml: `
+        <button type="button" class="lab-btn lab-btn--secondary" data-action="close-modal">取消</button>
+        <button type="submit" form="add-cage-form" class="lab-btn lab-btn--primary">添加笼位</button>
+      `
+    });
+  }
+
+  if (modal.type === 'add-animal') {
+    return renderModalShell({
+      title: `向笼位 ${modal.cageId} 添加小鼠`,
+      bodyHtml: `
+        <form id="add-animal-form" data-form="add-animal" data-cohort-id="${escapeHtml(modal.cohortId)}" data-cage-id="${escapeHtml(modal.cageId)}" class="lab-stack-md">
+          <div class="lab-grid-2">
+            <label class="lab-field">
+              <span class="lab-label-sm">小鼠编号 *</span>
+              <input type="text" name="animalId" class="lab-input" placeholder="如：M-13" required />
+            </label>
+            <label class="lab-field">
+              <span class="lab-label-sm">耳标号 *</span>
+              <input type="text" name="earTag" class="lab-input" placeholder="如：13" required />
+            </label>
+          </div>
+          <div class="lab-grid-2">
+            <label class="lab-field">
+              <span class="lab-label-sm">性别</span>
+              <select name="sex" class="lab-input">
+                <option value="M">M (雄)</option>
+                <option value="F">F (雌)</option>
+              </select>
+            </label>
+            <label class="lab-field">
+              <span class="lab-label-sm">分组</span>
+              <input type="text" name="group" class="lab-input" value="Control" />
+            </label>
+          </div>
+          <label class="lab-field">
+            <span class="lab-label-sm">初始基因型</span>
+            <input type="text" name="genotype" class="lab-input" value="待鉴定" />
+          </label>
+          <label class="lab-field">
+            <span class="lab-label-sm">备注</span>
+            <input type="text" name="notes" class="lab-input" placeholder="可选" />
+          </label>
+        </form>
+      `,
+      footerHtml: `
+        <button type="button" class="lab-btn lab-btn--secondary" data-action="close-modal">取消</button>
+        <button type="submit" form="add-animal-form" class="lab-btn lab-btn--primary">添加小鼠</button>
+      `
+    });
+  }
+
+  if (modal.type === 'animal-detail') {
+    const cohort = state.cohorts.find((c) => c.cohortId === modal.cohortId);
+    const animal = cohort?.animals.find((a) => a.animalId === modal.animalId);
+    if (!cohort || !animal) return '';
+
+    const linkedSamples = [];
+    for (const box of state.biobank) {
+      for (const slot of Object.values(box.slots || {})) {
+        if (slot.animalId === animal.animalId) {
+          linkedSamples.push({ box, slot });
+        }
+      }
+    }
+
+    const linkedWells = [];
+    for (const assay of state.assays) {
+      if (assay.type === 'plate_96') {
+        const coords = Object.values(assay.wells || {})
+          .filter((w) => w.animalId === animal.animalId)
+          .map((w) => w.coord);
+        if (coords.length > 0) linkedWells.push({ assay, coords });
+      }
+    }
+
+    return renderModalShell({
+      title: `小鼠溯源档案 · ${animal.animalId}`,
+      subtitle: `${cohort.name} · 笼位 ${animal.cageId} · 耳标 ${animal.earTag}`,
+      bodyHtml: `
+        <div class="lab-stack-md">
+          <div class="lab-inset-box lab-row-between">
+            <div>
+              <div class="lab-label-sm">当前基因型</div>
+              <div style="margin-top: 4px;"><span class="lab-badge ${genotypeBadgeClass(animal.genotype)}">${escapeHtml(animal.genotype || '待鉴定')}</span></div>
+            </div>
+            <div>
+              <div class="lab-label-sm">分组与状态</div>
+              <div class="lab-text-sm" style="margin-top: 4px;">${escapeHtml(animal.group)} · ${animal.status === 'alive' ? '在笼' : escapeHtml(animal.status)}</div>
+            </div>
+          </div>
+
+          <div class="lab-inset-box">
+            <div class="lab-label-sm">关联 -80℃ 冻存样本 (${linkedSamples.length})</div>
+            <div class="lab-coord-pill-grid" style="margin-top: 8px;">
+              ${
+                linkedSamples.length > 0
+                  ? linkedSamples
+                      .map(
+                        ({ box, slot }) => `
+                          <button type="button" class="lab-coord-pill" data-action="jump-cryo" data-box-id="${escapeHtml(box.boxId)}" data-coord="${escapeHtml(slot.coord)}">
+                            <span class="lab-mono lab-coord-pill-code">${escapeHtml(slot.coord)}</span>
+                            <span class="lab-coord-pill-name">${escapeHtml(box.name)} · ${escapeHtml(slot.tissueType)}</span>
+                          </button>
+                        `
+                      )
+                      .join('')
+                  : '<span class="lab-text-xs lab-text-muted">尚无冻存样本关联</span>'
+              }
+            </div>
+          </div>
+
+          <div class="lab-inset-box">
+            <div class="lab-label-sm">关联分子孔板 (${linkedWells.length})</div>
+            <div class="lab-stack-xs" style="margin-top: 8px;">
+              ${
+                linkedWells.length > 0
+                  ? linkedWells
+                      .map(
+                        ({ assay, coords }) => `
+                          <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="jump-assay" data-assay-id="${escapeHtml(assay.assayId)}" data-subtab="plate">
+                            ${escapeHtml(assay.name)}：孔位 ${escapeHtml(coords.join(', '))}
+                          </button>
+                        `
+                      )
+                      .join('')
+                  : '<span class="lab-text-xs lab-text-muted">尚无孔板加样关联</span>'
+              }
+            </div>
+          </div>
+        </div>
+      `,
+      footerHtml: `<button type="button" class="lab-btn lab-btn--secondary" data-action="close-modal">关闭</button>`
+    });
+  }
+
+  if (modal.type === 'endpoint-harvest') {
+    const cohort = state.cohorts.find((c) => c.cohortId === modal.cohortId) || state.cohorts[0];
+    const box = state.biobank.find((b) => b.boxId === modal.boxId) || state.biobank[0];
+    const selectedAnimalIds = modal.animalIds || [];
+    const selectedTissues = modal.tissues || ['血清', '肝脏'];
+    const allTissueOptions = Array.from(new Set(['血清', '肝脏', '肾脏', '脾脏', '心脏', '脑', ...selectedTissues]));
+
+    let previewHtml = '';
+    if (cohort && box) {
+      const selectedAnimals = cohort.animals.filter((a) => selectedAnimalIds.includes(a.animalId));
+      if (selectedAnimals.length === 0 || selectedTissues.length === 0) {
+        previewHtml = '<div class="lab-text-xs lab-text-muted">请勾选至少 1 只小鼠和 1 种组织以预览自动分配坐标</div>';
+      } else {
+        const plan = planEndpointHarvest(box, selectedAnimals, selectedTissues, toLocalDateString(new Date()));
+        if (!plan.ok) {
+          previewHtml = `<div class="lab-text-xs lab-text-danger">${escapeHtml(plan.errors.join('；'))}</div>`;
+        } else {
+          previewHtml = `
+            <div class="lab-text-xs lab-text-strong" style="margin-bottom: 6px;">将自动按行顺序填入以下 ${plan.entries.length} 个空位：</div>
+            <div class="lab-coord-pill-grid">
+              ${plan.entries
+                .slice(0, 16)
+                .map((e) => `<span class="lab-chip lab-chip--sage lab-mono">${escapeHtml(e.coord)} · ${escapeHtml(e.label)}</span>`)
+                .join('')}
+              ${plan.entries.length > 16 ? `<span class="lab-chip">… 还有 ${plan.entries.length - 16} 管</span>` : ''}
+            </div>
+          `;
+        }
+      }
+    }
+
+    return renderModalShell({
+      title: '一键终点取材批量入库',
+      subtitle: '多选小鼠与组织类型，自动顺序填入目标 -80℃ 冻存盒空位',
+      size: 'lg',
+      bodyHtml: `
+        <div class="lab-stack-md">
+          <div class="lab-grid-2">
+            <label class="lab-field">
+              <span class="lab-label-sm">1. 来源动物批次</span>
+              <select class="lab-input" data-action="harvest-change-cohort">
+                ${state.cohorts
+                  .map(
+                    (c) =>
+                      `<option value="${escapeHtml(c.cohortId)}" ${cohort?.cohortId === c.cohortId ? 'selected' : ''}>${escapeHtml(c.name)}</option>`
+                  )
+                  .join('')}
+              </select>
+            </label>
+            <label class="lab-field">
+              <span class="lab-label-sm">2. 目标 -80℃ 冻存盒</span>
+              <select class="lab-input" data-action="harvest-change-box">
+                ${state.biobank
+                  .map(
+                    (b) =>
+                      `<option value="${escapeHtml(b.boxId)}" ${box?.boxId === b.boxId ? 'selected' : ''}>${escapeHtml(b.name)} (${escapeHtml(b.specLabel)})</option>`
+                  )
+                  .join('')}
+              </select>
+            </label>
+          </div>
+
+          <div class="lab-inset-box">
+            <div class="lab-row-between" style="margin-bottom: 8px;">
+              <span class="lab-label-sm">3. 选择取材小鼠（已选 ${selectedAnimalIds.length} 只）</span>
+              <div class="lab-btn-row-tight">
+                ${(cohort?.cages || [])
+                  .map(
+                    (cg) =>
+                      `<button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="harvest-select-cage" data-cage-id="${escapeHtml(cg.cageId)}">全选 ${escapeHtml(cg.cageId)}</button>`
+                  )
+                  .join('')}
+              </div>
+            </div>
+            <div class="lab-check-chip-grid">
+              ${(cohort?.animals || [])
+                .map((a) => {
+                  const active = selectedAnimalIds.includes(a.animalId);
+                  return `
+                    <button
+                      type="button"
+                      class="lab-select-chip ${active ? 'is-selected' : ''}"
+                      data-action="harvest-toggle-animal"
+                      data-animal-id="${escapeHtml(a.animalId)}"
+                    >
+                      <span class="lab-mono">${escapeHtml(a.animalId)}</span>
+                      <span class="lab-text-xs">${escapeHtml(a.cageId)} · ${escapeHtml(a.group)}</span>
+                    </button>
+                  `;
+                })
+                .join('')}
+            </div>
+          </div>
+
+          <div class="lab-inset-box">
+            <div class="lab-label-sm" style="margin-bottom: 8px;">4. 选择组织类型（已选 ${selectedTissues.length} 种）</div>
+            <div class="lab-check-chip-grid">
+              ${allTissueOptions
+                .map((t) => {
+                  const active = selectedTissues.includes(t);
+                  return `
+                    <button
+                      type="button"
+                      class="lab-select-chip ${active ? 'is-selected' : ''}"
+                      data-action="harvest-toggle-tissue"
+                      data-tissue="${escapeHtml(t)}"
+                    >${escapeHtml(t)}</button>
+                  `;
+                })
+                .join('')}
+            </div>
+            <form class="lab-row-inline" style="margin-top: 8px;" data-form="harvest-add-custom-tissue">
+              <input type="text" name="customTissue" class="lab-input lab-input--sm" placeholder="自定义其他组织（如：脾脏 / 棕色脂肪）" />
+              <button type="submit" class="lab-btn lab-btn--secondary lab-btn--sm">添加组织</button>
+            </form>
+          </div>
+
+          <div class="lab-inset-box lab-inset-box--sage">
+            ${previewHtml}
+          </div>
+
+          <label class="lab-row-inline">
+            <input type="checkbox" data-action="harvest-toggle-mark" ${modal.markHarvested !== false ? 'checked' : ''} />
+            <span class="lab-text-sm">入库后同步将所选小鼠状态更新为「已取材 (harvested)」</span>
+          </label>
+        </div>
+      `,
+      footerHtml: `
+        <button type="button" class="lab-btn lab-btn--secondary" data-action="close-modal">取消</button>
+        <button type="button" class="lab-btn lab-btn--primary lab-btn--glove" data-action="harvest-submit">确认批量入库</button>
+      `
+    });
+  }
+
+  return '';
+}

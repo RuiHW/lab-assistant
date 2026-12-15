@@ -1,0 +1,9 @@
+node_modules/
+dist/
+apps/desktop/src-tauri/target/
+apps/mobile/android/
+*.apk
+.env
+.env.*
+.DS_Store
+*.log

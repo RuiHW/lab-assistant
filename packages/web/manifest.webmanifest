@@ -1,0 +1,18 @@
+{
+  "name": "湿实验科学助手 · Lab Assistant",
+  "short_name": "湿实验助手",
+  "description": "离线优先的分子生物学与动物实验个人工作台：笼位巡检、-80℃ 冻存盒、孔板打卡与 GelNote 胶图标注",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#F5F4EE",
+  "theme_color": "#3F6F58",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

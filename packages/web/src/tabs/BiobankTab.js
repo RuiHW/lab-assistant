@@ -1,0 +1,710 @@
+import {
+  CRYOBOX_PRESETS,
+  scaleRecipe,
+  toLocalDateString,
+  validateGridDimensions
+} from '../../../shared/src/index.js';
+import { escapeHtml, formatIsoShort } from '../utils/dom.js';
+import { iconHtml } from '../components/Icons.js';
+import { renderLabGrid } from '../components/LabGrid.js';
+import { renderModalShell } from '../components/Modal.js';
+
+function renderCryoBoxView(state) {
+  const box = state.biobank.find((b) => b.boxId === state.selectedBoxId) || state.biobank[0];
+  if (!box) {
+    return `
+      <div class="lab-card">
+        <div class="lab-row-between">
+          <div>
+            <h3 class="lab-title-md">暂无冻存盒</h3>
+            <p class="lab-help-text">支持 9×9、10×10、5×5 及自定义行列冻存盒。</p>
+          </div>
+          <button type="button" class="lab-btn lab-btn--primary" data-action="open-new-box-modal">
+            ${iconHtml('plus', 'w-4 h-4')} 新建冻存盒
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  const slots = Object.values(box.slots || {});
+  const storedCount = slots.filter((s) => s.status !== 'used').length;
+  const usedCount = slots.filter((s) => s.status === 'used').length;
+  const totalSlots = box.rows * box.cols;
+  const emptyCount = totalSlots - storedCount;
+
+  const query = (state.boxSearchQuery || '').trim().toLowerCase();
+  let matchedCoords = null;
+  if (query) {
+    matchedCoords = [];
+    for (const [coord, slot] of Object.entries(box.slots || {})) {
+      const hay = `${coord} ${slot.label || ''} ${slot.animalId || ''} ${slot.tissueType || ''} ${slot.notes || ''}`.toLowerCase();
+      if (hay.includes(query)) {
+        matchedCoords.push(coord);
+      }
+    }
+  }
+
+  const selectedCoord = state.selectedSlotCoord || 'A1';
+  const selectedSlot = box.slots?.[selectedCoord] || null;
+
+  const allAnimals = [];
+  for (const c of state.cohorts) {
+    for (const a of c.animals || []) {
+      allAnimals.push({ cohortId: c.cohortId, ...a });
+    }
+  }
+
+  return `
+    <div class="lab-stack-lg">
+      <section class="lab-toolbar">
+        <div class="lab-row-inline lab-wrap">
+          <select class="lab-select" data-action="select-box" aria-label="选择冻存盒">
+            ${state.biobank
+              .map(
+                (b) =>
+                  `<option value="${escapeHtml(b.boxId)}" ${b.boxId === box.boxId ? 'selected' : ''}>${escapeHtml(b.name)} (${escapeHtml(b.specLabel)})</option>`
+              )
+              .join('')}
+          </select>
+          <span class="lab-badge lab-badge--sage">${escapeHtml(box.freezerLocation)}</span>
+          <span class="lab-badge lab-badge--neutral lab-mono">在库 ${storedCount} · 空位 ${emptyCount}${usedCount > 0 ? ` · 已用完 ${usedCount}` : ''}</span>
+        </div>
+
+        <div class="lab-btn-row">
+          <button
+            type="button"
+            class="lab-btn ${state.boxMultiSelectMode ? 'lab-btn--primary' : 'lab-btn--secondary'} lab-btn--glove"
+            data-action="toggle-box-multiselect"
+          >
+            ${state.boxMultiSelectMode ? '退出多选批量' : '多选批量操作'}
+          </button>
+          <button type="button" class="lab-btn lab-btn--primary lab-btn--glove" data-action="open-new-box-modal">
+            ${iconHtml('plus', 'w-4 h-4')} 新建冻存盒（支持自定义）
+          </button>
+        </div>
+      </section>
+
+      <section class="lab-card">
+        <div class="lab-card-subhead lab-wrap">
+          <div class="lab-search-box">
+            ${iconHtml('search', 'w-4 h-4')}
+            <input
+              type="search"
+              class="lab-input"
+              placeholder="搜索小鼠号 / 样本名 / 组织（如：M-03 或 肝脏）..."
+              value="${escapeHtml(state.boxSearchQuery || '')}"
+              data-action="search-box-slots"
+            />
+            ${
+              query
+                ? `<span class="lab-badge lab-badge--sage lab-mono">命中 ${matchedCoords.length} 格</span>`
+                : ''
+            }
+          </div>
+          <div class="lab-text-xs lab-text-muted">${escapeHtml(box.notes || '')}</div>
+        </div>
+
+        ${
+          state.boxMultiSelectMode
+            ? `
+              <div class="lab-inset-box lab-inset-box--sage lab-row-between lab-wrap" style="margin-bottom: 12px;">
+                <div class="lab-row-inline">
+                  <span class="lab-text-strong">多选模式：已选中 <span class="lab-mono">${state.boxSelectedCoords.length}</span> 格</span>
+                  ${
+                    state.boxSelectedCoords.length > 0
+                      ? `<button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="clear-box-selection">清空选择</button>`
+                      : ''
+                  }
+                </div>
+                <div class="lab-btn-row lab-wrap">
+                  <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="batch-mark-slots" data-status="used">
+                    标为已用完
+                  </button>
+                  <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="batch-mark-slots" data-status="stored">
+                    恢复在库
+                  </button>
+                  <div class="lab-row-inline">
+                    <select class="lab-input lab-input--sm" id="batch-move-target-box" aria-label="选择目标冻存盒">
+                      ${state.biobank
+                        .map(
+                          (b) =>
+                            `<option value="${escapeHtml(b.boxId)}" ${b.boxId === box.boxId ? 'selected' : ''}>${escapeHtml(b.name)} (${escapeHtml(b.specLabel)})</option>`
+                        )
+                        .join('')}
+                    </select>
+                    <button type="button" class="lab-btn lab-btn--primary lab-btn--sm" data-action="batch-move-slots">
+                      批量移至目标盒空位
+                    </button>
+                  </div>
+                </div>
+              </div>
+            `
+            : ''
+        }
+
+        ${renderLabGrid({
+          gridId: 'biobank-grid',
+          rows: box.rows,
+          cols: box.cols,
+          mode: 'biobank',
+          itemsByCoord: box.slots || {},
+          selectedCoords: state.boxMultiSelectMode ? state.boxSelectedCoords : [selectedCoord],
+          highlightedCoords: state.highlightedSlotCoords,
+          dimUnmatched: Boolean(query),
+          matchedCoords
+        })}
+      </section>
+
+      ${
+        !state.boxMultiSelectMode
+          ? `
+            <section class="lab-card">
+              <div class="lab-row-between lab-wrap" style="margin-bottom: 12px;">
+                <div>
+                  <div class="lab-eyebrow">选中冻存槽位 · ${escapeHtml(box.name)}</div>
+                  <h3 class="lab-title-md lab-mono">
+                    ${escapeHtml(selectedCoord)} ${selectedSlot ? `· ${escapeHtml(selectedSlot.label)}` : '(当前为空槽位)'}
+                  </h3>
+                </div>
+                ${
+                  selectedSlot
+                    ? `<div class="lab-btn-row-tight">
+                        <span class="lab-badge ${selectedSlot.status === 'used' ? 'lab-badge--neutral' : 'lab-badge--sage'}">
+                          ${selectedSlot.status === 'used' ? '已用完 (可复用槽位)' : '在库冻存中'}
+                        </span>
+                        <button
+                          type="button"
+                          class="lab-btn lab-btn--secondary lab-btn--sm"
+                          data-action="toggle-slot-used"
+                          data-box-id="${escapeHtml(box.boxId)}"
+                          data-coord="${escapeHtml(selectedCoord)}"
+                        >
+                          ${selectedSlot.status === 'used' ? '恢复为在库' : '标记已用完'}
+                        </button>
+                      </div>`
+                    : ''
+                }
+              </div>
+
+              <form class="lab-stack-sm" data-form="edit-cryo-slot" data-box-id="${escapeHtml(box.boxId)}" data-coord="${escapeHtml(selectedCoord)}">
+                <div class="lab-grid-3">
+                  <label class="lab-field">
+                    <span class="lab-label-sm">管标签 (label)</span>
+                    <input type="text" name="label" class="lab-input" value="${escapeHtml(selectedSlot?.label || '')}" placeholder="如：M-09 肝脏" />
+                  </label>
+                  <label class="lab-field">
+                    <span class="lab-label-sm">组织 / 样本类型 *</span>
+                    <input type="text" name="tissueType" class="lab-input" value="${escapeHtml(selectedSlot?.tissueType || '')}" placeholder="如：肝脏 / 血清 / cDNA" required />
+                  </label>
+                  <label class="lab-field">
+                    <span class="lab-label-sm">关联小鼠 (animalId)</span>
+                    <select name="animalId" class="lab-input">
+                      <option value="">不关联 / 通用细胞/试剂</option>
+                      ${allAnimals
+                        .map(
+                          (a) =>
+                            `<option value="${escapeHtml(a.animalId)}" data-cohort-id="${escapeHtml(a.cohortId)}" ${selectedSlot?.animalId === a.animalId ? 'selected' : ''}>${escapeHtml(a.animalId)} (${escapeHtml(a.group)} · ${escapeHtml(a.genotype)})</option>`
+                        )
+                        .join('')}
+                    </select>
+                  </label>
+                </div>
+
+                <div class="lab-grid-3">
+                  <label class="lab-field">
+                    <span class="lab-label-sm">取材 / 冻存日期</span>
+                    <input type="date" name="harvestDate" class="lab-input" value="${escapeHtml(selectedSlot?.harvestDate || toLocalDateString(new Date()))}" />
+                  </label>
+                  <label class="lab-field">
+                    <span class="lab-label-sm">色点标签</span>
+                    <select name="color" class="lab-input">
+                      <option value="#3F6F58" ${selectedSlot?.color === '#3F6F58' ? 'selected' : ''}>鼠尾草绿 (Control / 常规)</option>
+                      <option value="#C27A2C" ${selectedSlot?.color === '#C27A2C' ? 'selected' : ''}>琥珀橙 (Model / 重点)</option>
+                      <option value="#3B6E8C" ${selectedSlot?.color === '#3B6E8C' ? 'selected' : ''}>钢蓝 (Treatment / 给药)</option>
+                      <option value="#78756E" ${selectedSlot?.color === '#78756E' ? 'selected' : ''}>中性灰 (其他)</option>
+                    </select>
+                  </label>
+                  <label class="lab-field">
+                    <span class="lab-label-sm">备注</span>
+                    <input type="text" name="notes" class="lab-input" value="${escapeHtml(selectedSlot?.notes || '')}" placeholder="如：分装管 1/2" />
+                  </label>
+                </div>
+
+                <div class="lab-btn-row" style="margin-top: 6px;">
+                  <button type="submit" class="lab-btn lab-btn--primary">
+                    ${selectedSlot ? '更新冻存格信息' : '存入此空槽位'}
+                  </button>
+                  ${
+                    selectedSlot
+                      ? `<button type="button" class="lab-btn lab-btn--ghost" data-action="clear-cryo-slot" data-box-id="${escapeHtml(box.boxId)}" data-coord="${escapeHtml(selectedCoord)}">清空槽位</button>`
+                      : ''
+                  }
+                </div>
+              </form>
+            </section>
+          `
+          : ''
+      }
+    </div>
+  `;
+}
+
+function renderRecipesView(state) {
+  const recipe = state.recipes.find((r) => r.recipeId === state.selectedRecipeId) || state.recipes[0];
+  if (!recipe) {
+    return `
+      <div class="lab-card">
+        <div class="lab-row-between">
+          <div>
+            <h3 class="lab-title-md">暂无试剂配方</h3>
+          </div>
+          <button type="button" class="lab-btn lab-btn--primary" data-action="open-new-recipe-modal">
+            ${iconHtml('plus', 'w-4 h-4')} 新增配方
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  const targetVol = Math.max(0.1, Number(state.recipeTargetVolumeMl || recipe.baseVolumeMl));
+  const scaled = scaleRecipe(recipe, targetVol);
+  const presetVolumes = [10, 50, 100, 250, 500, 1000];
+
+  return `
+    <div class="lab-stack-lg">
+      <section class="lab-toolbar">
+        <div class="lab-pill-group">
+          ${state.recipes
+            .map(
+              (r) => `
+                <button
+                  type="button"
+                  class="lab-pill ${r.recipeId === recipe.recipeId ? 'is-active' : ''}"
+                  data-action="select-recipe"
+                  data-recipe-id="${escapeHtml(r.recipeId)}"
+                >
+                  ${escapeHtml(r.name)}
+                </button>
+              `
+            )
+            .join('')}
+        </div>
+        <button type="button" class="lab-btn lab-btn--secondary lab-btn--glove" data-action="open-new-recipe-modal">
+          ${iconHtml('plus', 'w-4 h-4')} 新增配方
+        </button>
+      </section>
+
+      <section class="lab-card">
+        <div class="lab-card-subhead lab-wrap">
+          <div>
+            <div class="lab-eyebrow">${escapeHtml(recipe.category)} · 基准配制 ${recipe.baseVolumeMl} mL</div>
+            <h2 class="lab-title-lg">${escapeHtml(recipe.name)}</h2>
+            <p class="lab-help-text">pH: ${escapeHtml(recipe.ph || '-')} · 保存条件：${escapeHtml(recipe.storage || '-')}</p>
+          </div>
+
+          <div class="lab-volume-picker">
+            <label class="lab-field">
+              <span class="lab-label-sm">本次配制目标体积 (mL)</span>
+              <div class="lab-row-inline">
+                <input
+                  type="number"
+                  step="any"
+                  min="0.1"
+                  class="lab-input lab-mono"
+                  style="width: 120px;"
+                  value="${targetVol}"
+                  data-action="change-recipe-volume"
+                />
+                <span class="lab-text-sm">mL <span class="lab-text-muted">(×${scaled.factor})</span></span>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <div class="lab-pill-group" style="margin-bottom: 14px;">
+          <span class="lab-text-xs lab-text-muted">常用体积快捷切换：</span>
+          ${presetVolumes
+            .map(
+              (v) => `
+                <button
+                  type="button"
+                  class="lab-pill lab-mono ${targetVol === v ? 'is-active' : ''}"
+                  data-action="preset-recipe-volume"
+                  data-volume="${v}"
+                >${v} mL</button>
+              `
+            )
+            .join('')}
+        </div>
+
+        ${
+          scaled.benchTip
+            ? `
+              <div class="lab-tip-callout" style="margin-bottom: 16px;">
+                <div class="lab-tip-icon">${iconHtml('alert', 'w-5 h-5')}</div>
+                <div>
+                  <div class="lab-tip-title">实验台避坑提示 (Bench Tip)</div>
+                  <div class="lab-tip-body">${escapeHtml(scaled.benchTip)}</div>
+                </div>
+              </div>
+            `
+            : ''
+        }
+
+        <div class="lab-table-wrap">
+          <table class="lab-table">
+            <thead>
+              <tr>
+                <th>组分名称</th>
+                <th class="lab-num">基准 (${recipe.baseVolumeMl} mL)</th>
+                <th class="lab-num">当前用量 (${targetVol} mL)</th>
+                <th>浓度 / 溶解说明</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${scaled.components
+                .map(
+                  (c) => `
+                    <tr>
+                      <td class="lab-text-strong">${escapeHtml(c.name)}</td>
+                      <td class="lab-num lab-mono lab-text-muted">${c.amount} ${escapeHtml(c.unit)}</td>
+                      <td class="lab-num lab-mono lab-text-sage">
+                        <strong>${c.scaledAmount} ${escapeHtml(c.displayUnit)}</strong>
+                        ${c.helperNote ? `<span class="lab-text-xs lab-text-muted">(${escapeHtml(c.helperNote)})</span>` : ''}
+                      </td>
+                      <td class="lab-text-xs lab-text-muted">${escapeHtml(c.concentrationNote || '-')}</td>
+                    </tr>
+                  `
+                )
+                .join('')}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  `;
+}
+
+function renderSopAndAuditView(state) {
+  return `
+    <div class="lab-stack-lg">
+      <section class="lab-card">
+        <div class="lab-card-subhead">
+          <div>
+            <h2 class="lab-title-md">SOP 相对时间模板库</h2>
+            <p class="lab-help-text">模板以 Day 0 / +2h / +24h 定义相对时间，一键套用后自动生成具体日期任务并出现在「今天」工作区。</p>
+          </div>
+        </div>
+
+        <div class="lab-grid-3">
+          ${state.templates
+            .map(
+              (tpl) => `
+                <article class="lab-tpl-card">
+                  <div class="lab-row-between">
+                    <span class="lab-badge lab-badge--sage">${escapeHtml(tpl.category)}</span>
+                    <span class="lab-text-xs lab-text-muted">${tpl.steps.length} 个步骤</span>
+                  </div>
+                  <h3 class="lab-title-sm" style="margin-top: 8px;">${escapeHtml(tpl.name)}</h3>
+                  <p class="lab-help-text" style="margin: 6px 0 10px;">${escapeHtml(tpl.description)}</p>
+                  <div class="lab-stack-xs" style="margin-bottom: 12px;">
+                    ${tpl.steps
+                      .map(
+                        (s) => `
+                          <div class="lab-text-xs">
+                            <span class="lab-mono lab-text-sage">${escapeHtml(s.offsetLabel)}</span> · ${escapeHtml(s.title)}
+                          </div>
+                        `
+                      )
+                      .join('')}
+                  </div>
+                  <button
+                    type="button"
+                    class="lab-btn lab-btn--primary lab-btn--glove"
+                    style="width: 100%; margin-top: auto;"
+                    data-action="open-apply-sop-modal"
+                    data-template-id="${escapeHtml(tpl.templateId)}"
+                  >
+                    一键套用生成排期
+                  </button>
+                </article>
+              `
+            )
+            .join('')}
+        </div>
+      </section>
+
+      <section class="lab-card">
+        <div class="lab-card-subhead lab-wrap">
+          <div>
+            <h2 class="lab-title-md">AI (MCP) 操作审计日志与一键回滚</h2>
+            <p class="lab-help-text">每次 MCP 修改现有实体前均会保存旧文件完整快照；点击「一键回滚」可立即恢复旧快照数据。</p>
+          </div>
+          <span class="lab-badge lab-badge--neutral">Phase 4 将同步接入 MCP rollback_audit_log 工具</span>
+        </div>
+
+        <div class="lab-stack-sm">
+          ${
+            state.audit_logs.length > 0
+              ? state.audit_logs
+                  .map((log) => {
+                    const isExpanded = state.expandedAuditIds.includes(log.logId);
+                    return `
+                      <article class="lab-audit-card ${log.rolledBack ? 'is-rolled-back' : ''}">
+                        <div class="lab-row-between lab-wrap">
+                          <div>
+                            <div class="lab-row-inline lab-wrap">
+                              <span class="lab-mono lab-badge lab-badge--neutral">${escapeHtml(log.toolName)}</span>
+                              <span class="lab-mono lab-text-sm">${escapeHtml(log.targetPath)}</span>
+                              <span class="lab-text-xs lab-text-muted">${escapeHtml(formatIsoShort(log.timestamp))} · ${escapeHtml(log.actor)}</span>
+                            </div>
+                            <div class="lab-text-strong" style="margin-top: 6px;">${escapeHtml(log.summary)}</div>
+                            ${log.afterSummary ? `<div class="lab-text-xs lab-text-muted" style="margin-top: 2px;">变更摘要：${escapeHtml(log.afterSummary)}</div>` : ''}
+                          </div>
+
+                          <div class="lab-btn-row">
+                            <button
+                              type="button"
+                              class="lab-btn lab-btn--ghost lab-btn--sm"
+                              data-action="toggle-audit-snapshot"
+                              data-log-id="${escapeHtml(log.logId)}"
+                            >
+                              ${isExpanded ? '收起旧快照' : '查看旧快照'}
+                            </button>
+                            ${
+                              log.rolledBack
+                                ? `<span class="lab-badge lab-badge--sage">已回滚 (${escapeHtml(formatIsoShort(log.rolledBackAt))})</span>`
+                                : `<button
+                                    type="button"
+                                    class="lab-btn lab-btn--danger-soft lab-btn--glove"
+                                    data-action="rollback-audit-log"
+                                    data-log-id="${escapeHtml(log.logId)}"
+                                  >
+                                    ${iconHtml('undo', 'w-4 h-4')} 一键回滚
+                                  </button>`
+                            }
+                          </div>
+                        </div>
+
+                        ${
+                          isExpanded
+                            ? `<pre class="lab-code-pre">${escapeHtml(JSON.stringify(log.beforeSnapshot, null, 2))}</pre>`
+                            : ''
+                        }
+                      </article>
+                    `;
+                  })
+                  .join('')
+              : `<div class="lab-empty-inline">暂无 AI 审计记录</div>`
+          }
+        </div>
+      </section>
+    </div>
+  `;
+}
+
+export function renderBiobankTab(state) {
+  return `
+    <div class="lab-stack-lg">
+      <div class="lab-subtabs">
+        <button
+          type="button"
+          class="lab-subtab ${state.biobankSubTab === 'cryobox' ? 'is-active' : ''}"
+          data-action="set-biobank-subtab"
+          data-subtab="cryobox"
+        >
+          -80℃ 冻存盒 (${state.biobank.length})
+        </button>
+        <button
+          type="button"
+          class="lab-subtab ${state.biobankSubTab === 'recipes' ? 'is-active' : ''}"
+          data-action="set-biobank-subtab"
+          data-subtab="recipes"
+        >
+          Buffer / 试剂换算器 (${state.recipes.length})
+        </button>
+        <button
+          type="button"
+          class="lab-subtab ${state.biobankSubTab === 'sop_audit' ? 'is-active' : ''}"
+          data-action="set-biobank-subtab"
+          data-subtab="sop_audit"
+        >
+          SOP 模板与 AI 回滚 (${state.audit_logs.length})
+        </button>
+      </div>
+
+      ${
+        state.biobankSubTab === 'cryobox'
+          ? renderCryoBoxView(state)
+          : state.biobankSubTab === 'recipes'
+            ? renderRecipesView(state)
+            : renderSopAndAuditView(state)
+      }
+    </div>
+  `;
+}
+
+export function renderBiobankModal(state) {
+  const modal = state.modal;
+  if (!modal) return '';
+
+  if (modal.type === 'new-box') {
+    const rows = Number(modal.rows ?? 9);
+    const cols = Number(modal.cols ?? 9);
+    const dim = validateGridDimensions(rows, cols);
+    return renderModalShell({
+      title: '新建 -80℃ 冻存样本盒',
+      subtitle: '可选择 9×9 / 10×10 / 5×5，或自行输入行数 × 列数（支持 1–16 行 × 1–24 列）',
+      bodyHtml: `
+        <form id="new-box-form" data-form="new-box" class="lab-stack-md">
+          <div class="lab-grid-2">
+            <label class="lab-field">
+              <span class="lab-label-sm">冻存盒名称 *</span>
+              <input type="text" name="name" class="lab-input" placeholder="如：C57 队列样本盒 #02" required />
+            </label>
+            <label class="lab-field">
+              <span class="lab-label-sm">冰箱架位坐标 *</span>
+              <input type="text" name="freezerLocation" class="lab-input" placeholder="如：2号 -80℃ · B层 4架" required />
+            </label>
+          </div>
+
+          <div class="lab-inset-box">
+            <div class="lab-label-sm" style="margin-bottom: 8px;">常用规格预设</div>
+            <div class="lab-pill-group">
+              ${CRYOBOX_PRESETS.map(
+                (p) => `
+                  <button
+                    type="button"
+                    class="lab-pill ${rows === p.rows && cols === p.cols ? 'is-active' : ''}"
+                    data-action="box-preset-dims"
+                    data-rows="${p.rows}"
+                    data-cols="${p.cols}"
+                  >${escapeHtml(p.label)}</button>
+                `
+              ).join('')}
+            </div>
+
+            <div class="lab-grid-2" style="margin-top: 12px;">
+              <label class="lab-field">
+                <span class="lab-label-sm">自定义行数 (1–16，A–P)</span>
+                <input type="number" name="rows" class="lab-input lab-mono" min="1" max="16" value="${rows}" data-action="box-custom-dim-input" required />
+              </label>
+              <label class="lab-field">
+                <span class="lab-label-sm">自定义列数 (1–24)</span>
+                <input type="number" name="cols" class="lab-input lab-mono" min="1" max="24" value="${cols}" data-action="box-custom-dim-input" required />
+              </label>
+            </div>
+            <div class="lab-text-xs ${dim.ok ? 'lab-text-sage' : 'lab-text-danger'}" style="margin-top: 8px;" data-box-dim-preview="true">
+              ${dim.ok ? `当前规格：${rows} 行 × ${cols} 列，共 ${rows * cols} 个冻存槽位` : escapeHtml(dim.errors.join('；'))}
+            </div>
+          </div>
+
+          <label class="lab-field">
+            <span class="lab-label-sm">备注</span>
+            <input type="text" name="notes" class="lab-input" placeholder="可选：存放样本类型说明" />
+          </label>
+        </form>
+      `,
+      footerHtml: `
+        <button type="button" class="lab-btn lab-btn--secondary" data-action="close-modal">取消</button>
+        <button type="submit" form="new-box-form" class="lab-btn lab-btn--primary">创建冻存盒</button>
+      `
+    });
+  }
+
+  if (modal.type === 'apply-sop') {
+    const tpl = state.templates.find((t) => t.templateId === modal.templateId);
+    if (!tpl) return '';
+    const today = toLocalDateString(new Date());
+    return renderModalShell({
+      title: `套用 SOP 模板 · ${tpl.name}`,
+      subtitle: '自动按相对时间（Day 0 / +24h / +72h）展开为具体日期排期',
+      bodyHtml: `
+        <form id="apply-sop-form" data-form="apply-sop" data-template-id="${escapeHtml(tpl.templateId)}" class="lab-stack-md">
+          <label class="lab-field">
+            <span class="lab-label-sm">排期标题 *</span>
+            <input type="text" name="title" class="lab-input" value="${escapeHtml(tpl.name)} (${today})" required />
+          </label>
+          <div class="lab-grid-2">
+            <label class="lab-field">
+              <span class="lab-label-sm">Day 0 起始日期 *</span>
+              <input type="date" name="startDate" class="lab-input" value="${today}" required />
+            </label>
+            <label class="lab-field">
+              <span class="lab-label-sm">关联动物批次（可选）</span>
+              <select name="linkedCohortId" class="lab-input">
+                <option value="">不关联</option>
+                ${state.cohorts
+                  .map((c) => `<option value="${escapeHtml(c.cohortId)}">${escapeHtml(c.name)}</option>`)
+                  .join('')}
+              </select>
+            </label>
+          </div>
+          <div class="lab-inset-box">
+            <div class="lab-label-sm" style="margin-bottom: 6px;">将生成以下 ${tpl.steps.length} 个步骤：</div>
+            ${tpl.steps
+              .map(
+                (s) =>
+                  `<div class="lab-text-xs"><span class="lab-mono lab-text-sage">${escapeHtml(s.offsetLabel)}</span> · ${escapeHtml(s.title)} (${s.durationMinutes} min)</div>`
+              )
+              .join('')}
+          </div>
+        </form>
+      `,
+      footerHtml: `
+        <button type="button" class="lab-btn lab-btn--secondary" data-action="close-modal">取消</button>
+        <button type="submit" form="apply-sop-form" class="lab-btn lab-btn--primary">生成实验排期</button>
+      `
+    });
+  }
+
+  if (modal.type === 'new-recipe') {
+    return renderModalShell({
+      title: '新增 Buffer / 试剂配方',
+      bodyHtml: `
+        <form id="new-recipe-form" data-form="new-recipe" class="lab-stack-md">
+          <div class="lab-grid-2">
+            <label class="lab-field">
+              <span class="lab-label-sm">配方名称 *</span>
+              <input type="text" name="name" class="lab-input" placeholder="如：4% PFA 组织固定液" required />
+            </label>
+            <label class="lab-field">
+              <span class="lab-label-sm">分类</span>
+              <input type="text" name="category" class="lab-input" value="组织固定 / 缓冲液" />
+            </label>
+          </div>
+          <div class="lab-grid-3">
+            <label class="lab-field">
+              <span class="lab-label-sm">基准体积 (mL) *</span>
+              <input type="number" name="baseVolumeMl" class="lab-input lab-mono" value="100" min="1" step="any" required />
+            </label>
+            <label class="lab-field">
+              <span class="lab-label-sm">pH</span>
+              <input type="text" name="ph" class="lab-input" value="7.4" />
+            </label>
+            <label class="lab-field">
+              <span class="lab-label-sm">保存条件</span>
+              <input type="text" name="storage" class="lab-input" value="4℃ 避光 1个月" />
+            </label>
+          </div>
+          <div class="lab-inset-box">
+            <div class="lab-label-sm" style="margin-bottom: 8px;">核心组分（支持多行：<code>组分名 | 用量 | 单位 | 备注</code>）</div>
+            <textarea name="componentsText" rows="4" class="lab-input lab-mono" required>PFA 多聚甲醛粉末 | 4 | g | 通风橱内称量，60℃ 助溶
+1× PBS | 100 | mL | 溶解后调 pH 至 7.4 并定容</textarea>
+          </div>
+          <label class="lab-field">
+            <span class="lab-label-sm">实操避坑提示 (benchTip)</span>
+            <input type="text" name="benchTip" class="lab-input" placeholder="如：必须在通风橱中溶解，切勿煮沸..." />
+          </label>
+        </form>
+      `,
+      footerHtml: `
+        <button type="button" class="lab-btn lab-btn--secondary" data-action="close-modal">取消</button>
+        <button type="submit" form="new-recipe-form" class="lab-btn lab-btn--primary">保存配方</button>
+      `
+    });
+  }
+
+  return '';
+}

@@ -1,0 +1,478 @@
+import { parseCoord, validateGridDimensions } from './grid.js';
+
+function isPlainObject(v) {
+  return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+}
+
+function isNonEmptyString(v) {
+  return typeof v === 'string' && v.trim().length > 0;
+}
+
+function isOptionalString(v) {
+  return v === undefined || v === null || typeof v === 'string';
+}
+
+function isFiniteNumber(v) {
+  return typeof v === 'number' && Number.isFinite(v);
+}
+
+function fail(errors) {
+  return { ok: false, data: null, errors };
+}
+
+function pass(data) {
+  return { ok: true, data, errors: [] };
+}
+
+/**
+ * 1. 动物批次 (cohorts/{cohortId}.json)
+ */
+export function validateCohort(input) {
+  const errors = [];
+  if (!isPlainObject(input)) return fail(['cohort 必须为对象']);
+
+  if (!isNonEmptyString(input.cohortId)) errors.push('cohortId 不能为空');
+  if (!isNonEmptyString(input.name)) errors.push('批次名称 name 不能为空');
+  if (!isNonEmptyString(input.strain)) errors.push('品系 strain 不能为空');
+  if (!isNonEmptyString(input.modelingMethod)) errors.push('造模方式 modelingMethod 不能为空');
+  if (!isOptionalString(input.startDate)) errors.push('startDate 必须为字符串');
+
+  const validStatuses = ['active', 'completed', 'archived'];
+  const status = input.status || 'active';
+  if (!validStatuses.includes(status)) {
+    errors.push(`status 必须为 ${validStatuses.join(' / ')}`);
+  }
+
+  if (!Array.isArray(input.cages)) {
+    errors.push('cages 必须为数组');
+  } else {
+    const cageIds = new Set();
+    input.cages.forEach((cage, idx) => {
+      if (!isPlainObject(cage)) {
+        errors.push(`cages[${idx}] 必须为对象`);
+        return;
+      }
+      if (!isNonEmptyString(cage.cageId)) errors.push(`cages[${idx}].cageId 不能为空`);
+      if (cageIds.has(cage.cageId)) errors.push(`cageId 重复: ${cage.cageId}`);
+      cageIds.add(cage.cageId);
+      if (!isNonEmptyString(cage.label)) errors.push(`cages[${idx}].label 不能为空`);
+      if (!isNonEmptyString(cage.nextCheckAt)) errors.push(`cages[${idx}].nextCheckAt 不能为空`);
+      if (cage.checkIntervalDays !== undefined && (!isFiniteNumber(cage.checkIntervalDays) || cage.checkIntervalDays < 1)) {
+        errors.push(`cages[${idx}].checkIntervalDays 必须 >= 1`);
+      }
+      if (cage.checkHistory !== undefined && !Array.isArray(cage.checkHistory)) {
+        errors.push(`cages[${idx}].checkHistory 必须为数组`);
+      }
+    });
+  }
+
+  if (!Array.isArray(input.animals)) {
+    errors.push('animals 必须为数组');
+  } else {
+    const animalIds = new Set();
+    const validAnimalStatuses = ['alive', 'harvested', 'euthanized', 'dead'];
+    input.animals.forEach((animal, idx) => {
+      if (!isPlainObject(animal)) {
+        errors.push(`animals[${idx}] 必须为对象`);
+        return;
+      }
+      if (!isNonEmptyString(animal.animalId)) errors.push(`animals[${idx}].animalId 不能为空`);
+      if (animalIds.has(animal.animalId)) errors.push(`animalId 重复: ${animal.animalId}`);
+      animalIds.add(animal.animalId);
+      if (!isNonEmptyString(animal.cageId)) errors.push(`animals[${idx}].cageId 不能为空`);
+      if (!isNonEmptyString(animal.earTag)) errors.push(`animals[${idx}].earTag 不能为空`);
+      if (animal.status && !validAnimalStatuses.includes(animal.status)) {
+        errors.push(`animals[${idx}].status 非法: ${animal.status}`);
+      }
+    });
+  }
+
+  if (errors.length > 0) return fail(errors);
+
+  return pass({
+    ...input,
+    status,
+    notes: input.notes || '',
+    cages: input.cages.map((c) => ({
+      ...c,
+      location: c.location || '',
+      group: c.group || '',
+      checkIntervalDays: c.checkIntervalDays ?? 3,
+      checkPurpose: c.checkPurpose || '常规巡检',
+      lastCheckedAt: c.lastCheckedAt || null,
+      checkHistory: Array.isArray(c.checkHistory) ? c.checkHistory : []
+    })),
+    animals: input.animals.map((a) => ({
+      ...a,
+      sex: a.sex || 'M',
+      group: a.group || '',
+      genotype: a.genotype || '待鉴定',
+      status: a.status || 'alive',
+      notes: a.notes || ''
+    }))
+  });
+}
+
+/**
+ * 2. 冻存样本盒 (biobank/{boxId}.json)
+ */
+export function validateCryoBox(input) {
+  const errors = [];
+  if (!isPlainObject(input)) return fail(['cryoBox 必须为对象']);
+
+  if (!isNonEmptyString(input.boxId)) errors.push('boxId 不能为空');
+  if (!isNonEmptyString(input.name)) errors.push('冻存盒名称 name 不能为空');
+  if (!isNonEmptyString(input.freezerLocation)) errors.push('冰箱位置 freezerLocation 不能为空');
+
+  const dim = validateGridDimensions(input.rows, input.cols);
+  if (!dim.ok) errors.push(...dim.errors);
+
+  if (!isPlainObject(input.slots)) {
+    errors.push('slots 必须为坐标映射对象');
+  } else if (dim.ok) {
+    for (const [key, slot] of Object.entries(input.slots)) {
+      const parsed = parseCoord(key);
+      if (!parsed || parsed.row >= input.rows || parsed.col >= input.cols) {
+        errors.push(`冻存盒坐标 ${key} 超出 ${input.rows}×${input.cols} 范围`);
+        continue;
+      }
+      if (!isPlainObject(slot)) {
+        errors.push(`slots[${key}] 必须为对象`);
+        continue;
+      }
+      if (!isNonEmptyString(slot.sampleId)) errors.push(`slots[${key}].sampleId 不能为空`);
+      if (!isNonEmptyString(slot.tissueType)) errors.push(`slots[${key}].tissueType 不能为空`);
+      if (slot.status && !['stored', 'used'].includes(slot.status)) {
+        errors.push(`slots[${key}].status 必须为 stored 或 used`);
+      }
+    }
+  }
+
+  if (errors.length > 0) return fail(errors);
+
+  const normalizedSlots = {};
+  for (const [key, slot] of Object.entries(input.slots)) {
+    const parsed = parseCoord(key);
+    normalizedSlots[parsed.coord] = {
+      ...slot,
+      coord: parsed.coord,
+      label: slot.label || `${slot.animalId || ''} ${slot.tissueType}`.trim(),
+      cohortId: slot.cohortId || null,
+      animalId: slot.animalId || null,
+      harvestDate: slot.harvestDate || '',
+      color: slot.color || '#3F6F58',
+      status: slot.status || 'stored',
+      notes: slot.notes || ''
+    };
+  }
+
+  return pass({
+    ...input,
+    specLabel: input.specLabel || `${input.rows}×${input.cols}`,
+    notes: input.notes || '',
+    slots: normalizedSlots
+  });
+}
+
+/**
+ * 3. 分子实验设计 (assays/{assayId}.json) - plate_96 | dna_gel
+ */
+export function validateAssay(input) {
+  const errors = [];
+  if (!isPlainObject(input)) return fail(['assay 必须为对象']);
+
+  if (!isNonEmptyString(input.assayId)) errors.push('assayId 不能为空');
+  if (!isNonEmptyString(input.name)) errors.push('实验名称 name 不能为空');
+  if (input.type !== 'plate_96' && input.type !== 'dna_gel') {
+    errors.push(`assay.type 必须为 plate_96 或 dna_gel，当前为: ${input.type}`);
+    return fail(errors);
+  }
+
+  if (input.type === 'plate_96') {
+    const rows = input.rows ?? 8;
+    const cols = input.cols ?? 12;
+    const dim = validateGridDimensions(rows, cols);
+    if (!dim.ok) errors.push(...dim.errors);
+
+    if (!Array.isArray(input.groups)) {
+      errors.push('groups 必须为数组');
+    }
+    if (!isPlainObject(input.wells)) {
+      errors.push('wells 必须为对象');
+    } else if (dim.ok) {
+      for (const [key, well] of Object.entries(input.wells)) {
+        const parsed = parseCoord(key);
+        if (!parsed || parsed.row >= rows || parsed.col >= cols) {
+          errors.push(`孔位坐标 ${key} 超出 ${rows}×${cols} 范围`);
+          continue;
+        }
+        if (!isPlainObject(well)) {
+          errors.push(`wells[${key}] 必须为对象`);
+          continue;
+        }
+        if (typeof well.checked !== 'boolean') {
+          errors.push(`wells[${key}].checked 必须为布尔值`);
+        }
+      }
+    }
+
+    if (!isPlainObject(input.masterMix)) {
+      errors.push('masterMix 配置对象不能为空');
+    } else {
+      if (!isFiniteNumber(input.masterMix.reactionVolumeUl) || input.masterMix.reactionVolumeUl <= 0) {
+        errors.push('masterMix.reactionVolumeUl 必须为正数');
+      }
+      if (!isFiniteNumber(input.masterMix.overagePercent) || input.masterMix.overagePercent < 0) {
+        errors.push('masterMix.overagePercent 必须 >= 0');
+      }
+      if (!Array.isArray(input.masterMix.reagents)) {
+        errors.push('masterMix.reagents 必须为数组');
+      }
+    }
+
+    if (errors.length > 0) return fail(errors);
+
+    const normalizedWells = {};
+    for (const [key, well] of Object.entries(input.wells)) {
+      const parsed = parseCoord(key);
+      normalizedWells[parsed.coord] = {
+        ...well,
+        coord: parsed.coord,
+        label: well.label || '',
+        groupId: well.groupId || '',
+        concentration: well.concentration || '',
+        sampleId: well.sampleId || null,
+        animalId: well.animalId || null,
+        cohortId: well.cohortId || null,
+        checked: Boolean(well.checked),
+        notes: well.notes || ''
+      };
+    }
+
+    return pass({
+      ...input,
+      rows,
+      cols,
+      specLabel: input.specLabel || `${rows}×${cols}`,
+      assaySubtype: input.assaySubtype || 'qPCR',
+      date: input.date || '',
+      notes: input.notes || '',
+      wells: normalizedWells
+    });
+  }
+
+  // dna_gel
+  if (!isFiniteNumber(input.gelPercent) || input.gelPercent <= 0) {
+    errors.push('gelPercent 必须为正数');
+  }
+  if (!isNonEmptyString(input.ladderSpec)) errors.push('ladderSpec 不能为空');
+  if (!Array.isArray(input.ladderBands) || input.ladderBands.length === 0) {
+    errors.push('ladderBands 必须为非空数组');
+  }
+  if (!Array.isArray(input.lanes) || input.lanes.length === 0) {
+    errors.push('lanes 必须为非空数组');
+  } else {
+    input.lanes.forEach((lane, idx) => {
+      if (!isPlainObject(lane)) {
+        errors.push(`lanes[${idx}] 必须为对象`);
+        return;
+      }
+      if (!Number.isInteger(lane.laneNumber) || lane.laneNumber < 1) {
+        errors.push(`lanes[${idx}].laneNumber 必须为正整数`);
+      }
+      if (!isNonEmptyString(lane.label)) {
+        errors.push(`lanes[${idx}].label 不能为空`);
+      }
+    });
+  }
+
+  if (errors.length > 0) return fail(errors);
+
+  const gelNote = isPlainObject(input.gelNote)
+    ? {
+        mediaId: input.gelNote.mediaId || null,
+        imageName: input.gelNote.imageName || '',
+        imageSha256: input.gelNote.imageSha256 || '',
+        width: input.gelNote.width || 0,
+        height: input.gelNote.height || 0,
+        dpiX: input.gelNote.dpiX || null,
+        dpiY: input.gelNote.dpiY || null,
+        syncImageToCloud: Boolean(input.gelNote.syncImageToCloud),
+        processing: isPlainObject(input.gelNote.processing) ? input.gelNote.processing : null,
+        markers: Array.isArray(input.gelNote.markers) ? input.gelNote.markers : [],
+        annotations: Array.isArray(input.gelNote.annotations) ? input.gelNote.annotations : [],
+        sidecar: isPlainObject(input.gelNote.sidecar) ? input.gelNote.sidecar : null
+      }
+    : undefined;
+
+  return pass({
+    ...input,
+    buffer: input.buffer || '1× TAE',
+    voltage: input.voltage ?? 120,
+    runMinutes: input.runMinutes ?? 35,
+    imageUrl: input.imageUrl || '',
+    genotypeRules: Array.isArray(input.genotypeRules) ? input.genotypeRules : [],
+    notes: input.notes || '',
+    ...(gelNote ? { gelNote } : {}),
+    lanes: input.lanes.map((l) => ({
+      ...l,
+      isLadder: Boolean(l.isLadder),
+      cohortId: l.cohortId || null,
+      animalId: l.animalId || null,
+      expectedBandsBp: Array.isArray(l.expectedBandsBp) ? l.expectedBandsBp : [],
+      observedBandsBp: Array.isArray(l.observedBandsBp) ? l.observedBandsBp : [],
+      calledGenotype: l.calledGenotype || '',
+      syncedToAnimal: Boolean(l.syncedToAnimal),
+      notes: l.notes || ''
+    }))
+  });
+}
+
+/**
+ * 4A. SOP 相对时间模板 (templates/{templateId}.json)
+ */
+export function validateTemplate(input) {
+  const errors = [];
+  if (!isPlainObject(input)) return fail(['template 必须为对象']);
+
+  if (!isNonEmptyString(input.templateId)) errors.push('templateId 不能为空');
+  if (!isNonEmptyString(input.name)) errors.push('模板名称 name 不能为空');
+  if (!Array.isArray(input.steps) || input.steps.length === 0) {
+    errors.push('steps 必须为非空数组');
+  } else {
+    input.steps.forEach((s, idx) => {
+      if (!isPlainObject(s)) {
+        errors.push(`steps[${idx}] 必须为对象`);
+        return;
+      }
+      if (!isNonEmptyString(s.title)) errors.push(`steps[${idx}].title 不能为空`);
+      if (!isNonEmptyString(s.offsetLabel)) errors.push(`steps[${idx}].offsetLabel 不能为空`);
+      if (!isFiniteNumber(s.offsetHours)) errors.push(`steps[${idx}].offsetHours 必须为数字`);
+      if (!isFiniteNumber(s.durationMinutes) || s.durationMinutes <= 0) {
+        errors.push(`steps[${idx}].durationMinutes 必须为正数`);
+      }
+    });
+  }
+
+  if (errors.length > 0) return fail(errors);
+
+  return pass({
+    ...input,
+    category: input.category || '常规实验',
+    description: input.description || ''
+  });
+}
+
+/**
+ * 4B. 日程排期 (schedules/{scheduleId}.json)
+ */
+export function validateSchedule(input) {
+  const errors = [];
+  if (!isPlainObject(input)) return fail(['schedule 必须为对象']);
+
+  if (!isNonEmptyString(input.scheduleId)) errors.push('scheduleId 不能为空');
+  if (!isNonEmptyString(input.title)) errors.push('日程标题 title 不能为空');
+  if (!isNonEmptyString(input.startDate)) errors.push('startDate 不能为空');
+  if (!Array.isArray(input.steps)) {
+    errors.push('steps 必须为数组');
+  } else {
+    const validStepStatuses = ['pending', 'in_progress', 'completed', 'skipped'];
+    input.steps.forEach((s, idx) => {
+      if (!isPlainObject(s)) {
+        errors.push(`steps[${idx}] 必须为对象`);
+        return;
+      }
+      if (!isNonEmptyString(s.stepId)) errors.push(`steps[${idx}].stepId 不能为空`);
+      if (!isNonEmptyString(s.title)) errors.push(`steps[${idx}].title 不能为空`);
+      if (!isNonEmptyString(s.scheduledDate)) errors.push(`steps[${idx}].scheduledDate 不能为空`);
+      if (s.status && !validStepStatuses.includes(s.status)) {
+        errors.push(`steps[${idx}].status 非法: ${s.status}`);
+      }
+    });
+  }
+
+  if (errors.length > 0) return fail(errors);
+
+  return pass({
+    ...input,
+    templateId: input.templateId || null,
+    status: input.status || 'active',
+    googleCalendarSyncStatus: input.googleCalendarSyncStatus || 'unconfigured',
+    steps: input.steps.map((s) => ({
+      ...s,
+      scheduledTime: s.scheduledTime || '09:00',
+      durationMinutes: s.durationMinutes ?? 30,
+      status: s.status || 'pending',
+      startedAt: s.startedAt || null,
+      completedAt: s.completedAt || null,
+      linkedCohortId: s.linkedCohortId || null,
+      linkedCageIds: Array.isArray(s.linkedCageIds) ? s.linkedCageIds : [],
+      linkedSamples: Array.isArray(s.linkedSamples) ? s.linkedSamples : [],
+      observations: Array.isArray(s.observations) ? s.observations : []
+    }))
+  });
+}
+
+/**
+ * 5. 配方与避坑库 (recipes/recipes.json)
+ */
+export function validateRecipe(input) {
+  const errors = [];
+  if (!isPlainObject(input)) return fail(['recipe 必须为对象']);
+
+  if (!isNonEmptyString(input.recipeId)) errors.push('recipeId 不能为空');
+  if (!isNonEmptyString(input.name)) errors.push('配方名称 name 不能为空');
+  if (!isFiniteNumber(input.baseVolumeMl) || input.baseVolumeMl <= 0) {
+    errors.push('baseVolumeMl 必须为正数');
+  }
+  if (!Array.isArray(input.components) || input.components.length === 0) {
+    errors.push('components 必须为非空数组');
+  } else {
+    input.components.forEach((c, idx) => {
+      if (!isPlainObject(c)) {
+        errors.push(`components[${idx}] 必须为对象`);
+        return;
+      }
+      if (!isNonEmptyString(c.name)) errors.push(`components[${idx}].name 不能为空`);
+      if (!isFiniteNumber(c.amount) || c.amount < 0) errors.push(`components[${idx}].amount 必须为非负数`);
+      if (!isNonEmptyString(c.unit)) errors.push(`components[${idx}].unit 不能为空`);
+    });
+  }
+
+  if (errors.length > 0) return fail(errors);
+
+  return pass({
+    ...input,
+    category: input.category || '缓冲液',
+    ph: input.ph || '',
+    storage: input.storage || '室温',
+    benchTip: input.benchTip || ''
+  });
+}
+
+/**
+ * 6. AI 操作审计日志 (audit_logs/{timestamp}.json)
+ */
+export function validateAuditLog(input) {
+  const errors = [];
+  if (!isPlainObject(input)) return fail(['auditLog 必须为对象']);
+
+  if (!isNonEmptyString(input.logId)) errors.push('logId 不能为空');
+  if (!isNonEmptyString(input.timestamp)) errors.push('timestamp 不能为空');
+  if (!isNonEmptyString(input.toolName)) errors.push('toolName 不能为空');
+  if (!isNonEmptyString(input.entityType)) errors.push('entityType 不能为空');
+  if (!isNonEmptyString(input.entityId)) errors.push('entityId 不能为空');
+  if (!isPlainObject(input.beforeSnapshot)) errors.push('beforeSnapshot 必须为完整旧快照对象');
+
+  if (errors.length > 0) return fail(errors);
+
+  return pass({
+    ...input,
+    actor: input.actor || 'MCP Desktop AI',
+    targetPath: input.targetPath || `${input.entityType}/${input.entityId}.json`,
+    summary: input.summary || '',
+    afterSummary: input.afterSummary || '',
+    rolledBack: Boolean(input.rolledBack),
+    rolledBackAt: input.rolledBackAt || null
+  });
+}

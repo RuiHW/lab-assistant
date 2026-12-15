@@ -1,0 +1,10 @@
+{
+  "name": "@lab-assistant/mcp-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "lab-assistant-mcp": "./src/index.js",
+    "lab-assistant-rollback": "./src/cli-rollback.js"
+  }
+}

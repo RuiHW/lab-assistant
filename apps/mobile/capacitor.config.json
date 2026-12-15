@@ -1,0 +1,14 @@
+{
+  "appId": "com.labassistant.app",
+  "appName": "湿实验助手",
+  "webDir": "../../dist/web",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "LocalNotifications": {
+      "iconColor": "#3F6F58"
+    }
+  }
+}

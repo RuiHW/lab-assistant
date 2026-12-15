@@ -1,0 +1,233 @@
+import { DEFAULT_NOTIFICATION_PREFS } from '../platform/notifications.js';
+import { escapeHtml, formatIsoShort } from '../utils/dom.js';
+import { renderModalShell } from './Modal.js';
+
+export function renderSettingsModal(state) {
+  const { backendInfo, driveStatus, runtime } = state;
+  const ds = driveStatus || {
+    configured: false,
+    authorized: false,
+    pendingCount: 0,
+    syncing: false,
+    lastSyncAt: null,
+    lastError: null,
+    conflicts: []
+  };
+  const np = { ...DEFAULT_NOTIFICATION_PREFS, ...(state.notificationPrefs || {}) };
+  const rt = runtime || { platform: 'web', label: 'Web / PWA 浏览器', isNative: false, isDesktop: false, isMobile: false };
+
+  const driveBadgeClass = ds.authorized
+    ? 'lab-badge--sage'
+    : ds.configured
+      ? 'lab-badge--amber'
+      : 'lab-badge--neutral';
+
+  const driveBadgeLabel = ds.authorized
+    ? ds.syncing
+      ? '正在同步…'
+      : '已连接 · 5s 自动防抖同步'
+    : ds.configured
+      ? '已配置 Client ID · 待授权'
+      : '未配置 Client ID · 纯本地离线';
+
+  const oauthModeLabel =
+    rt.platform === 'tauri'
+      ? '桌面端 OAuth PKCE 本地回环'
+      : rt.platform === 'capacitor'
+        ? 'Android Chrome Custom Tabs PKCE'
+        : 'Web GIS OAuth 2.0';
+
+  const permBadgeClass =
+    state.notificationPermission === 'granted'
+      ? 'lab-badge--sage'
+      : state.notificationPermission === 'denied'
+        ? 'lab-badge--danger'
+        : 'lab-badge--neutral';
+  const permBadgeText =
+    state.notificationPermission === 'granted'
+      ? '系统通知已开启'
+      : state.notificationPermission === 'denied'
+        ? '通知权限被拒绝'
+        : state.notificationPermission === 'unsupported'
+          ? '当前浏览器受限'
+          : '待申请通知权限';
+
+  const desktopSectionHtml =
+    backendInfo.backend === 'tauri-fs'
+      ? `
+        <div style="margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--lab-border);">
+          <div class="lab-label-sm">桌面端本地共享分片目录（与 MCP Server 共用同一数据源）</div>
+          <div class="lab-text-xs lab-mono" style="margin-top: 4px; word-break: break-all;">
+            ${escapeHtml(state.desktopDataDir || backendInfo.dataDir || '默认应用数据目录')}
+          </div>
+          <div class="lab-btn-row lab-wrap" style="margin-top: 8px;">
+            <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="pick-desktop-data-dir">选择本地同步目录（如 Google Drive 同步盘）</button>
+            <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="refresh-desktop-disk">立即从磁盘重载</button>
+            <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="copy-mcp-config">复制桌面 AI MCP 配置 JSON</button>
+          </div>
+          ${
+            state.mcpConfigSnippet
+              ? `<details style="margin-top: 8px;">
+                  <summary class="lab-text-xs lab-text-sage" style="cursor: pointer; font-weight: 600;">查看桌面 AI 客户端 MCP 配置示例</summary>
+                  <pre class="lab-mono lab-text-xs" style="margin-top: 6px; padding: 8px; background: var(--lab-surface); border: 1px solid var(--lab-border); border-radius: 8px; overflow-x: auto;">${escapeHtml(state.mcpConfigSnippet)}</pre>
+                </details>`
+              : ''
+          }
+        </div>
+      `
+      : `
+        <p class="lab-help-text" style="margin-top: 6px;">
+          提示：在 Windows / macOS 桌面客户端中，可直接选择电脑上的 Google Drive 同步文件夹，实现与本地 MCP Server 零延迟读写同一份数据；Android 原生端自动存放在 App 私有持久目录防止清理浏览器缓存丢数据。
+        </p>
+      `;
+
+  const conflictsHtml =
+    ds.conflicts && ds.conflicts.length > 0
+      ? `
+        <div class="lab-tip-callout" style="margin-top: 10px;">
+          <div class="lab-tip-body">
+            <strong>检测到 ${ds.conflicts.length} 个云端并发冲突副本（未静默覆盖）：</strong>
+            ${ds.conflicts
+              .map(
+                (c) =>
+                  `<div class="lab-text-xs lab-mono" style="margin-top: 4px;">${escapeHtml(c.conflictFilename)} (原文件 ${escapeHtml(c.filename)} 远端于 ${escapeHtml(formatIsoShort(c.remoteModifiedTime))} 修改)</div>`
+              )
+              .join('')}
+          </div>
+        </div>
+      `
+      : '';
+
+  const bodyHtml = `
+    <div class="lab-stack-md">
+      <section class="lab-inset-box">
+        <div class="lab-row-between lab-wrap">
+          <div>
+            <div class="lab-label-sm">当前运行环境：${escapeHtml(rt.label)}</div>
+            <div class="lab-text-strong">${escapeHtml(backendInfo.label)}</div>
+          </div>
+          <span class="lab-badge ${backendInfo.persistent ? 'lab-badge--sage' : 'lab-badge--amber'}">
+            ${backendInfo.persistent ? '离线持久化已就绪' : '临时内存会话'}
+          </span>
+        </div>
+        <p class="lab-help-text">所有读写优先落盘到本地持久存储（凝胶原图二进制独立存放），无网秒开、滑块调图零阻塞。</p>
+        ${desktopSectionHtml}
+      </section>
+
+      <section class="lab-inset-box">
+        <div class="lab-row-between lab-wrap">
+          <div>
+            <div class="lab-label-sm">系统级提醒与动物巡检闹钟</div>
+            <div class="lab-text-xs lab-text-muted">实验倒计时结束提醒 · 未来 14 天每日笼位到期推送（Android 支持锁屏响铃）</div>
+          </div>
+          <span class="lab-badge ${permBadgeClass}">${escapeHtml(permBadgeText)}</span>
+        </div>
+
+        <form class="lab-stack-sm" style="margin-top: 10px;" data-form="save-notification-prefs">
+          <div class="lab-row-inline lab-wrap" style="gap: 14px;">
+            <label class="lab-row-inline lab-text-sm">
+              <input type="checkbox" name="timerAlerts" ${np.timerAlerts ? 'checked' : ''} />
+              <span>实验步骤倒计时结束闹钟</span>
+            </label>
+            <label class="lab-row-inline lab-text-sm">
+              <input type="checkbox" name="cageAlerts" ${np.cageAlerts ? 'checked' : ''} />
+              <span>动物笼位每日定时检查提醒</span>
+            </label>
+            <label class="lab-row-inline lab-text-sm">
+              <span>每日提醒时间：</span>
+              <input type="time" name="cageReminderTime" class="lab-input lab-input--sm lab-mono" value="${escapeHtml(np.cageReminderTime || '09:00')}" required />
+            </label>
+          </div>
+          <div class="lab-btn-row lab-wrap">
+            <button type="submit" class="lab-btn lab-btn--primary lab-btn--sm">保存提醒设置</button>
+            <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="request-notif-permission">申请通知权限</button>
+            <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="send-test-notif">发送测试通知</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="lab-inset-box">
+        <div class="lab-row-between lab-wrap">
+          <div>
+            <div class="lab-label-sm">Google Drive 多端分片同步 (/LabAssistant)</div>
+            <div class="lab-text-xs lab-text-muted">方式：${escapeHtml(oauthModeLabel)} · 最小权限 <code>drive.file</code> · 5 秒防抖</div>
+          </div>
+          <span class="lab-badge ${driveBadgeClass}">${escapeHtml(driveBadgeLabel)}</span>
+        </div>
+
+        <form class="lab-stack-xs" style="margin-top: 10px;" data-form="save-google-client-id">
+          <div class="lab-row-inline lab-wrap">
+            <input
+              type="text"
+              name="clientId"
+              class="lab-input"
+              style="flex: 2; min-width: 220px;"
+              value="${escapeHtml(state.googleClientId || '')}"
+              placeholder="Google OAuth Client ID (如 xxx.apps.googleusercontent.com)"
+            />
+            <input
+              type="password"
+              name="clientSecret"
+              class="lab-input"
+              style="flex: 1; min-width: 170px;"
+              value="${escapeHtml(state.googleClientSecret || '')}"
+              placeholder="可选：桌面端 Client Secret (Web/安卓留空)"
+            />
+            <button type="submit" class="lab-btn lab-btn--secondary">保存 OAuth 凭据</button>
+          </div>
+        </form>
+
+        <div class="lab-btn-row" style="margin-top: 10px;">
+          ${
+            !ds.authorized
+              ? `<button type="button" class="lab-btn lab-btn--primary" data-action="drive-connect" ${!ds.configured ? 'title="请先填写并保存 Client ID"' : ''}>连接并授权 Google Drive</button>`
+              : `<button type="button" class="lab-btn lab-btn--primary" data-action="drive-sync-now" ${ds.syncing ? 'disabled' : ''}>立即全量双向同步${ds.pendingCount ? ` (${ds.pendingCount} 待推)` : ''}</button>
+                 <button type="button" class="lab-btn lab-btn--secondary" data-action="drive-disconnect">断开授权</button>`
+          }
+        </div>
+
+        ${
+          ds.lastSyncAt
+            ? `<div class="lab-text-xs lab-text-muted" style="margin-top: 6px;">上次同步：${escapeHtml(formatIsoShort(ds.lastSyncAt))}</div>`
+            : ''
+        }
+        ${
+          ds.lastError
+            ? `<div class="lab-text-xs lab-text-danger" style="margin-top: 6px;">同步提示：${escapeHtml(ds.lastError)}</div>`
+            : ''
+        }
+        ${conflictsHtml}
+
+        <details style="margin-top: 10px;">
+          <summary class="lab-text-xs lab-text-sage" style="cursor: pointer; font-weight: 600;">查看 Google Cloud 三端 Client ID 配置向导 & 胶图隐私边界</summary>
+          <ol class="lab-text-xs lab-text-muted" style="padding-left: 18px; margin: 8px 0 0; line-height: 1.6;">
+            <li>在 Google Cloud Console 启用 <strong>Google Drive API</strong>，作用域添加 <code>https://www.googleapis.com/auth/drive.file</code>。</li>
+            <li><strong>Web / PWA</strong>：创建「Web 应用」OAuth 客户端 ID；<strong>Windows / Mac 桌面直连</strong>：创建「桌面应用」OAuth 客户端（填 Client ID + Secret）或更简单地直接勾选上方本地同步盘目录；<strong>Android APK</strong>：创建「Android」OAuth 客户端（包名 <code>com.labassistant.app</code>）。</li>
+            <li><strong>原图安全边界</strong>：胶图原始照片默认仅存本地存储，只有你在 Tab 3 显式勾选「允许同步此胶图原图到云盘」后才会上传至 <code>/LabAssistant/media/</code>。</li>
+          </ol>
+        </details>
+      </section>
+
+      <section class="lab-inset-box">
+        <div class="lab-label-sm">JSON 完整数据备份与迁移</div>
+        <p class="lab-help-text">随时导出全部 7 类分片数据为 JSON 备份，或从本地备份恢复。</p>
+        <div class="lab-btn-row" style="margin-top: 10px;">
+          <button type="button" class="lab-btn lab-btn--primary" data-action="export-backup">导出完整 JSON 备份</button>
+          <label class="lab-btn lab-btn--secondary lab-file-label">
+            导入 JSON 恢复
+            <input type="file" accept="application/json,.json" data-action="import-backup" class="lab-sr-only" />
+          </label>
+          <button type="button" class="lab-btn lab-btn--danger-soft" data-action="reset-demo">重置演示数据</button>
+        </div>
+      </section>
+    </div>
+  `;
+
+  return renderModalShell({
+    title: '存储、系统提醒、Google Drive 同步与备份',
+    subtitle: `${rt.label} · 分片持久存储 · MCP 共享与多端同步`,
+    size: 'lg',
+    bodyHtml,
+    footerHtml: `<button type="button" class="lab-btn lab-btn--secondary" data-action="close-modal">完成</button>`
+  });
+}

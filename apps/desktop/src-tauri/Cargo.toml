@@ -1,0 +1,22 @@
+[package]
+name = "lab-assistant-desktop"
+version = "0.2.0"
+description = "离线优先的个人湿实验科学助手桌面端（支持本地分片目录与 MCP 共享）"
+authors = ["Lab Assistant Contributors"]
+edition = "2021"
+
+[lib]
+name = "lab_assistant_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"

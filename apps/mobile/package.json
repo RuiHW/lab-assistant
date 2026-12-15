@@ -1,0 +1,24 @@
+{
+  "name": "@lab-assistant/mobile",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "prepare:web": "node ../../scripts/prepare-web-dist.mjs",
+    "android:init": "npm run prepare:web && npx cap add android && npx cap sync android && node ./scripts/configure-android.mjs",
+    "android:sync": "npm run prepare:web && npx cap sync android && node ./scripts/configure-android.mjs",
+    "android:build:debug": "cd android && ./gradlew assembleDebug",
+    "android:build:release": "cd android && ./gradlew assembleRelease"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.2.0",
+    "@capacitor/app": "^6.0.2",
+    "@capacitor/browser": "^6.0.3",
+    "@capacitor/core": "^6.2.0",
+    "@capacitor/filesystem": "^6.0.2",
+    "@capacitor/local-notifications": "^6.1.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.2.0"
+  }
+}

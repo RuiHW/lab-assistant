@@ -1,0 +1,18 @@
+{
+  "name": "lab-assistant",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "test": "node --test packages/shared/test/shared.test.js packages/gelnote-core/test/gelnote-core.test.js packages/web/test/google-drive.test.js packages/web/test/platform.test.js packages/mcp-server/test/mcp-server.test.js",
+    "mcp": "node packages/mcp-server/src/index.js",
+    "rollback": "node packages/mcp-server/src/cli-rollback.js",
+    "icons": "node scripts/generate-app-icons.mjs",
+    "build:web": "node scripts/prepare-web-dist.mjs",
+    "build:standalone": "node scripts/build-standalone.mjs",
+    "serve": "node scripts/serve.mjs"
+  }
+}
