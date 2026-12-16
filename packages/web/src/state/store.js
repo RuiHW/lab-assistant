@@ -24,6 +24,9 @@ import {
   createPlatformStorageAdapter,
   requestPersistentWebStorage
 } from '../platform/storage-factory.js';
+import { getCapacitorPlugins } from '../platform/runtime.js';
+import { hasPendingPkceSession } from '../platform/oauth-pkce.js';
+import { syncAndroidTodayWidget } from '../platform/android-widget.js';
 import {
   DEFAULT_NOTIFICATION_PREFS,
   NotificationManager
@@ -143,6 +146,7 @@ export class LabStore {
       googleClientId: resolveGoogleClientId(),
       googleClientSecret: resolveGoogleClientSecret(),
       driveStatus: this.syncManager.getStatus(),
+      androidBuildInfo: null,
       notificationPrefs: { ...DEFAULT_NOTIFICATION_PREFS },
       notificationPermission: 'prompt',
 
@@ -183,8 +187,71 @@ export class LabStore {
     this.emit();
   }
 
+  async _initAndroidBridge() {
+    if (this.runtime?.platform !== 'capacitor') {
+      return { buildInfo: null, pendingUrl: '' };
+    }
+    const plugins = getCapacitorPlugins();
+    const LabAndroid = plugins?.LabAndroid || null;
+    const AppPlugin = plugins?.App || null;
+    let buildInfo = null;
+    let pendingUrl = '';
+
+    try {
+      if (typeof LabAndroid?.getBuildInfo === 'function') {
+        buildInfo = await LabAndroid.getBuildInfo().catch(() => null);
+      }
+      if (typeof LabAndroid?.consumePendingLaunchTab === 'function') {
+        const tabRes = await LabAndroid.consumePendingLaunchTab().catch(() => null);
+        if (tabRes?.tab && ['today', 'animals', 'molecular', 'biobank'].includes(tabRes.tab)) {
+          this.state.activeTab = tabRes.tab;
+        }
+      }
+      if (typeof LabAndroid?.consumePendingOAuthUrl === 'function') {
+        const res = await LabAndroid.consumePendingOAuthUrl().catch(() => null);
+        if (res?.url) pendingUrl = res.url;
+      }
+      if (!pendingUrl && typeof AppPlugin?.getLaunchUrl === 'function') {
+        const launch = await AppPlugin.getLaunchUrl().catch(() => null);
+        if (launch?.url) pendingUrl = launch.url;
+      }
+
+      if (!this._androidListenersBound) {
+        this._androidListenersBound = true;
+        LabAndroid?.addListener?.('oauthCallback', (ev) => {
+          if (ev?.url) void this.handleIncomingOAuthUrl(ev.url);
+        });
+        LabAndroid?.addListener?.('openTab', (ev) => {
+          if (ev?.tab && ['today', 'animals', 'molecular', 'biobank'].includes(ev.tab)) {
+            this.setActiveTab(ev.tab);
+          }
+        });
+        AppPlugin?.addListener?.('appUrlOpen', (ev) => {
+          if (ev?.url) void this.handleIncomingOAuthUrl(ev.url);
+        });
+        AppPlugin?.addListener?.('appStateChange', async (ev) => {
+          if (!ev?.isActive || this._activeConnectPromise || !hasPendingPkceSession()) return;
+          if (typeof LabAndroid?.consumePendingOAuthUrl === 'function') {
+            const pending = await LabAndroid.consumePendingOAuthUrl().catch(() => null);
+            if (pending?.url) {
+              void this.handleIncomingOAuthUrl(pending.url);
+            }
+          }
+        });
+      }
+    } catch (_err) {
+      // Non-fatal in case a bridge method is stubbed in tests
+    }
+
+    return { buildInfo, pendingUrl };
+  }
+
   async init() {
     const backendInfo = await this.adapter.init();
+    await this.driveAdapter.restorePersistedSession(this.adapter).catch(() => false);
+    this.state.googleClientId = this.driveAdapter.clientId;
+    this.state.googleClientSecret = this.driveAdapter.clientSecret;
+
     await this.syncManager.loadSyncMeta();
     const notificationPrefs = await this.notifications.loadPrefs();
     const notificationPermission = await this.notifications.getPermissionStatus();
@@ -196,6 +263,7 @@ export class LabStore {
     if (this.runtime.platform === 'web') {
       void requestPersistentWebStorage();
     }
+    const androidStartup = await this._initAndroidBridge();
     await this.reloadAll();
     this.setState({
       ready: true,
@@ -204,8 +272,15 @@ export class LabStore {
       mcpConfigSnippet,
       notificationPrefs,
       notificationPermission,
-      driveStatus: this.syncManager.getStatus()
+      googleClientId: this.driveAdapter.clientId,
+      googleClientSecret: this.driveAdapter.clientSecret,
+      driveStatus: this.syncManager.getStatus(),
+      androidBuildInfo: androidStartup.buildInfo || null
     });
+
+    if (androidStartup.pendingUrl) {
+      void this.handleIncomingOAuthUrl(androidStartup.pendingUrl);
+    }
   }
 
   async reloadAll() {
@@ -264,6 +339,12 @@ export class LabStore {
     this.notifications
       .syncAllReminders({ schedules: loaded.schedules, cohorts: loaded.cohorts })
       .catch(() => {});
+    syncAndroidTodayWidget({
+      schedules: loaded.schedules,
+      cohorts: loaded.cohorts,
+      runtime: this.runtime,
+      plugins: getCapacitorPlugins()
+    }).catch(() => {});
   }
 
   // --- Navigation & Cross-module Jumps ---
@@ -1960,6 +2041,7 @@ export class LabStore {
 
   saveGoogleCredentials({ clientId, clientSecret } = {}) {
     this.driveAdapter.setCredentials({ clientId, clientSecret });
+    void this.driveAdapter.persistSession(this.adapter).catch(() => {});
     this.setState({
       googleClientId: this.driveAdapter.clientId,
       googleClientSecret: this.driveAdapter.clientSecret,
@@ -2023,20 +2105,120 @@ export class LabStore {
   }
 
   async connectGoogleDrive() {
+    this._activeConnectPromise = true;
     try {
       await this.driveAdapter.authorize({ prompt: 'consent' });
+      await this.driveAdapter.persistSession(this.adapter).catch(() => {});
       this.setState({ driveStatus: this.syncManager.getStatus() });
       this.toast('Google Drive 授权成功，正在首次同步…', 'success');
       await this.syncGoogleDriveNow();
     } catch (err) {
+      this.setState({ driveStatus: this.syncManager.getStatus() });
       this.toast(`授权失败：${err.message}`, 'error');
+    } finally {
+      this._activeConnectPromise = false;
+    }
+  }
+
+  async handleIncomingOAuthUrl(rawUrl) {
+    const url = String(rawUrl || '').trim();
+    if (!url || this._activeConnectPromise || this._handlingOAuthUrl) return false;
+    if (!url.includes('oauth2redirect') && !url.includes('code=') && !url.includes('error=')) {
+      return false;
+    }
+    if (!hasPendingPkceSession()) {
+      return false;
+    }
+    this._handlingOAuthUrl = true;
+    try {
+      await this.driveAdapter.completePendingOAuthCallback(url);
+      await this.driveAdapter.persistSession(this.adapter).catch(() => {});
+      this.setState({
+        googleClientId: this.driveAdapter.clientId,
+        googleClientSecret: this.driveAdapter.clientSecret,
+        driveStatus: this.syncManager.getStatus()
+      });
+      this.toast('Google Drive 已恢复授权，正在同步…', 'success');
+      await this.syncGoogleDriveNow();
+      return true;
+    } catch (err) {
+      this.toast(`恢复授权失败：${err.message}`, 'error');
+      return false;
+    } finally {
+      this._handlingOAuthUrl = false;
+    }
+  }
+
+  async completeManualOAuthCallback(rawUrl) {
+    const url = String(rawUrl || '').trim();
+    if (!url) {
+      this.toast('请先粘贴浏览器重定向后的完整回调链接', 'info');
+      return false;
+    }
+    if (this._handlingOAuthUrl) return false;
+    this._handlingOAuthUrl = true;
+    try {
+      await this.driveAdapter.completePendingOAuthCallback(url);
+      await this.driveAdapter.persistSession(this.adapter).catch(() => {});
+      this.setState({
+        googleClientId: this.driveAdapter.clientId,
+        googleClientSecret: this.driveAdapter.clientSecret,
+        driveStatus: this.syncManager.getStatus()
+      });
+      this.toast('已通过回调链接完成 Google Drive 授权，正在同步…', 'success');
+      await this.syncGoogleDriveNow();
+      return true;
+    } catch (err) {
+      this.toast(`手动回调失败：${err.message}`, 'error');
+      return false;
+    } finally {
+      this._handlingOAuthUrl = false;
     }
   }
 
   disconnectGoogleDrive() {
     this.driveAdapter.disconnect();
+    void this.driveAdapter.persistSession(this.adapter, { clearRefresh: true }).catch(() => {});
     this.setState({ driveStatus: this.syncManager.getStatus() });
     this.toast('已断开 Google Drive 授权，保持纯本地离线', 'info');
+  }
+
+  async requestPinTodayWidget() {
+    const LabAndroid = getCapacitorPlugins()?.LabAndroid || null;
+    if (typeof LabAndroid?.requestPinTodayWidget !== 'function') {
+      this.toast('仅 Android 安装包支持一键添加 2×4 桌面小部件', 'info');
+      return false;
+    }
+    try {
+      const res = await LabAndroid.requestPinTodayWidget();
+      if (res?.requested) {
+        this.toast('已向小米桌面发送添加「今日待办 (2×4)」确认弹窗', 'success');
+        return true;
+      }
+      this.toast(
+        '当前桌面启动器限制了自动钉选：请在手机桌面双指捏合 → 添加小组件 → 搜索「湿实验助手」2×4 卡片',
+        'info'
+      );
+      return false;
+    } catch (err) {
+      this.toast(`添加小部件失败：${err.message}`, 'error');
+      return false;
+    }
+  }
+
+  async openAndroidAppSettings() {
+    const LabAndroid = getCapacitorPlugins()?.LabAndroid || null;
+    if (typeof LabAndroid?.openAppSystemSettings !== 'function') {
+      this.toast('请在手机 系统设置 → 应用管理 → 湿实验助手 中关闭省电限制', 'info');
+      return false;
+    }
+    try {
+      await LabAndroid.openAppSystemSettings();
+      return true;
+    } catch (err) {
+      this.toast(`无法跳转系统应用设置：${err.message}`, 'error');
+      return false;
+    }
   }
 
   async syncGoogleDriveNow() {

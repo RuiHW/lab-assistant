@@ -1,6 +1,10 @@
 import { COLLECTIONS, ID_FIELDS } from './adapter.js';
 import { detectRuntime, getCapacitorPlugins, getTauriInvoke } from '../platform/runtime.js';
-import { authorizeNativePkce, refreshGoogleAccessToken } from '../platform/oauth-pkce.js';
+import {
+  authorizeNativePkce,
+  completePendingAndroidOAuthCallback,
+  refreshGoogleAccessToken
+} from '../platform/oauth-pkce.js';
 
 export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 export const ROOT_FOLDER_NAME = 'LabAssistant';
@@ -165,6 +169,55 @@ export class GoogleDriveAdapter {
     safeStorageSet(LS_REFRESH_TOKEN_KEY, '');
     this.folderCache.clear();
     this.rootFolderId = null;
+  }
+
+  async persistSession(storageAdapter, { clearRefresh = false } = {}) {
+    if (!storageAdapter || storageAdapter.backend !== 'capacitor-fs' || typeof storageAdapter.put !== 'function') {
+      return false;
+    }
+    await storageAdapter.put('meta', {
+      key: 'oauth_session',
+      clientId: this.clientId || '',
+      clientSecret: this.clientSecret || '',
+      refreshToken: clearRefresh ? '' : this.refreshToken || '',
+      updatedAt: new Date().toISOString()
+    });
+    return true;
+  }
+
+  async restorePersistedSession(storageAdapter) {
+    if (!storageAdapter || storageAdapter.backend !== 'capacitor-fs' || typeof storageAdapter.get !== 'function') {
+      return false;
+    }
+    const rec = await storageAdapter.get('meta', 'oauth_session').catch(() => null);
+    if (!rec) return false;
+    let changed = false;
+    if (!this.clientId && rec.clientId) {
+      this.setClientId(rec.clientId);
+      changed = true;
+    }
+    if (!this.clientSecret && rec.clientSecret) {
+      this.setClientSecret(rec.clientSecret);
+      changed = true;
+    }
+    if (!this.refreshToken && rec.refreshToken) {
+      this.refreshToken = rec.refreshToken;
+      safeStorageSet(LS_REFRESH_TOKEN_KEY, rec.refreshToken);
+      changed = true;
+    }
+    return changed;
+  }
+
+  async completePendingOAuthCallback(rawUrl) {
+    const tokenRes = await completePendingAndroidOAuthCallback(rawUrl, { fetchImpl: this.fetch });
+    if (!this.clientId && tokenRes.clientId) {
+      this.setClientId(tokenRes.clientId);
+    }
+    if (!this.clientSecret && tokenRes.clientSecret) {
+      this.setClientSecret(tokenRes.clientSecret);
+    }
+    this.setAccessToken(tokenRes.accessToken, tokenRes.expiresIn, tokenRes.refreshToken);
+    return tokenRes;
   }
 
   async ensureValidAccessToken() {

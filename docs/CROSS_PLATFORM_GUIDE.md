@@ -18,10 +18,10 @@
 2. 打开 GitHub 仓库的 **Actions** 页，选择 **Build & Release (Win / Mac / Android / PWA)** → 点击 **Run workflow** 即可在几分钟内产出：
    - **Windows 安装包**：`windows-installers`（`.exe` / `.msi`）
    - **macOS 安装包**：`macos-dmg-aarch64-apple-darwin`（Apple Silicon M 系列）和 `macos-dmg-x86_64-apple-darwin`（Intel 芯片）
-   - **Android 安装包**：`android-apk`（默认包含免签名可直接侧载安装的 `app-debug.apk`）
+   - **Android 安装包**：`android-apk`（当仓库配置永久签名 Secrets 时输出可覆盖更新的正式签名版 `LabAssistant-*-android.apk`，否则回退输出 `app-debug.apk`）
 3. 如果想直接生成 **GitHub Release 发布页**：给代码打上版本标签并推送：
    ```bash
-   git tag v0.4.0 && git push origin v0.4.0
+   git tag v0.5.0 && git push origin v0.5.0
    ```
 
 ### 可选：启用正式签名 Android Release APK
@@ -54,19 +54,20 @@ sudo xattr -cr /Applications/湿实验助手.app
 
 ---
 
-## 三、Android 端安装与 Google Drive OAuth 配置
+## 三、Android 端安装、2×4 桌面小部件与 Google Drive OAuth 配置
 
-### 1. 权限说明
-- 安装 `app-debug.apk` 后，打开 **设置 ⚙️ → 系统级提醒与动物巡检闹钟 → 申请通知权限**（默认每日 **09:00** 推送当天待检查小鼠笼位，可在设置页自由修改时间并点击「发送测试通知」验证）。
-- 在 Tab 3 **「核酸电泳与基因型回写 → 真实胶图标注」** 中可直接点击 **「📷 相机直拍胶图」** 现场拍胶进行 256-LUT 处理和 Marker 条带标注。
+### 1. 权限说明与小米 HyperOS 2×4 今日待办桌面小部件
+- 从 Release 下载正式签名版 `LabAssistant-*-android.apk` 安装（同一永久签名后续新版本可直接覆盖升级，**无需卸载**、不会丢失 Google 授权或本地数据；版本号与 `versionCode` 随每次发版自动递增）。
+- **2×4 桌面小部件**：支持在小米 HyperOS / MIUI 及原生 Android 桌面添加「**湿实验助手 · 今日待办 (4×2)**」小卡片（或直接在设置页点击「一键添加 2×4 今日待办小部件」），实时显示正在倒计时步骤、今日/逾期巡检笼位及当天排期；推荐在小米「应用信息」中关闭省电限制（设为**无限制**）并开启**自启动**，防止 HyperOS 冻结小部件跨日刷新或中断授权回跳。
+- 打开 **设置 ⚙️ → 系统级提醒与动物巡检闹钟 → 申请通知权限**（默认每日 **09:00** 推送当天待检查小鼠笼位）。
 
 ### 2. Google Drive 云同步跨端凭据配置
 因为 Google OAuth 安全性限制不同平台使用各自的凭据类型：
-1. 在同一个 Google Cloud Console 项目下分别添加 **Google Drive API**（作用域 `https://www.googleapis.com/auth/drive.file`）：
+1. 在同一个 Google Cloud Console 项目下启用 **Google Drive API**（作用域 `https://www.googleapis.com/auth/drive.file`）：
    - **Web / PWA**：「Web 应用」Client ID。
    - **Windows / macOS 直连模式**（不经过桌面同步盘时）：「桌面应用 (Desktop app)」Client ID 与 Client Secret（填在桌面端设置页）。
-   - **Android APK**：创建「Android」OAuth 客户端（包名填 `com.labassistant.app`，填入你的签名证书 SHA-1），记住生成的客户端前缀 `123456-xxxx`。
-2. 触发 Android 构建时，在 GitHub Actions `workflow_dispatch` 的 `google_android_reversed_client_id` 输入框（或仓库 Actions Variable `GOOGLE_ANDROID_REVERSED_CLIENT_ID`）填入 `com.googleusercontent.apps.123456-xxxx`，打包脚本会自动写入 `AndroidManifest.xml` 深链回调，实现 Chrome Custom Tabs 安全登录回跳。
+   - **Android APK**：推荐创建「Android」OAuth 客户端（包名填 `com.labassistant.app`，填入正式 APK 签名证书的 SHA-1，**并在高级设置勾选 `Enable custom URI scheme`**），或在 Android 设置页同时填入桌面应用 Client ID + Secret 走本地 `127.0.0.1` 回环免 Scheme 授权。
+2. 构建 Android 安装包时，若配置了仓库 Secret/Variable `GOOGLE_ANDROID_REVERSED_CLIENT_ID`（如 `com.googleusercontent.apps.123456-xxxx`），打包脚本会自动按版本递增 `versionCode` 并写入独立 `intent-filter`，通过外部 Chrome 完成安全登录回跳（支持冷启动恢复与链接手动兜底）。
 
 ---
 

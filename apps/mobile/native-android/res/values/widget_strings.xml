@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_today_label">湿实验助手 · 今日待办</string>
+    <string name="widget_today_description">2×4 桌面卡片：展示今日实验步骤、倒计时与逾期/今日笼位巡检</string>
+</resources>

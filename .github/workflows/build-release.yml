@@ -17,7 +17,7 @@ on:
         default: false
       update_release_tag:
         type: string
-        description: '可选：将新构建的 Android APK 覆盖上传到指定 Release 标签（如 v0.4.0）'
+        description: '可选：将新构建的 Android APK 覆盖上传到指定 Release 标签（如 v0.5.0）'
         required: false
         default: ''
 
@@ -131,39 +131,41 @@ jobs:
       - name: Init & configure Capacitor Android project
         working-directory: apps/mobile
         env:
-          GOOGLE_ANDROID_REVERSED_CLIENT_ID: ${{ github.event.inputs.google_android_reversed_client_id || vars.GOOGLE_ANDROID_REVERSED_CLIENT_ID || '' }}
+          GOOGLE_ANDROID_REVERSED_CLIENT_ID: ${{ github.event.inputs.google_android_reversed_client_id || secrets.GOOGLE_ANDROID_REVERSED_CLIENT_ID || vars.GOOGLE_ANDROID_REVERSED_CLIENT_ID || '' }}
         run: |
-          npm install
-          npm run android:init
-      - name: Build Debug APK (always ready to sideload)
-        working-directory: apps/mobile
-        run: |
-          chmod +x android/gradlew
-          npm run android:build:debug
           if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
             VER="${GITHUB_REF_NAME#v}"
           else
             VER="$(node -p "require('./package.json').version")"
           fi
           VER="${VER//\//-}"
-          VER="${VER:-0.4.0}"
-          cp android/app/build/outputs/apk/debug/app-debug.apk "android/app/build/outputs/apk/LabAssistant-${VER}-android-debug.apk"
-      - name: Build Signed Release APK (when keystore secrets configured)
-        working-directory: apps/mobile/android
+          VER="${VER:-0.5.0}"
+          export ANDROID_VERSION_NAME="$VER"
+          echo "LAB_ANDROID_VER=$VER" >> "$GITHUB_ENV"
+          npm install
+          npm run android:init
+      - name: Build Permanently Signed Release APK (or Debug fallback)
+        working-directory: apps/mobile
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          mkdir -p android/app/build/outputs/apk
+          chmod +x android/gradlew
+          VER="${LAB_ANDROID_VER:-0.5.0}"
           if [ -n "$KEYSTORE_B64" ]; then
-            chmod +x ./gradlew
             echo "$KEYSTORE_B64" | base64 --decode > /tmp/release.keystore
             export ANDROID_KEYSTORE_PATH=/tmp/release.keystore
-            ./gradlew assembleRelease
+            (cd android && ./gradlew assembleRelease)
             rm -f /tmp/release.keystore
+            cp android/app/build/outputs/apk/release/app-release.apk "android/app/build/outputs/apk/LabAssistant-${VER}-android.apk"
+            keytool -printcert -jarfile "android/app/build/outputs/apk/LabAssistant-${VER}-android.apk" | grep -E "SHA1:|SHA256:" || true
           else
-            echo "ANDROID_KEYSTORE_BASE64 secret not set; skipping signed release APK."
+            echo "ANDROID_KEYSTORE_BASE64 secret not set; falling back to debug APK."
+            npm run android:build:debug
+            cp android/app/build/outputs/apk/debug/app-debug.apk "android/app/build/outputs/apk/LabAssistant-${VER}-android-debug.apk"
           fi
       - uses: actions/upload-artifact@v4
         with:
@@ -171,7 +173,6 @@ jobs:
           if-no-files-found: error
           path: |
             apps/mobile/android/app/build/outputs/apk/*.apk
-            apps/mobile/android/app/build/outputs/apk/release/*.apk
       - name: Update existing GitHub Release APK (when update_release_tag is set)
         if: github.event_name == 'workflow_dispatch' && github.event.inputs.update_release_tag != ''
         working-directory: apps/mobile
@@ -179,7 +180,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.inputs.update_release_tag }}
         run: |
-          gh release upload "$TAG" android/app/build/outputs/apk/LabAssistant-*-android-debug.apk --clobber
+          gh release upload "$TAG" android/app/build/outputs/apk/LabAssistant-*-android*.apk --clobber
 
   release:
     name: Publish Three-Platform GitHub Release

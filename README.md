@@ -16,7 +16,7 @@ lab-assistant/
 │   └── mcp-server/    # 零外部依赖 Node 22 stdio MCP Server + 写前快照审计 + CLI 回滚工具
 ├── apps/
 │   ├── desktop/       # Windows (.exe/.msi) & macOS (.dmg) Tauri v2 桌面端壳（直读本地分片目录 + MCP 共用）
-│   └── mobile/        # Android (.apk) Capacitor 6 原生壳（防清缓存持久化 + 锁屏通知 + 相机直拍）
+│   └── mobile/        # Android (.apk) Capacitor 6 原生壳（Release 永久签名覆盖更新 + Chrome 外部 OAuth PKCE + 小米 2×4 今日桌面微件）
 ├── .github/workflows/
 │   └── build-release.yml # GitHub Actions 三端自动打包与 Release 发布流水线
 └── scripts/

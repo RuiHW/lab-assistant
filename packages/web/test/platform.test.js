@@ -3,8 +3,17 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { configureAndroidProject } from '../../../apps/mobile/scripts/configure-android.mjs';
+import {
+  computeAndroidVersionCode,
+  configureAndroidProject,
+  patchAndroidManifestXml,
+  patchAppBuildGradle
+} from '../../../apps/mobile/scripts/configure-android.mjs';
 import { prepareWebDist } from '../../../scripts/prepare-web-dist.mjs';
+import {
+  buildTodayWidgetSnapshot,
+  syncAndroidTodayWidget
+} from '../src/platform/android-widget.js';
 import { CapacitorFsStorageAdapter } from '../src/platform/capacitor-storage.js';
 import {
   NotificationManager,
@@ -14,10 +23,14 @@ import {
 } from '../src/platform/notifications.js';
 import {
   authorizeNativePkce,
+  clearPendingPkceSession,
+  completePendingAndroidOAuthCallback,
   computeCodeChallenge,
   deriveAndroidRedirectUri,
   generateCodeVerifier,
-  refreshGoogleAccessToken
+  hasPendingPkceSession,
+  refreshGoogleAccessToken,
+  savePendingPkceSession
 } from '../src/platform/oauth-pkce.js';
 import {
   base64ToBytes,
@@ -26,6 +39,7 @@ import {
 } from '../src/platform/runtime.js';
 import { createPlatformStorageAdapter } from '../src/platform/storage-factory.js';
 import { TauriFsStorageAdapter } from '../src/platform/tauri-storage.js';
+import { GoogleDriveAdapter } from '../src/storage/google-drive.js';
 
 test('detectRuntime accurately distinguishes Tauri, Capacitor, and Web/PWA + base64 roundtrip', () => {
   assert.equal(detectRuntime(null).platform, 'web');
@@ -301,6 +315,9 @@ test('prepareWebDist & configureAndroidProject bundle dist/web and patch Android
       assert.equal(bundleJs.includes(forbidden), false, `Bundle must not include forbidden string: ${forbidden}`);
     }
 
+    assert.equal(computeAndroidVersionCode('0.5.0'), 500);
+    assert.equal(computeAndroidVersionCode('1.2.3'), 10203);
+
     const mobileDir = path.join(tmpDir, 'mobile');
     const manifestDir = path.join(mobileDir, 'android/app/src/main');
     await fs.mkdir(manifestDir, { recursive: true });
@@ -311,29 +328,351 @@ test('prepareWebDist & configureAndroidProject bundle dist/web and patch Android
     );
     await fs.writeFile(
       path.join(mobileDir, 'android/app/build.gradle'),
-      `android { buildTypes { release { minifyEnabled false } } }`,
+      `android {
+    defaultConfig {
+        versionCode 1
+        versionName "1.0"
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+}`,
       'utf8'
     );
 
+    const repoRoot = path.resolve(import.meta.dirname, '../../..');
     await configureAndroidProject(mobileDir, {
       reversedClientId: 'com.googleusercontent.apps.999-test',
-      repoRoot: path.resolve(import.meta.dirname, '../../..')
+      repoRoot,
+      versionName: '0.5.0'
     });
     // Run twice to ensure idempotency
     await configureAndroidProject(mobileDir, {
       reversedClientId: 'com.googleusercontent.apps.999-test',
-      repoRoot: path.resolve(import.meta.dirname, '../../..')
+      repoRoot,
+      versionName: '0.5.0'
     });
 
     const patchedManifest = await fs.readFile(path.join(manifestDir, 'AndroidManifest.xml'), 'utf8');
     assert.match(patchedManifest, /POST_NOTIFICATIONS/);
     assert.match(patchedManifest, /android\.permission\.CAMERA/);
     assert.match(patchedManifest, /com\.googleusercontent\.apps\.999-test/);
+    assert.match(patchedManifest, /<queries>/);
+    assert.match(patchedManifest, /android:launchMode="singleTask"/);
+    assert.match(patchedManifest, /TodayWidgetProvider/);
+    assert.match(patchedManifest, /lab_assistant\.oauth_schemes/);
     assert.equal(patchedManifest.match(/lab-assistant-oauth-schemes/g).length, 2); // open + close comment once
+
+    const directManifest = patchAndroidManifestXml(
+      '<manifest><application><activity android:name=".MainActivity"></activity></application></manifest>',
+      { reversedClientId: 'com.googleusercontent.apps.888-direct' }
+    );
+    assert.match(directManifest, /com\.googleusercontent\.apps\.888-direct/);
 
     const patchedGradle = await fs.readFile(path.join(mobileDir, 'android/app/build.gradle'), 'utf8');
     assert.match(patchedGradle, /ANDROID_KEYSTORE_PATH/);
+    assert.match(patchedGradle, /versionCode 500/);
+    assert.match(patchedGradle, /versionName "0\.5\.0"/);
+
+    const directGradle = patchAppBuildGradle(
+      'android { defaultConfig { versionCode 2\n versionName "0.2" } buildTypes { release { minifyEnabled false } } }',
+      { versionName: '0.5.1', versionCode: 501 }
+    );
+    assert.match(directGradle, /versionCode 501/);
+    assert.match(directGradle, /versionName "0\.5\.1"/);
+
+    for (const rel of [
+      'java/com/labassistant/app/MainActivity.java',
+      'java/com/labassistant/app/LabAndroidPlugin.java',
+      'java/com/labassistant/app/TodayWidgetProvider.java',
+      'res/layout/widget_today.xml',
+      'res/values-night/widget_colors.xml'
+    ]) {
+      const stat = await fs.stat(path.join(manifestDir, rel));
+      assert.ok(stat.isFile(), `Expected copied native asset: ${rel}`);
+    }
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
+});
+
+function withMockLocalStorage(fn) {
+  const prevDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const map = new Map();
+  const mockStorage = {
+    getItem(k) {
+      return map.has(k) ? map.get(k) : null;
+    },
+    setItem(k, v) {
+      map.set(k, String(v));
+    },
+    removeItem(k) {
+      map.delete(k);
+    },
+    clear() {
+      map.clear();
+    }
+  };
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    writable: true,
+    value: mockStorage
+  });
+  return Promise.resolve()
+    .then(() => fn(mockStorage))
+    .finally(() => {
+      if (prevDescriptor) {
+        Object.defineProperty(globalThis, 'localStorage', prevDescriptor);
+      } else {
+        delete globalThis.localStorage;
+      }
+    });
+}
+
+test('authorizeNativePkce on Capacitor uses Chrome-first LabAndroid without Browser.close and supports cold-start recovery', async () => {
+  await withMockLocalStorage(async () => {
+    let browserCloseCalled = false;
+    let openedAuthUrl = '';
+    const listeners = new Map();
+
+    const plugins = {
+      Browser: {
+        async open() {
+          throw new Error('Should prefer LabAndroid.openOAuthBrowser when present');
+        },
+        async close() {
+          browserCloseCalled = true;
+        }
+      },
+      App: {
+        addListener(name, cb) {
+          listeners.set(name, cb);
+          return { remove() { listeners.delete(name); } };
+        }
+      },
+      LabAndroid: {
+        addListener(name, cb) {
+          listeners.set(name, cb);
+          return { remove() { listeners.delete(name); } };
+        },
+        async openOAuthBrowser({ url }) {
+          openedAuthUrl = url;
+          assert.equal(hasPendingPkceSession(), true);
+          const u = new URL(url);
+          const state = u.searchParams.get('state');
+          const redirectUri = u.searchParams.get('redirect_uri');
+          setTimeout(() => {
+            listeners.get('oauthCallback')?.({
+              url: `${redirectUri}?code=android-code-777&state=${encodeURIComponent(state)}`
+            });
+          }, 10);
+        }
+      }
+    };
+
+    let exchangedBody = null;
+    const fetchImpl = async (_url, init) => {
+      exchangedBody = new URLSearchParams(init.body);
+      return {
+        ok: true,
+        async json() {
+          return { access_token: 'atk-android', expires_in: 3600, refresh_token: 'rtk-android' };
+        }
+      };
+    };
+
+    const res = await authorizeNativePkce({
+      runtime: { platform: 'capacitor' },
+      clientId: '999-test.apps.googleusercontent.com',
+      plugins,
+      fetchImpl,
+      timeoutMs: 2000
+    });
+
+    assert.equal(browserCloseCalled, false);
+    assert.match(openedAuthUrl, /^https:\/\/accounts\.google\.com/);
+    assert.equal(exchangedBody.get('code'), 'android-code-777');
+    assert.equal(res.accessToken, 'atk-android');
+    assert.equal(res.refreshToken, 'rtk-android');
+    assert.equal(hasPendingPkceSession(), false);
+
+    // Cold-start recovery after HyperOS WebView kill
+    savePendingPkceSession({
+      state: 'cold-state-1',
+      codeVerifier: 'verifier-abc',
+      redirectUri: 'com.googleusercontent.apps.999-test:/oauth2redirect',
+      clientId: '999-test.apps.googleusercontent.com',
+      clientSecret: ''
+    });
+    assert.equal(hasPendingPkceSession(), true);
+    const coldRes = await completePendingAndroidOAuthCallback(
+      'com.googleusercontent.apps.999-test:/oauth2redirect?code=cold-code-99&state=cold-state-1',
+      { fetchImpl }
+    );
+    assert.equal(coldRes.accessToken, 'atk-android');
+    assert.equal(hasPendingPkceSession(), false);
+
+    savePendingPkceSession({ state: 's2', codeVerifier: 'v2', redirectUri: 'r2', clientId: 'c2' });
+    assert.equal(hasPendingPkceSession(), true);
+    clearPendingPkceSession();
+    assert.equal(hasPendingPkceSession(), false);
+  });
+});
+
+test('authorizeNativePkce uses LabAndroid.runLoopbackOAuth when clientSecret is supplied on Capacitor', async () => {
+  await withMockLocalStorage(async () => {
+    let seenTemplate = '';
+    let tokenParams = null;
+    const plugins = {
+      LabAndroid: {
+        async runLoopbackOAuth({ authUrlTemplate }) {
+          seenTemplate = authUrlTemplate;
+          const u = new URL(authUrlTemplate.replace('__REDIRECT_URI__', 'http://127.0.0.1:43210/callback'));
+          return {
+            code: 'loopback-code-55',
+            state: u.searchParams.get('state'),
+            redirectUri: 'http://127.0.0.1:43210/callback'
+          };
+        }
+      }
+    };
+
+    const res = await authorizeNativePkce({
+      runtime: { platform: 'capacitor' },
+      clientId: 'desktop-cid.apps.googleusercontent.com',
+      clientSecret: 'mock-loopback-client-secret',
+      plugins,
+      fetchImpl: async (_url, init) => {
+        tokenParams = new URLSearchParams(init.body);
+        return {
+          ok: true,
+          async json() {
+            return { access_token: 'atk-loop', expires_in: 3600, refresh_token: 'rtk-loop' };
+          }
+        };
+      }
+    });
+
+    assert.match(seenTemplate, /__REDIRECT_URI__/);
+    assert.equal(tokenParams.get('client_secret'), 'mock-loopback-client-secret');
+    assert.equal(tokenParams.get('code'), 'loopback-code-55');
+    assert.equal(res.accessToken, 'atk-loop');
+  });
+});
+
+test('GoogleDriveAdapter persists and restores OAuth session on capacitor-fs across APK updates', async () => {
+  await withMockLocalStorage(async () => {
+    const metaMap = new Map();
+    const storageAdapter = {
+      backend: 'capacitor-fs',
+      async put(collection, doc) {
+        metaMap.set(`${collection}:${doc.key}`, doc);
+        return doc;
+      },
+      async get(collection, key) {
+        return metaMap.get(`${collection}:${key}`) || null;
+      }
+    };
+
+    const drive1 = new GoogleDriveAdapter({
+      clientId: '999-test.apps.googleusercontent.com',
+      runtime: { platform: 'capacitor' }
+    });
+    drive1.setAccessToken('atk-1', 3600, 'rtk-persisted-across-updates');
+    const saved = await drive1.persistSession(storageAdapter);
+    assert.equal(saved, true);
+
+    globalThis.localStorage.clear();
+    const drive2 = new GoogleDriveAdapter({ runtime: { platform: 'capacitor' } });
+    const restored = await drive2.restorePersistedSession(storageAdapter);
+    assert.equal(restored, true);
+    assert.equal(drive2.clientId, '999-test.apps.googleusercontent.com');
+    assert.equal(drive2.refreshToken, 'rtk-persisted-across-updates');
+    assert.equal(drive2.isAuthorized(), true);
+  });
+});
+
+test('buildTodayWidgetSnapshot and syncAndroidTodayWidget generate 2x4 Xiaomi widget payload', async () => {
+  const now = new Date('2026-12-16T09:15:00');
+  const schedules = [
+    {
+      scheduleId: 's1',
+      title: 'WB 实验',
+      steps: [
+        {
+          stepId: 'st1',
+          title: '一抗孵育',
+          status: 'in_progress',
+          scheduledDate: '2026-12-16',
+          startedAt: new Date('2026-12-16T09:05:00').toISOString(),
+          durationMinutes: 45
+        },
+        {
+          stepId: 'st2',
+          title: '二抗显影',
+          status: 'pending',
+          scheduledDate: '2026-12-16',
+          durationMinutes: 60
+        },
+        {
+          stepId: 'st3',
+          title: '已完成封闭',
+          status: 'done',
+          scheduledDate: '2026-12-16',
+          durationMinutes: 30
+        },
+        {
+          stepId: 'st4',
+          title: '次日复检',
+          status: 'pending',
+          scheduledDate: '2026-12-17',
+          durationMinutes: 20
+        }
+      ]
+    }
+  ];
+  const cohorts = [
+    {
+      cohortId: 'c1',
+      name: 'KO-1',
+      cages: [
+        { cageId: 'C-02', nextCheckAt: '2026-12-17', checkPurpose: '称重' },
+        { cageId: 'C-01', nextCheckAt: '2026-12-15', checkPurpose: '分笼' }
+      ]
+    }
+  ];
+
+  const snapshot = buildTodayWidgetSnapshot({ schedules, cohorts, now });
+  assert.equal(snapshot.generatedDate, '2026-12-16');
+  assert.equal(snapshot.updatedTime, '09:15');
+  assert.equal(snapshot.activeTimer?.title, '一抗孵育');
+  assert.equal(snapshot.activeTimer?.durationMinutes, 45);
+  assert.equal(snapshot.cages.length, 2);
+  assert.equal(snapshot.cages[0].cageId, 'C-01');
+  assert.equal(snapshot.days['2026-12-16'].length, 2);
+  assert.equal(snapshot.days['2026-12-17'].length, 1);
+
+  assert.equal(
+    await syncAndroidTodayWidget({ schedules, cohorts, runtime: { platform: 'web' }, now }),
+    false
+  );
+
+  let sentPayload = null;
+  const ok = await syncAndroidTodayWidget({
+    schedules,
+    cohorts,
+    runtime: { platform: 'capacitor' },
+    plugins: {
+      LabAndroid: {
+        async updateTodayWidget({ payloadJson }) {
+          sentPayload = JSON.parse(payloadJson);
+        }
+      }
+    },
+    now
+  });
+  assert.equal(ok, true);
+  assert.deepEqual(sentPayload, snapshot);
 });

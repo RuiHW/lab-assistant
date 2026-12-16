@@ -1436,6 +1436,12 @@ export function mountLabApp(rootEl) {
       case 'send-test-notif':
         await store.sendTestNotification();
         break;
+      case 'android-pin-widget':
+        await store.requestPinTodayWidget();
+        break;
+      case 'android-open-settings':
+        await store.openAndroidAppSettings();
+        break;
       case 'open-clear-all-modal':
         store.setState({ modal: { type: 'confirm-clear-all' } });
         break;
@@ -2157,6 +2163,8 @@ export function mountLabApp(rootEl) {
         clientId: String(fd.get('clientId') || ''),
         clientSecret: String(fd.get('clientSecret') || '')
       });
+    } else if (formType === 'android-oauth-manual-callback') {
+      await store.completeManualOAuthCallback(String(fd.get('callbackUrl') || ''));
     } else if (formType === 'save-notification-prefs') {
       await store.saveNotificationPrefs({
         enabled: true,

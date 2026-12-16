@@ -1,4 +1,5 @@
 import { DEFAULT_NOTIFICATION_PREFS } from '../platform/notifications.js';
+import { deriveAndroidRedirectUri, hasPendingPkceSession } from '../platform/oauth-pkce.js';
 import { escapeHtml, formatIsoShort } from '../utils/dom.js';
 import { renderModalShell } from './Modal.js';
 
@@ -34,7 +35,9 @@ export function renderSettingsModal(state) {
     rt.platform === 'tauri'
       ? '桌面端 OAuth PKCE 本地回环'
       : rt.platform === 'capacitor'
-        ? 'Android Chrome Custom Tabs PKCE'
+        ? state.googleClientSecret
+          ? 'Android 本地 127.0.0.1 回环 + Chrome PKCE'
+          : 'Android 外部 Chrome + Scheme PKCE'
         : 'Web GIS OAuth 2.0';
 
   const permBadgeClass =
@@ -171,7 +174,7 @@ export function renderSettingsModal(state) {
               class="lab-input"
               style="flex: 1; min-width: 170px;"
               value="${escapeHtml(state.googleClientSecret || '')}"
-              placeholder="可选：桌面端 Client Secret (Web/安卓留空)"
+              placeholder="可选：桌面端 Client Secret (用回环可免 Scheme)"
             />
             <button type="submit" class="lab-btn lab-btn--secondary">保存 OAuth 凭据</button>
           </div>
@@ -185,6 +188,64 @@ export function renderSettingsModal(state) {
                  <button type="button" class="lab-btn lab-btn--secondary" data-action="drive-disconnect">断开授权</button>`
           }
         </div>
+
+        ${
+          rt.platform === 'capacitor'
+            ? (() => {
+                const build = state.androidBuildInfo || null;
+                const compiledSchemes = String(build?.oauthSchemes || 'com.labassistant.app')
+                  .split(',')
+                  .map((s) => s.trim())
+                  .filter(Boolean);
+                const expectedScheme = state.googleClientId
+                  ? deriveAndroidRedirectUri(state.googleClientId).split(':')[0]
+                  : '';
+                const schemeMismatch =
+                  Boolean(state.googleClientId) &&
+                  !state.googleClientSecret &&
+                  expectedScheme &&
+                  !compiledSchemes.includes(expectedScheme);
+                const pendingActive = hasPendingPkceSession();
+                return `
+                  <div class="lab-text-xs lab-text-muted" style="margin-top: 8px;">
+                    ${
+                      build?.versionName
+                        ? `APK 版本：<code>v${escapeHtml(build.versionName)} (code ${escapeHtml(String(build.versionCode || ''))})</code> · `
+                        : ''
+                    }内置回调协议：<code>${escapeHtml(compiledSchemes.join(', '))}</code>
+                  </div>
+                  ${
+                    schemeMismatch
+                      ? `<div class="lab-tip-callout" style="margin-top: 8px;">
+                          <div class="lab-tip-body">
+                            <strong>检测到当前 Client ID 与 APK 内置回调协议不一致：</strong>
+                            你填入的 <code>${escapeHtml(expectedScheme)}</code> 未写入本安装包，导致授权后无法自动跳回。请确认使用匹配的最新版正式签名 APK，或在上方第 2 格补填<strong>桌面端 Client Secret</strong> 走本地 <code>127.0.0.1</code> 回环授权。
+                          </div>
+                        </div>`
+                      : ''
+                  }
+                  <details style="margin-top: 8px;" ${pendingActive ? 'open' : ''}>
+                    <summary class="lab-text-xs lab-text-sage" style="cursor: pointer; font-weight: 600;">
+                      ${pendingActive ? '若浏览器未自动跳回，点此粘贴回调链接完成授权' : 'Android 授权失败排查 / 手动完成回调'}
+                    </summary>
+                    <form class="lab-stack-xs" style="margin-top: 8px;" data-form="android-oauth-manual-callback">
+                      <div class="lab-row-inline lab-wrap">
+                        <input
+                          type="text"
+                          name="callbackUrl"
+                          class="lab-input lab-mono"
+                          style="flex: 1; min-width: 220px;"
+                          placeholder="粘贴 com.googleusercontent.apps....:/oauth2redirect?code=... 完整链接"
+                        />
+                        <button type="submit" class="lab-btn lab-btn--secondary lab-btn--sm">完成授权</button>
+                      </div>
+                      <div class="lab-text-xs lab-text-muted">推荐将手机默认浏览器设为 Chrome，并在 Google Cloud Android 客户端高级设置中勾选「Enable custom URI scheme」。</div>
+                    </form>
+                  </details>
+                `;
+              })()
+            : ''
+        }
 
         ${
           ds.lastSyncAt
@@ -202,11 +263,34 @@ export function renderSettingsModal(state) {
           <summary class="lab-text-xs lab-text-sage" style="cursor: pointer; font-weight: 600;">查看 Google Cloud 三端 Client ID 配置向导 & 胶图隐私边界</summary>
           <ol class="lab-text-xs lab-text-muted" style="padding-left: 18px; margin: 8px 0 0; line-height: 1.6;">
             <li>在 Google Cloud Console 启用 <strong>Google Drive API</strong>，作用域添加 <code>https://www.googleapis.com/auth/drive.file</code>。</li>
-            <li><strong>Web / PWA</strong>：创建「Web 应用」OAuth 客户端 ID；<strong>Windows / Mac 桌面直连</strong>：创建「桌面应用」OAuth 客户端（填 Client ID + Secret）或更简单地直接勾选上方本地同步盘目录；<strong>Android APK</strong>：创建「Android」OAuth 客户端（包名 <code>com.labassistant.app</code>）。</li>
-            <li><strong>原图安全边界</strong>：胶图原始照片默认仅存本地存储，只有你在 Tab 3 显式勾选「允许同步此胶图原图到云盘」后才会上传至 <code>/LabAssistant/media/</code>。</li>
+            <li><strong>Web / PWA</strong>：创建「Web 应用」OAuth 客户端 ID；<strong>Windows / Mac 桌面直连</strong>：创建「桌面应用」OAuth 客户端（填 Client ID + Secret）或直连本地同步盘；<strong>Android APK</strong>：创建「Android」OAuth 客户端（包名 <code>com.labassistant.app</code>，并勾选 <em>Enable custom URI scheme</em>），或填写桌面端凭据走 <code>127.0.0.1</code> 回环。</li>
+            <li><strong>原图与测序安全边界</strong>：胶图原始照片默认仅存本地存储；CRISPR 原始 <code>.bam</code>/<code>.fastq</code>/<code>.seq</code> 文件绝不上传云盘。</li>
           </ol>
         </details>
       </section>
+
+      ${
+        rt.platform === 'capacitor'
+          ? `
+            <section class="lab-inset-box">
+              <div class="lab-row-between lab-wrap">
+                <div>
+                  <div class="lab-label-sm">小米 HyperOS / Android 2×4 今日待办桌面小部件</div>
+                  <div class="lab-text-xs lab-text-muted">无需打开 App，在手机桌面实时查看今日实验步骤、运行中倒计时及逾期/今日巡检笼位（支持系统深色模式，跨日零点自动离线刷新）。</div>
+                </div>
+                <span class="lab-badge lab-badge--sage">2×4 卡片就绪</span>
+              </div>
+              <div class="lab-btn-row lab-wrap" style="margin-top: 10px;">
+                <button type="button" class="lab-btn lab-btn--primary lab-btn--sm" data-action="android-pin-widget">一键添加 2×4 今日待办小部件</button>
+                <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="android-open-settings">打开小米省电与自启动设置</button>
+              </div>
+              <div class="lab-text-xs lab-text-muted" style="margin-top: 8px; line-height: 1.5;">
+                <strong>小米手机建议配置：</strong>1）桌面双指捏合 → 添加小组件 → 搜索「湿实验助手 · 今日待办 (4×2)」；2）点击上方「打开小米省电与自启动设置」，开启<strong>自启动</strong>并将<strong>省电策略</strong>设为<strong>无限制</strong>，可避免后台跳转授权或桌面定时刷新被 HyperOS 冻结。
+              </div>
+            </section>
+          `
+          : ''
+      }
 
       <section class="lab-inset-box">
         <div class="lab-label-sm">JSON 完整数据备份与迁移</div>
