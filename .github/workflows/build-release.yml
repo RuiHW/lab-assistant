@@ -10,6 +10,16 @@ on:
         description: '可选：Android Google OAuth 反转 Client ID (如 com.googleusercontent.apps.123456-abc)'
         required: false
         default: ''
+      android_only:
+        type: boolean
+        description: '仅构建 Android APK（跳过 Windows/macOS）'
+        required: false
+        default: false
+      update_release_tag:
+        type: string
+        description: '可选：将新构建的 Android APK 覆盖上传到指定 Release 标签（如 v0.3.0）'
+        required: false
+        default: ''
 
 jobs:
   verify:
@@ -32,7 +42,7 @@ jobs:
   build-windows:
     name: Build Windows Desktop (Tauri v2)
     needs: verify
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.event.inputs.android_only != 'true')
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -62,7 +72,7 @@ jobs:
   build-macos:
     name: Build macOS Universal Desktop (Apple Silicon + Intel)
     needs: verify
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.event.inputs.android_only != 'true')
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -95,6 +105,8 @@ jobs:
     needs: verify
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -128,7 +140,12 @@ jobs:
         run: |
           chmod +x android/gradlew
           npm run android:build:debug
-          VER="${GITHUB_REF_NAME#v}"
+          if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            VER="${GITHUB_REF_NAME#v}"
+          else
+            VER="$(node -p "require('./package.json').version")"
+          fi
+          VER="${VER//\//-}"
           VER="${VER:-0.3.0}"
           cp android/app/build/outputs/apk/debug/app-debug.apk "android/app/build/outputs/apk/LabAssistant-${VER}-android-debug.apk"
       - name: Build Signed Release APK (when keystore secrets configured)
@@ -155,6 +172,14 @@ jobs:
           path: |
             apps/mobile/android/app/build/outputs/apk/*.apk
             apps/mobile/android/app/build/outputs/apk/release/*.apk
+      - name: Update existing GitHub Release APK (when update_release_tag is set)
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.update_release_tag != ''
+        working-directory: apps/mobile
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.inputs.update_release_tag }}
+        run: |
+          gh release upload "$TAG" android/app/build/outputs/apk/LabAssistant-*-android-debug.apk --clobber
 
   release:
     name: Publish Three-Platform GitHub Release
