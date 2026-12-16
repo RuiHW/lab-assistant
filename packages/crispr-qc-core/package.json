@@ -1,0 +1,10 @@
+{
+  "name": "@lab-assistant/crispr-qc-core",
+  "version": "0.4.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js"
+  }
+}

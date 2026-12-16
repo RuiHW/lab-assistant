@@ -175,7 +175,7 @@ export function validateCryoBox(input) {
 }
 
 /**
- * 3. 分子实验设计 (assays/{assayId}.json) - plate_96 | dna_gel
+ * 3. 分子实验设计 (assays/{assayId}.json) - plate_96 | dna_gel | crispr_qc
  */
 export function validateAssay(input) {
   const errors = [];
@@ -183,8 +183,8 @@ export function validateAssay(input) {
 
   if (!isNonEmptyString(input.assayId)) errors.push('assayId 不能为空');
   if (!isNonEmptyString(input.name)) errors.push('实验名称 name 不能为空');
-  if (input.type !== 'plate_96' && input.type !== 'dna_gel') {
-    errors.push(`assay.type 必须为 plate_96 或 dna_gel，当前为: ${input.type}`);
+  if (input.type !== 'plate_96' && input.type !== 'dna_gel' && input.type !== 'crispr_qc') {
+    errors.push(`assay.type 必须为 plate_96、dna_gel 或 crispr_qc，当前为: ${input.type}`);
     return fail(errors);
   }
 
@@ -258,6 +258,39 @@ export function validateAssay(input) {
       date: input.date || '',
       notes: input.notes || '',
       wells: normalizedWells
+    });
+  }
+
+  if (input.type === 'crispr_qc') {
+    if (!isNonEmptyString(input.sampleName)) errors.push('crispr_qc 缺少 sampleName');
+    if (!isNonEmptyString(input.refSeq)) errors.push('crispr_qc 缺少 refSeq');
+    if (!isNonEmptyString(input.sgrna)) errors.push('crispr_qc 缺少 sgrna');
+    if (!isPlainObject(input.sgInfo)) errors.push('crispr_qc 缺少 sgInfo');
+    if (!isPlainObject(input.windows)) errors.push('crispr_qc 缺少 windows');
+    if (!isPlainObject(input.qcSummary)) errors.push('crispr_qc 缺少 qcSummary');
+    if (!isPlainObject(input.editingMetrics)) errors.push('crispr_qc 缺少 editingMetrics');
+    if (!Array.isArray(input.perBaseRates)) errors.push('crispr_qc perBaseRates 必须为数组');
+    if (!isPlainObject(input.indelSizeDistribution)) errors.push('crispr_qc indelSizeDistribution 必须为对象');
+    if (!Array.isArray(input.topAlleles)) errors.push('crispr_qc topAlleles 必须为数组');
+    if (errors.length > 0) return fail(errors);
+
+    const refSeqClean = input.refSeq.trim().toUpperCase();
+    return pass({
+      ...input,
+      sampleName: input.sampleName.trim(),
+      refSeq: refSeqClean,
+      refLength: input.refLength ?? refSeqClean.length,
+      sgrna: input.sgrna.trim().toUpperCase(),
+      isCodingExon: input.isCodingExon !== false,
+      batchId: input.batchId || null,
+      batchName: input.batchName || '',
+      negCtrlAssayId: input.negCtrlAssayId || null,
+      animalId: input.animalId || null,
+      cohortId: input.cohortId || null,
+      calledGenotypeSummary: input.calledGenotypeSummary || '',
+      syncedToAnimal: Boolean(input.syncedToAnimal),
+      date: input.date || '',
+      notes: input.notes || ''
     });
   }
 

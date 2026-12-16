@@ -17,7 +17,7 @@ on:
         default: false
       update_release_tag:
         type: string
-        description: '可选：将新构建的 Android APK 覆盖上传到指定 Release 标签（如 v0.3.0）'
+        description: '可选：将新构建的 Android APK 覆盖上传到指定 Release 标签（如 v0.4.0）'
         required: false
         default: ''
 
@@ -146,7 +146,7 @@ jobs:
             VER="$(node -p "require('./package.json').version")"
           fi
           VER="${VER//\//-}"
-          VER="${VER:-0.3.0}"
+          VER="${VER:-0.4.0}"
           cp android/app/build/outputs/apk/debug/app-debug.apk "android/app/build/outputs/apk/LabAssistant-${VER}-android-debug.apk"
       - name: Build Signed Release APK (when keystore secrets configured)
         working-directory: apps/mobile/android

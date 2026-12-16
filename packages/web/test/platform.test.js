@@ -288,8 +288,17 @@ test('prepareWebDist & configureAndroidProject bundle dist/web and patch Android
     const html = await fs.readFile(path.join(webOut, 'index.html'), 'utf8');
     assert.match(html, /app\.bundle\.js/);
     const bundleJs = await fs.readFile(path.join(webOut, 'app.bundle.js'), 'utf8');
-    for (const forbidden of ['cohort-c57-hfd', 'rec-pbs-10x', 'gelnote-load-demo', 'createDemoDataset', '重置演示数据']) {
-      assert.equal(bundleJs.includes(forbidden), false, `Bundle must not include demo string: ${forbidden}`);
+    for (const forbidden of [
+      'cohort-c57-hfd',
+      'rec-pbs-10x',
+      'gelnote-load-demo',
+      'createDemoDataset',
+      '重置演示数据',
+      'Dcst2',
+      'AGCACTGAGGCAGTAAAAGC',
+      'TSM20261202'
+    ]) {
+      assert.equal(bundleJs.includes(forbidden), false, `Bundle must not include forbidden string: ${forbidden}`);
     }
 
     const mobileDir = path.join(tmpDir, 'mobile');

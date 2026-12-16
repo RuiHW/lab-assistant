@@ -1,13 +1,13 @@
 {
   "name": "lab-assistant",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "workspaces": [
     "packages/*"
   ],
   "scripts": {
-    "test": "node --test packages/shared/test/shared.test.js packages/gelnote-core/test/gelnote-core.test.js packages/web/test/google-drive.test.js packages/web/test/platform.test.js packages/mcp-server/test/mcp-server.test.js",
+    "test": "node --test packages/shared/test/shared.test.js packages/gelnote-core/test/gelnote-core.test.js packages/crispr-qc-core/test/crispr-qc-core.test.js packages/web/test/google-drive.test.js packages/web/test/platform.test.js packages/mcp-server/test/mcp-server.test.js",
     "mcp": "node packages/mcp-server/src/index.js",
     "rollback": "node packages/mcp-server/src/cli-rollback.js",
     "icons": "node scripts/generate-app-icons.mjs",

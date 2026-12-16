@@ -35,6 +35,7 @@ import {
   resolveGoogleClientSecret
 } from '../storage/google-drive.js';
 import { createDefaultDilutionDraft } from '../components/DilutionCalculator.js';
+import { createDefaultCrisprDraft } from '../components/CrisprQcWorkbench.js';
 import { uid } from '../utils/dom.js';
 
 function clone(v) {
@@ -118,6 +119,11 @@ export class LabStore {
       gelNoteProfileId: 'profile-vazyme-dl2000-plus',
       gelNoteSelectedMarkerId: null,
       gelNoteSelectedTarget: null,
+
+      selectedCrisprId: null,
+      selectedCrisprBatchId: 'all',
+      crisprZoomMode: 'fit',
+      crisprDraft: createDefaultCrisprDraft(),
 
       selectedBoxId: null,
       selectedSlotCoord: null,
@@ -212,6 +218,7 @@ export class LabStore {
 
     const plates = loaded.assays.filter((a) => a.type === 'plate_96');
     const gels = loaded.assays.filter((a) => a.type === 'dna_gel');
+    const crisprs = loaded.assays.filter((a) => a.type === 'crispr_qc');
 
     const selectedPlateId =
       plates.some((p) => p.assayId === this.state.selectedPlateId)
@@ -222,6 +229,11 @@ export class LabStore {
       gels.some((g) => g.assayId === this.state.selectedGelId)
         ? this.state.selectedGelId
         : gels[0]?.assayId || null;
+
+    const selectedCrisprId =
+      crisprs.some((c) => c.assayId === this.state.selectedCrisprId)
+        ? this.state.selectedCrisprId
+        : crisprs[0]?.assayId || null;
 
     const selectedBoxId =
       loaded.biobank.some((b) => b.boxId === this.state.selectedBoxId)
@@ -243,6 +255,7 @@ export class LabStore {
       ...loaded,
       selectedPlateId,
       selectedGelId,
+      selectedCrisprId,
       selectedBoxId,
       selectedRecipeId,
       recipeTargetVolumeMl
@@ -1023,6 +1036,9 @@ export class LabStore {
     if (this.state.selectedGelId === assayId) {
       this.state.selectedGelId = null;
     }
+    if (this.state.selectedCrisprId === assayId) {
+      this.state.selectedCrisprId = null;
+    }
     await this.reloadAll();
     this.toast('已删除该分子实验', 'info');
     return true;
@@ -1221,6 +1237,199 @@ export class LabStore {
       onClick: () => this.setActiveTab('animals')
     });
     return updatedCount;
+  }
+
+  async saveCrisprAssay(result, extraMeta = {}) {
+    if (!result || typeof result !== 'object') {
+      this.toast('测序质控结果无效，无法保存', 'error');
+      return null;
+    }
+    const assayId = extraMeta.assayId || result.assayId || uid('assay-crispr');
+    const candidate = {
+      ...clone(result),
+      ...clone(extraMeta),
+      assayId,
+      type: 'crispr_qc',
+      name: (extraMeta.name || result.name || result.sampleName || 'CRISPR QC').trim(),
+      sampleName: (extraMeta.sampleName || result.sampleName || result.name || 'Sample').trim(),
+      date: extraMeta.date || result.date || toLocalDateString(new Date()),
+      batchId: extraMeta.batchId ?? result.batchId ?? '',
+      batchName: extraMeta.batchName ?? result.batchName ?? '',
+      negCtrlAssayId: extraMeta.negCtrlAssayId ?? result.negCtrlAssayId ?? null,
+      cohortId: extraMeta.cohortId ?? result.cohortId ?? null,
+      animalId: extraMeta.animalId ?? result.animalId ?? null,
+      syncedToAnimal: Boolean(extraMeta.syncedToAnimal ?? result.syncedToAnimal)
+    };
+    const res = validateAssay(candidate);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return null;
+    }
+    await this.adapter.put('assays', res.data);
+    this.state.selectedCrisprId = res.data.assayId;
+    this.state.selectedCrisprBatchId = res.data.batchId || 'all';
+    await this.reloadAll();
+    this.toast(
+      `已完成「${res.data.sampleName}」质控解析（编辑效率 ${Number(res.data.editingMetrics?.editingPct || 0).toFixed(2)}%）`,
+      'success'
+    );
+    return res.data;
+  }
+
+  async saveCrisprBatchAssays(batchItems, extraOpts = {}) {
+    const items = Array.isArray(batchItems) ? batchItems : [];
+    if (items.length === 0) {
+      this.toast('未解析到可保存的批量测序样本', 'info');
+      return [];
+    }
+    const batchId = extraOpts.batchId || uid('crispr-batch');
+    const resolvedName =
+      String(extraOpts.batchName || items[0]?.batchName || '').trim() ||
+      `测序批次 (${items.length} 样本)`;
+    const today = toLocalDateString(new Date());
+
+    const assigned = items.map((entry) => {
+      const parsed = entry?.result || entry;
+      return {
+        entry,
+        parsed,
+        assayId: uid('assay-crispr')
+      };
+    });
+    const negEntry = assigned.find((x) => x.entry?.isNegCtrl);
+    const negCtrlAssayId = negEntry ? negEntry.assayId : null;
+
+    const saved = [];
+    for (const item of assigned) {
+      const parsed = item.parsed;
+      const candidate = {
+        ...clone(parsed),
+        assayId: item.assayId,
+        type: 'crispr_qc',
+        name: (parsed.name || parsed.sampleName || 'Sample').trim(),
+        sampleName: (parsed.sampleName || parsed.name || 'Sample').trim(),
+        date: parsed.date || today,
+        batchId,
+        batchName: resolvedName,
+        negCtrlAssayId,
+        cohortId: parsed.cohortId ?? null,
+        animalId: parsed.animalId ?? null,
+        syncedToAnimal: false
+      };
+      const res = validateAssay(candidate);
+      if (!res.ok) {
+        this.toast(`样本「${candidate.sampleName}」校验失败：${res.errors.join('；')}`, 'error');
+        return [];
+      }
+      await this.adapter.put('assays', res.data);
+      saved.push(res.data);
+    }
+
+    const preferred = saved.find((s) => s.assayId !== negCtrlAssayId) || saved[0];
+    this.state.selectedCrisprBatchId = batchId;
+    this.state.selectedCrisprId = preferred ? preferred.assayId : null;
+    await this.reloadAll();
+    this.toast(`已完成并保存整批 ${saved.length} 个 CRISPR 测序样本`, 'success');
+    return saved;
+  }
+
+  async updateCrisprAssay(assayId, patchOrFn) {
+    const existing = this.state.assays.find((a) => a.assayId === assayId && a.type === 'crispr_qc');
+    if (!existing) return null;
+    const next = clone(existing);
+    if (typeof patchOrFn === 'function') {
+      patchOrFn(next);
+    } else if (patchOrFn && typeof patchOrFn === 'object') {
+      Object.assign(next, clone(patchOrFn));
+    }
+    const res = validateAssay(next);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return null;
+    }
+    await this.adapter.put('assays', res.data);
+    await this.reloadAll();
+    return res.data;
+  }
+
+  async setCrisprBatchNegativeControl(assayIds, negCtrlAssayId = null) {
+    const idSet = new Set(Array.isArray(assayIds) ? assayIds : []);
+    if (idSet.size === 0) return false;
+    const targets = this.state.assays.filter((a) => a.type === 'crispr_qc' && idSet.has(a.assayId));
+    for (const item of targets) {
+      const next = clone(item);
+      next.negCtrlAssayId = negCtrlAssayId || null;
+      const res = validateAssay(next);
+      if (!res.ok) {
+        this.toast(res.errors.join('；'), 'error');
+        return false;
+      }
+      await this.adapter.put('assays', res.data);
+    }
+    await this.reloadAll();
+    this.toast(
+      negCtrlAssayId ? '已设置阴性对照并自动扣减本底编辑噪音' : '已取消阴性对照本底扣减',
+      'success'
+    );
+    return true;
+  }
+
+  async writeBackCrisprGenotype(assayId) {
+    const assay = clone(this.state.assays.find((a) => a.assayId === assayId && a.type === 'crispr_qc'));
+    if (!assay) return false;
+    if (!assay.animalId) {
+      this.toast('请先在下拉框中关联需要回写的动物个体', 'info');
+      return false;
+    }
+    const summary = String(assay.calledGenotypeSummary || '').trim();
+    if (!summary) {
+      this.toast('请填写基因型或编辑结论后再回写', 'info');
+      return false;
+    }
+
+    const cohorts = clone(this.state.cohorts);
+    let targetCohort = assay.cohortId
+      ? cohorts.find((c) => c.cohortId === assay.cohortId)
+      : null;
+    let animal = targetCohort?.animals?.find((a) => a.animalId === assay.animalId) || null;
+    if (!animal) {
+      for (const c of cohorts) {
+        const hit = (c.animals || []).find((a) => a.animalId === assay.animalId);
+        if (hit) {
+          targetCohort = c;
+          animal = hit;
+          break;
+        }
+      }
+    }
+    if (!targetCohort || !animal) {
+      this.toast('未找到所关联的动物档案，可能已被删除', 'error');
+      return false;
+    }
+
+    animal.genotype = summary;
+    assay.cohortId = targetCohort.cohortId;
+    assay.syncedToAnimal = true;
+
+    const cohortCheck = validateCohort(targetCohort);
+    if (!cohortCheck.ok) {
+      this.toast(cohortCheck.errors.join('；'), 'error');
+      return false;
+    }
+    const assayCheck = validateAssay(assay);
+    if (!assayCheck.ok) {
+      this.toast(assayCheck.errors.join('；'), 'error');
+      return false;
+    }
+
+    await this.adapter.put('cohorts', cohortCheck.data);
+    await this.adapter.put('assays', assayCheck.data);
+    await this.reloadAll();
+    this.toast(`已将测序结论「${summary}」回写至动物 ${animal.animalId}`, 'success', {
+      label: '去动物页查看',
+      onClick: () => this.setActiveTab('animals')
+    });
+    return true;
   }
 
   // --- Tab 4: Biobank CryoBox, Recipes, SOP & Audit Rollback ---
@@ -1862,6 +2071,9 @@ export class LabStore {
     this.syncManager.dirtyQueue?.clear();
     this.state.selectedPlateId = null;
     this.state.selectedGelId = null;
+    this.state.selectedCrisprId = null;
+    this.state.selectedCrisprBatchId = 'all';
+    this.state.crisprDraft = createDefaultCrisprDraft();
     this.state.selectedBoxId = null;
     this.state.selectedRecipeId = null;
     this.state.selectedSlotCoord = null;

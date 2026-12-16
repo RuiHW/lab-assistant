@@ -8,6 +8,7 @@ import { iconHtml } from '../components/Icons.js';
 import { renderLabGrid } from '../components/LabGrid.js';
 import { renderModalShell } from '../components/Modal.js';
 import { renderGelAnnotatorSection } from '../components/GelAnnotator.js';
+import { renderCrisprQcView } from '../components/CrisprQcWorkbench.js';
 
 function bpToPercentY(bp, minBp = 80, maxBp = 2200) {
   const clamped = Math.max(minBp, Math.min(maxBp, bp));
@@ -684,7 +685,17 @@ function renderGelView(state, gels) {
 export function renderMolecularTab(state) {
   const plates = state.assays.filter((a) => a.type === 'plate_96');
   const gels = state.assays.filter((a) => a.type === 'dna_gel');
+  const crisprs = state.assays.filter((a) => a.type === 'crispr_qc');
   const currentPlate = plates.find((p) => p.assayId === state.selectedPlateId) || plates[0];
+
+  let activeContent = '';
+  if (state.molecularSubTab === 'plate') {
+    activeContent = renderPlateView(state, plates);
+  } else if (state.molecularSubTab === 'gel') {
+    activeContent = renderGelView(state, gels);
+  } else {
+    activeContent = renderCrisprQcView(state, crisprs);
+  }
 
   const mainHtml = `
     <div class="lab-stack-lg">
@@ -705,9 +716,17 @@ export function renderMolecularTab(state) {
         >
           核酸电泳与基因型回写 (${gels.length})
         </button>
+        <button
+          type="button"
+          class="lab-subtab ${state.molecularSubTab === 'crispr' ? 'is-active' : ''}"
+          data-action="set-molecular-subtab"
+          data-subtab="crispr"
+        >
+          CRISPR 测序质控 (${crisprs.length})
+        </button>
       </div>
 
-      ${state.molecularSubTab === 'plate' ? renderPlateView(state, plates) : renderGelView(state, gels)}
+      ${activeContent}
     </div>
   `;
 

@@ -11,6 +11,7 @@ lab-assistant/
 ├── packages/
 │   ├── shared/        # 分片 Schema 严格校验、Master Mix/缓冲液/微量稀释换算与终点取材分配
 │   ├── gelnote-core/  # 100× 性能优化的纯粹胶图与条带标注算法库
+│   ├── crispr-qc-core/# 零依赖原生 ESM CRISPR-Cas9 纳米孔扩增子测序 BGZF/BAM + FASTQ 离线质控与 1440×1000 SVG 引擎
 │   ├── web/           # 零构建离线 PWA（IndexedDB v3 / 零内置演示数据 / 完整自录入与删除 / 4 大工作台 Tab）
 │   └── mcp-server/    # 零外部依赖 Node 22 stdio MCP Server + 写前快照审计 + CLI 回滚工具
 ├── apps/
@@ -42,12 +43,22 @@ lab-assistant/
 
 ---
 
+## 2.5 CRISPR-Cas9 纳米孔扩增子测序质控（Tab 3 · CRISPR 测序质控）
+
+内置零外部依赖的纯原生 ESM 引擎 [`packages/crispr-qc-core`](./packages/crispr-qc-core/)（基于浏览器原生 `DecompressionStream('gzip')` 与 BAM 二进制解码，无需 Python/WASM）：
+
+- **桌面端 / 电脑端全流程本地离线分析**：支持单样本及**整批平铺目录自动配对**（`.ref.sort.bam` + `.fastq/.fastq.gz` + 可选 `.seq/.fasta`），完整实现概率空间 Phred Q 过滤、多联体及双端引物全长过滤、外显子（FS/IF/WT）与内含子模式切换、WT 阴性对照噪音扣减与动物基因型档案回写。
+- **高密度出版级导出**：内嵌展示 `1440×1000` 横版三联矢量 SVG 报告，并支持浏览器本地光栅化导出 **2× Retina (`2880×2000`) PNG**、矢量 SVG、BOM UTF-8 质控/等位基因 CSV 及 `>Reference` 表头 `Reference.fasta`。
+- **Android 手机端自动切换只读浏览模式**：检测到 Capacitor 原生手机环境后自动隐藏重型 `.bam`/`.fastq` 解析入口，专注查看由云盘同步过来的统计 KPI、1440×1000 横向可滑图谱与 Top 等位基因表格。
+
+---
+
 ## 三、本地运行、测试与独立预览
 
 前置环境：**Node.js >= 22**（零外部 npm 依赖，离线开箱可运行）。
 
 ```bash
-# 1. 运行全套 4 个包的单元测试与 MCP/GelNote 端到端测试
+# 1. 运行全套 5 个核心包的单元测试与 MCP/GelNote/CRISPR QC 测试
 npm test
 
 # 2. 启动本地 Web PWA 预览服务 (默认端口 4173，可通过 PORT=8080 npm run serve 指定)
@@ -72,7 +83,7 @@ npm run build:standalone
 ### 同步与安全边界
 - **5 秒防抖推送**：本地写入后 5 秒防抖合并推送至网盘 `/LabAssistant/{cohorts,biobank,assays,templates,schedules,recipes,dilutions,audit_logs}/`。
 - **并发冲突保护**：上传前比对远端 `modifiedTime`，一旦检测到多端并发修改，**严禁静默覆盖**，自动另存为 `*_conflict_{deviceId}.json` 并提示人工合并。
-- **胶图原图隐私边界**：电泳原始大图默认**仅存本地 IndexedDB `media` 仓**，绝不自动外传；仅当你在 Tab 3「真实胶图标注」侧栏显式勾选 **「允许同步此胶图原图至云盘 `/LabAssistant/media/`」** 后，才会推送原图。
+- **原始测序与胶图隐私边界**：`.bam` / `.fastq` / `.seq` 原始测序文件仅在本地内存解析，**永不持久化到云盘**，仅轻量质控结果随 `assays/` 同步（方便手机端只读查看）；电泳原始大图默认**仅存本地 IndexedDB `media` 仓**，仅当你在 Tab 3「真实胶图标注」侧栏显式勾选 **「允许同步此胶图原图至云盘 `/LabAssistant/media/`」** 后才会推送原图。
 
 ---
 

@@ -16,6 +16,14 @@ import {
   relabelBands,
   sideAnchorOnLane
 } from '../../gelnote-core/src/index.js';
+import {
+  formatBatchSummaryCsv,
+  formatQcSummaryCsv,
+  formatReferenceFasta,
+  formatTopAllelesCsv,
+  renderBatchSummarySvg,
+  renderCrisprReportSvg
+} from '../../crispr-qc-core/src/index.js';
 import { LabStore } from './state/store.js';
 import { escapeHtml, formatTimeClock, uid } from './utils/dom.js';
 import { iconHtml } from './components/Icons.js';
@@ -33,6 +41,16 @@ import {
   triggerAnnotatedPngExport,
   triggerAutoLayout
 } from './components/GelAnnotator.js';
+import {
+  clearCrisprRuntime,
+  extractSvgDimensions,
+  getCrisprRuntime,
+  inspectCrisprBatchFiles,
+  rasterizeSvgToPngBlob,
+  runCrisprBatchAnalysis,
+  runCrisprSingleFromFiles,
+  triggerBlobDownload
+} from './components/CrisprQcWorkbench.js';
 import { refreshDilutionResultsDom } from './components/DilutionCalculator.js';
 import { renderSettingsModal } from './components/SettingsModal.js';
 import { computeCountdownInfo, renderTodayModal, renderTodayTab } from './tabs/TodayTab.js';
@@ -804,6 +822,155 @@ export function mountLabApp(rootEl) {
       case 'write-back-single-lane':
         await store.writeBackGelGenotypes(actionEl.dataset.assayId, [Number(actionEl.dataset.laneNumber)]);
         break;
+      case 'crispr-set-mode':
+        store.setState({
+          crisprDraft: { ...store.state.crisprDraft, mode: actionEl.dataset.mode || 'single' }
+        });
+        break;
+      case 'crispr-set-zoom':
+        store.setState({ crisprZoomMode: actionEl.dataset.mode || 'fit' });
+        break;
+      case 'crispr-select-assay-btn':
+        store.setState({ selectedCrisprId: actionEl.dataset.assayId });
+        break;
+      case 'crispr-toggle-coding-exon': {
+        const cur = store.state.assays.find((a) => a.assayId === actionEl.dataset.assayId && a.type === 'crispr_qc');
+        if (cur) {
+          await store.updateCrisprAssay(cur.assayId, { isCodingExon: !(cur.isCodingExon !== false) });
+        }
+        break;
+      }
+      case 'crispr-write-back-genotype':
+        await store.writeBackCrisprGenotype(actionEl.dataset.assayId);
+        break;
+      case 'crispr-run-single': {
+        const draft = store.state.crisprDraft;
+        store.setState({ crisprDraft: { ...draft, running: true, progressText: '正在本地解析单样本 BAM/FASTQ…' } });
+        try {
+          const result = await runCrisprSingleFromFiles({
+            sampleName: draft.sampleName,
+            sgrna: draft.sgrna,
+            refSeq: draft.refSeq,
+            minReadQ: draft.minReadQ,
+            minWinQ: draft.minWinQ,
+            maxLen: draft.maxLen,
+            isCodingExon: draft.isCodingExon
+          });
+          await store.saveCrisprAssay(result);
+          store.setState({
+            crisprDraft: { ...store.state.crisprDraft, running: false, progressText: '' }
+          });
+        } catch (err) {
+          store.setState({
+            crisprDraft: { ...store.state.crisprDraft, running: false, progressText: '' }
+          });
+          store.toast(`测序解析失败：${err.message}`, 'error');
+        }
+        break;
+      }
+      case 'crispr-run-batch': {
+        const draft = store.state.crisprDraft;
+        store.setState({ crisprDraft: { ...draft, running: true, progressText: '正在批量解析平铺目录测序文件…' } });
+        try {
+          const batchResults = await runCrisprBatchAnalysis({
+            sgrna: draft.sgrna,
+            refSeq: draft.refSeq,
+            batchName: draft.batchName,
+            minReadQ: draft.minReadQ,
+            minWinQ: draft.minWinQ,
+            maxLen: draft.maxLen,
+            isCodingExon: draft.isCodingExon,
+            negCtrlStem: draft.negCtrlStem,
+            onProgress: (msg) => {
+              store.state.crisprDraft.progressText = msg;
+              const statusEl = rootEl.querySelector('.lab-btn[data-action="crispr-run-batch"]')?.closest('.lab-row-between')?.querySelector('.lab-text-xs');
+              if (statusEl) statusEl.textContent = msg;
+            }
+          });
+          await store.saveCrisprBatchAssays(batchResults);
+          store.setState({
+            crisprDraft: { ...store.state.crisprDraft, running: false, progressText: '' }
+          });
+        } catch (err) {
+          store.setState({
+            crisprDraft: { ...store.state.crisprDraft, running: false, progressText: '' }
+          });
+          store.toast(`批量解析失败：${err.message}`, 'error');
+        }
+        break;
+      }
+      case 'crispr-export-svg':
+      case 'crispr-export-png':
+      case 'crispr-export-qc-csv':
+      case 'crispr-export-alleles-csv':
+      case 'crispr-export-fasta': {
+        const cur = store.state.assays.find((a) => a.assayId === actionEl.dataset.assayId && a.type === 'crispr_qc');
+        if (!cur) break;
+        const negCtrl = cur.negCtrlAssayId
+          ? store.state.assays.find((a) => a.assayId === cur.negCtrlAssayId && a.type === 'crispr_qc') || null
+          : null;
+        const safeName = (cur.sampleName || 'Sample').replace(/[^\w.\-]+/g, '_');
+        if (action === 'crispr-export-fasta') {
+          triggerBlobDownload('Reference.fasta', formatReferenceFasta(cur.refSeq), 'text/plain;charset=utf-8');
+          store.toast('已导出 Reference.fasta (>Reference)', 'success');
+        } else if (action === 'crispr-export-qc-csv') {
+          triggerBlobDownload(`${safeName}_qc_summary.csv`, formatQcSummaryCsv(cur, { negCtrlAssay: negCtrl }), 'text/csv;charset=utf-8');
+          store.toast(`已导出 ${safeName}_qc_summary.csv`, 'success');
+        } else if (action === 'crispr-export-alleles-csv') {
+          triggerBlobDownload(`${safeName}_top_alleles.csv`, formatTopAllelesCsv(cur), 'text/csv;charset=utf-8');
+          store.toast(`已导出 ${safeName}_top_alleles.csv`, 'success');
+        } else if (action === 'crispr-export-svg') {
+          const svg = renderCrisprReportSvg(cur, { isCodingExon: cur.isCodingExon !== false, negCtrlAssay: negCtrl });
+          triggerBlobDownload(`${safeName}_crispr_report.svg`, svg, 'image/svg+xml;charset=utf-8');
+          store.toast(`已导出 ${safeName}_crispr_report.svg`, 'success');
+        } else {
+          try {
+            const svg = renderCrisprReportSvg(cur, { isCodingExon: cur.isCodingExon !== false, negCtrlAssay: negCtrl });
+            const pngBlob = await rasterizeSvgToPngBlob(svg, 2880, 2000, '#F8FAFC');
+            triggerBlobDownload(`${safeName}_crispr_report_2x.png`, pngBlob, 'image/png');
+            store.toast(`已导出高清 2× PNG (${safeName}, 2880×2000)`, 'success');
+          } catch (err) {
+            store.toast(`PNG 导出失败：${err.message}`, 'error');
+          }
+        }
+        break;
+      }
+      case 'crispr-export-batch-csv':
+      case 'crispr-export-batch-svg':
+      case 'crispr-export-batch-png': {
+        const allCrispr = store.state.assays.filter((a) => a.type === 'crispr_qc');
+        const bid = store.state.selectedCrisprBatchId;
+        const list = bid && bid !== 'all' ? allCrispr.filter((a) => a.batchId === bid) : allCrispr;
+        if (list.length === 0) break;
+        const isCoding = list[0]?.isCodingExon !== false;
+        const negCtrlId = list.find((a) => a.negCtrlAssayId && list.some((x) => x.assayId === a.negCtrlAssayId))?.negCtrlAssayId || null;
+        const baseTitle = (list[0]?.batchName || 'crispr_batch').replace(/[^\w.\-\u4e00-\u9fa5]+/g, '_');
+        if (action === 'crispr-export-batch-csv') {
+          const csv = formatBatchSummaryCsv(list, { negCtrlAssayId: negCtrlId, isCodingExon: isCoding });
+          triggerBlobDownload(`${baseTitle}_summary.csv`, csv, 'text/csv;charset=utf-8');
+          store.toast('已导出批量汇总 CSV', 'success');
+        } else {
+          const svg = renderBatchSummarySvg(list, {
+            negCtrlAssayId: negCtrlId,
+            isCodingExon: isCoding,
+            title: list[0]?.batchName || 'CRISPR Nanopore Batch Comparison'
+          });
+          if (action === 'crispr-export-batch-svg') {
+            triggerBlobDownload(`${baseTitle}_comparison.svg`, svg, 'image/svg+xml;charset=utf-8');
+            store.toast('已导出批量对比 SVG', 'success');
+          } else {
+            try {
+              const { width, height } = extractSvgDimensions(svg, 1200, 320);
+              const pngBlob = await rasterizeSvgToPngBlob(svg, width * 2, height * 2, '#FFFFFF');
+              triggerBlobDownload(`${baseTitle}_comparison_2x.png`, pngBlob, 'image/png');
+              store.toast('已导出批量对比 2× PNG', 'success');
+            } catch (err) {
+              store.toast(`对比 PNG 导出失败：${err.message}`, 'error');
+            }
+          }
+        }
+        break;
+      }
 
       // Tab 4: Biobank & Tools
       case 'set-biobank-subtab':
@@ -1274,6 +1441,7 @@ export function mountLabApp(rootEl) {
         break;
       case 'confirm-clear-all-submit':
         for (const a of store.state.assays) clearGelRuntime(a.assayId);
+        clearCrisprRuntime();
         await store.clearAllData();
         store.setState({ modal: null });
         break;
@@ -1321,6 +1489,127 @@ export function mountLabApp(rootEl) {
       store.setState({ selectedPlateId: target.value, selectedWellCoord: 'A1', plateOverageOverride: null });
     } else if (action === 'select-gel') {
       store.setState({ selectedGelId: target.value });
+    } else if (action === 'crispr-select-batch') {
+      const batchId = target.value || 'all';
+      const allCrispr = store.state.assays.filter((a) => a.type === 'crispr_qc');
+      const inBatch = batchId === 'all' ? allCrispr : allCrispr.filter((a) => a.batchId === batchId);
+      const keepCurrent = inBatch.some((a) => a.assayId === store.state.selectedCrisprId);
+      store.setState({
+        selectedCrisprBatchId: batchId,
+        selectedCrisprId: keepCurrent ? store.state.selectedCrisprId : inBatch[0]?.assayId || null
+      });
+    } else if (action === 'crispr-select-assay') {
+      store.setState({ selectedCrisprId: target.value });
+    } else if (action === 'crispr-set-neg-ctrl') {
+      const negCtrlAssayId = target.value || null;
+      const allCrispr = store.state.assays.filter((a) => a.type === 'crispr_qc');
+      const activeBatchId =
+        store.state.selectedCrisprBatchId && store.state.selectedCrisprBatchId !== 'all'
+          ? store.state.selectedCrisprBatchId
+          : 'all';
+      const visibleCrispr =
+        activeBatchId === 'all' ? allCrispr : allCrispr.filter((a) => a.batchId === activeBatchId);
+      await store.setCrisprBatchNegativeControl(
+        visibleCrispr.map((a) => a.assayId),
+        negCtrlAssayId
+      );
+    } else if (action === 'crispr-pick-neg-stem') {
+      store.setState({
+        crisprDraft: {
+          ...store.state.crisprDraft,
+          negCtrlStem: target.value || ''
+        }
+      });
+    } else if (action === 'crispr-draft-flag') {
+      const field = target.dataset.field;
+      if (field) {
+        store.setState({
+          crisprDraft: {
+            ...store.state.crisprDraft,
+            [field]: Boolean(target.checked)
+          }
+        });
+      }
+    } else if (action === 'crispr-link-animal') {
+      const assayId = target.dataset.assayId;
+      const animalId = target.value || null;
+      const opt = target.selectedOptions?.[0];
+      const cohortId = animalId ? opt?.dataset?.cohortId || null : null;
+      await store.updateCrisprAssay(assayId, {
+        animalId,
+        cohortId,
+        syncedToAnimal: false
+      });
+    } else if (action === 'crispr-genotype-input') {
+      const assayId = target.dataset.assayId;
+      await store.updateCrisprAssay(assayId, { calledGenotypeSummary: target.value });
+    } else if (action === 'crispr-pick-single') {
+      const kind = target.dataset.kind;
+      const file = target.files?.[0] || null;
+      const runtime = getCrisprRuntime();
+      const nextDraft = { ...store.state.crisprDraft };
+      if (kind === 'bam') {
+        runtime.single.bamFile = file;
+        if (file && !String(nextDraft.sampleName || '').trim()) {
+          nextDraft.sampleName = file.name.replace(/(\.ref)?(\.sort)?\.bam$/i, '');
+        }
+      } else if (kind === 'fastq') {
+        runtime.single.fastqFile = file;
+      } else if (kind === 'seq') {
+        runtime.single.seqFile = file;
+        if (file) {
+          const rawText = await file.text();
+          const lines = String(rawText || '').replace(/\r/g, '').split('\n');
+          const seqParts = [];
+          let started = false;
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed) continue;
+            if (trimmed.startsWith('>')) {
+              if (started) break;
+              started = true;
+              continue;
+            }
+            started = true;
+            seqParts.push(trimmed.replace(/[^ACGTNacgtn]/g, ''));
+          }
+          const cleanSeq = seqParts.join('').toUpperCase();
+          if (cleanSeq) {
+            nextDraft.refSeq = cleanSeq;
+          }
+          if (!String(nextDraft.sampleName || '').trim()) {
+            nextDraft.sampleName = file.name.replace(/(?:\.\d+)?\.(seq|fasta|fa|fna)$/i, '');
+          }
+        }
+      }
+      store.setState({ crisprDraft: nextDraft });
+    } else if (action === 'crispr-pick-batch') {
+      const files = Array.from(target.files || []);
+      if (files.length === 0) return;
+      const { matchedInfo, sharedRefText } = await inspectCrisprBatchFiles(files);
+      const nextDraft = {
+        ...store.state.crisprDraft,
+        mode: 'batch',
+        matchedPreview: {
+          matched: matchedInfo.matched.map((m) => ({
+            stem: m.stem,
+            sampleName: m.sampleName,
+            bamName: m.bam?.name || '',
+            fastqName: m.fastq?.name || '',
+            seqName: m.seq?.name || ''
+          })),
+          incomplete: matchedInfo.incomplete || []
+        }
+      };
+      if (sharedRefText && (!String(nextDraft.refSeq || '').trim() || matchedInfo.sharedSeqFile)) {
+        nextDraft.refSeq = sharedRefText;
+      }
+      store.setState({ crisprDraft: nextDraft });
+      if (matchedInfo.matched.length > 0) {
+        store.toast(`已自动匹配 ${matchedInfo.matched.length} 组测序样本`, 'success');
+      } else {
+        store.toast('未在所选目录中匹配到成对的 .bam + .fastq 文件', 'info');
+      }
     } else if (action === 'select-box') {
       store.setState({ selectedBoxId: target.value, selectedSlotCoord: 'A1', highlightedSlotCoords: [], boxSelectedCoords: [] });
     } else if (action === 'gel-lane-label') {
@@ -1520,6 +1809,19 @@ export function mountLabApp(rootEl) {
       }
     } else if (action === 'dilution-paste-input') {
       store.state.dilutionDraft.pasteText = target.value;
+    } else if (action === 'crispr-draft-input') {
+      const field = target.dataset.field;
+      if (field) {
+        store.state.crisprDraft[field] = target.value;
+      }
+    } else if (action === 'crispr-genotype-input') {
+      const assayId = target.dataset.assayId;
+      const targetAssay = store.state.assays.find(
+        (a) => a.assayId === assayId && a.type === 'crispr_qc'
+      );
+      if (targetAssay) {
+        targetAssay.calledGenotypeSummary = target.value;
+      }
     } else if (action === 'gelnote-proc-slider') {
       // Real-time 256-LUT canvas repaint without rebuilding DOM or touching IndexedDB on every tick
       const { assayId, key } = target.dataset;

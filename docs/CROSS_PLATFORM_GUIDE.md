@@ -21,7 +21,7 @@
    - **Android 安装包**：`android-apk`（默认包含免签名可直接侧载安装的 `app-debug.apk`）
 3. 如果想直接生成 **GitHub Release 发布页**：给代码打上版本标签并推送：
    ```bash
-   git tag v0.3.0 && git push origin v0.3.0
+   git tag v0.4.0 && git push origin v0.4.0
    ```
 
 ### 可选：启用正式签名 Android Release APK

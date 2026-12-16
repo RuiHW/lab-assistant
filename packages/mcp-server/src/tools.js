@@ -128,7 +128,7 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'create_assay',
-    description: '创建或更新分子实验（支持自定义行列孔板 plate_96 或核酸电泳 dna_gel + gelNote 元数据）。',
+    description: '创建或更新分子实验（支持自定义行列孔板 plate_96、核酸电泳 dna_gel 或 CRISPR 纳米孔测序质控 crispr_qc）。',
     inputSchema: {
       type: 'object',
       properties: {

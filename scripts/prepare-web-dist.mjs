@@ -149,7 +149,7 @@ ${moduleEntries}
 
   new vm.Script(runtimeJs, { filename: 'app.bundle.js' });
 
-  const distSw = `const CACHE_NAME = 'lab-assistant-dist-v4';
+  const distSw = `const CACHE_NAME = 'lab-assistant-dist-v5';
 const PRECACHE_ASSETS = [
   './index.html',
   './manifest.webmanifest',
