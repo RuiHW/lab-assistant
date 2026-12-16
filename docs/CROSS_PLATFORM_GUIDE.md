@@ -12,7 +12,7 @@
 
 ## 一、免配置三端自动构建（GitHub Actions，推荐）
 
-当前仓库已内置 [.github/workflows/build-release.yml](file:///home/antigravity/lab-assistant/.github/workflows/build-release.yml)，即使你手头只有一台电脑，也可以利用 GitHub 云端跑通三端打包：
+当前仓库已内置 [.github/workflows/build-release.yml](../.github/workflows/build-release.yml)，即使你手头只有一台电脑，也可以利用 GitHub 云端跑通三端打包：
 
 1. 将本仓库推送到你的 GitHub 仓库（`main` 分支）。
 2. 打开 GitHub 仓库的 **Actions** 页，选择 **Build & Release (Win / Mac / Android / PWA)** → 点击 **Run workflow** 即可在几分钟内产出：

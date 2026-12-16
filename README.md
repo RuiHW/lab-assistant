@@ -10,7 +10,7 @@
 lab-assistant/
 ├── packages/
 │   ├── shared/        # 分片 Schema 严格校验、Master Mix/缓冲液/微量稀释换算与终点取材分配
-│   ├── gelnote-core/  # 从 GelNote (shi-yo) 提炼并 100× 性能优化的纯粹胶图与条带算法库
+│   ├── gelnote-core/  # 100× 性能优化的纯粹胶图与条带标注算法库
 │   ├── web/           # 零构建离线 PWA（IndexedDB v3 / 零内置演示数据 / 完整自录入与删除 / 4 大工作台 Tab）
 │   └── mcp-server/    # 零外部依赖 Node 22 stdio MCP Server + 写前快照审计 + CLI 回滚工具
 ├── apps/
@@ -31,7 +31,7 @@ lab-assistant/
 
 ## 二、GelNote 核心功能深度整合与 100× 性能优化
 
-在保留 GelNote **保守标定红线**（**绝不修改原图像素**、**条带总数与 Marker 型号不匹配时强制清除 `bp` 并标记 `needsReview=true`**）的前提下，对原 `shi-yo` 代码进行了重构与性能消除：
+在保留 GelNote **保守标定红线**（**绝不修改原图像素**、**条带总数与 Marker 型号不匹配时强制清除 `bp` 并标记 `needsReview=true`**）的前提下，对核心胶图处理与标注管线进行了深度重构与性能优化：
 
 1. **消除交互期 `toDataURL` 全量 PNG 编码**：交互渲染与亮度/对比度/Gamma 调节直接通过 `ctx.putImageData()` + Canvas 矢量叠加完成，仅在用户主动点击「导出 2× / 600 DPI PNG」时才序列化编码。
 2. **256 项 Tone LUT 查找表**：以每通道 `Uint8Array(256)` 替代逐像素重复调用 `Math.pow`，滑块拖拽与动画切换可稳定运行于 `requestAnimationFrame`（60 FPS）。
