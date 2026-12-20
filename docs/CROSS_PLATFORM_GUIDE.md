@@ -21,7 +21,7 @@
    - **Android 安装包**：`android-apk`（当仓库配置永久签名 Secrets 时输出可覆盖更新的正式签名版 `LabAssistant-*-android.apk`，否则回退输出 `app-debug.apk`）
 3. 如果想直接生成 **GitHub Release 发布页**：给代码打上版本标签并推送：
    ```bash
-   git tag v0.6.0 && git push origin v0.6.0
+   git tag v0.7.0 && git push origin v0.7.0
    ```
 
 ### 可选：启用正式签名 Android Release APK

@@ -81,6 +81,53 @@ export const DEFAULT_MARKER_PROFILES = [
   }
 ];
 
+export const DEFAULT_PROTEIN_MARKER_PROFILES = [
+  {
+    id: 'protein-pageruler-plus-250',
+    name: 'PageRuler Plus (10–250 kDa)',
+    displayName: '10–250 kDa',
+    category: 'protein',
+    unit: 'kDa',
+    bands: [250, 130, 100, 70, 55, 40, 35, 25, 15, 10],
+    redBands: [70, 25],
+    greenBands: [],
+    note: '三色预染宽范围蛋白 Marker（70 / 25 kDa 红带）'
+  },
+  {
+    id: 'protein-pageruler-180',
+    name: 'PageRuler (10–180 kDa)',
+    displayName: '10–180 kDa',
+    category: 'protein',
+    unit: 'kDa',
+    bands: [180, 130, 100, 70, 55, 40, 35, 25, 15, 10],
+    redBands: [70],
+    greenBands: [],
+    note: '常用三色预染蛋白 Marker（70 kDa 红带）'
+  },
+  {
+    id: 'protein-vazyme-180',
+    name: 'Vazyme 三色 Marker (10–180 kDa)',
+    displayName: 'Vazyme 180',
+    category: 'protein',
+    unit: 'kDa',
+    bands: [180, 130, 95, 72, 55, 43, 34, 26, 17, 10],
+    redBands: [72, 26],
+    greenBands: [],
+    note: '诺唯赞三色预染蛋白 Marker（72 / 26 kDa 红带）'
+  },
+  {
+    id: 'protein-rainbow-150',
+    name: '彩虹蛋白 Marker (15–150 kDa)',
+    displayName: '15–150 kDa',
+    category: 'protein',
+    unit: 'kDa',
+    bands: [150, 100, 75, 50, 37, 25, 20, 15],
+    redBands: [50, 25],
+    greenBands: [],
+    note: '彩虹预染蛋白 Marker（50 / 25 kDa 红带）'
+  }
+];
+
 function escapeCsv(value) {
   return `"${String(value ?? '').replace(/"/g, '""')}"`;
 }

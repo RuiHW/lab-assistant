@@ -14,7 +14,7 @@ const REQUIRED_PERMISSIONS = [
   'android.permission.RECEIVE_BOOT_COMPLETED'
 ];
 
-export function computeAndroidVersionCode(versionStr = '0.6.0') {
+export function computeAndroidVersionCode(versionStr = '0.7.0') {
   const m = String(versionStr || '').trim().match(/^(\d+)(?:\.(\d+))?(?:\.(\d+))?/);
   if (!m) return 1;
   const major = Number.parseInt(m[1] || '0', 10) || 0;
@@ -231,7 +231,7 @@ export async function configureAndroidProject(
         const repoPkg = JSON.parse(await fs.readFile(path.join(repoRoot, 'apps/mobile/package.json'), 'utf8'));
         resolvedVersionName = String(repoPkg.version || '').trim();
       } catch {
-        resolvedVersionName = '0.6.0';
+        resolvedVersionName = '0.7.0';
       }
     }
   }

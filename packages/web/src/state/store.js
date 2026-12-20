@@ -39,7 +39,23 @@ import {
 } from '../storage/google-drive.js';
 import { createDefaultDilutionDraft } from '../components/DilutionCalculator.js';
 import { createDefaultCrisprDraft } from '../components/CrisprQcWorkbench.js';
+import {
+  WB_TARGET_COLORS,
+  createDefaultWbAssay,
+  suggestWbCutLines
+} from '../../../gelnote-core/src/index.js';
 import { uid } from '../utils/dom.js';
+
+const LS_THEME_KEY = 'lab_assistant_theme_v1';
+
+function safeReadTheme() {
+  try {
+    const val = typeof localStorage !== 'undefined' ? localStorage.getItem(LS_THEME_KEY) : null;
+    return val === 'dark' ? 'dark' : 'light';
+  } catch (_err) {
+    return 'light';
+  }
+}
 
 function clone(v) {
   return JSON.parse(JSON.stringify(v));
@@ -87,8 +103,10 @@ export class LabStore {
       backendInfo: { backend: 'memory', label: '初始化中...', persistent: false },
       desktopDataDir: '',
       mcpConfigSnippet: '',
+      theme: safeReadTheme(), // 'light' | 'dark'
       activeTab: 'today', // 'today' | 'animals' | 'molecular' | 'biobank'
-      molecularSubTab: 'plate', // 'plate' | 'gel'
+      molecularSubTab: 'plate', // 'plate' | 'gel' | 'crispr'
+      gelCategory: 'agarose', // 'agarose' | 'wb'
       biobankSubTab: 'cryobox', // 'cryobox' | 'dilution' | 'recipes' | 'sop_audit'
 
       // Collections
@@ -122,6 +140,9 @@ export class LabStore {
       gelNoteProfileId: 'profile-vazyme-dl2000-plus',
       gelNoteSelectedMarkerId: null,
       gelNoteSelectedTarget: null,
+
+      selectedWbId: null,
+      wbViewMode: 'planner', // 'planner' | 'montage'
 
       selectedCrisprId: null,
       selectedCrisprBatchId: 'all',
@@ -293,6 +314,7 @@ export class LabStore {
 
     const plates = loaded.assays.filter((a) => a.type === 'plate_96');
     const gels = loaded.assays.filter((a) => a.type === 'dna_gel');
+    const wbs = loaded.assays.filter((a) => a.type === 'wb_gel');
     const crisprs = loaded.assays.filter((a) => a.type === 'crispr_qc');
 
     const selectedPlateId =
@@ -304,6 +326,11 @@ export class LabStore {
       gels.some((g) => g.assayId === this.state.selectedGelId)
         ? this.state.selectedGelId
         : gels[0]?.assayId || null;
+
+    const selectedWbId =
+      wbs.some((w) => w.assayId === this.state.selectedWbId)
+        ? this.state.selectedWbId
+        : wbs[0]?.assayId || null;
 
     const selectedCrisprId =
       crisprs.some((c) => c.assayId === this.state.selectedCrisprId)
@@ -330,6 +357,7 @@ export class LabStore {
       ...loaded,
       selectedPlateId,
       selectedGelId,
+      selectedWbId,
       selectedCrisprId,
       selectedBoxId,
       selectedRecipeId,
@@ -347,7 +375,32 @@ export class LabStore {
     }).catch(() => {});
   }
 
-  // --- Navigation & Cross-module Jumps ---
+  // --- Theme & Navigation ---
+  setTheme(nextTheme) {
+    const theme = nextTheme === 'dark' ? 'dark' : 'light';
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.setItem(LS_THEME_KEY, theme);
+    } catch (_err) {
+      // Ignore storage quota errors
+    }
+    if (typeof document !== 'undefined' && document.documentElement) {
+      document.documentElement.dataset.theme = theme;
+    }
+    this.setState({ theme });
+  }
+
+  toggleTheme() {
+    this.setTheme(this.state.theme === 'dark' ? 'light' : 'dark');
+  }
+
+  setGelCategory(category) {
+    this.setState({ gelCategory: category === 'wb' ? 'wb' : 'agarose' });
+  }
+
+  setWbViewMode(mode) {
+    this.setState({ wbViewMode: mode === 'montage' ? 'montage' : 'planner' });
+  }
+
   setActiveTab(tab) {
     this.setState({ activeTab: tab, plateBenchMode: false });
   }
@@ -1108,6 +1161,13 @@ export class LabStore {
     if (assay?.gelNote?.mediaId && typeof this.adapter.deleteMedia === 'function') {
       await this.adapter.deleteMedia(assay.gelNote.mediaId).catch(() => {});
     }
+    if (assay?.type === 'wb_gel' && Array.isArray(assay.strips) && typeof this.adapter.deleteMedia === 'function') {
+      for (const s of assay.strips) {
+        if (s?.mediaId) {
+          await this.adapter.deleteMedia(s.mediaId).catch(() => {});
+        }
+      }
+    }
     await this.adapter.delete('assays', assayId);
     if (this.state.selectedPlateId === assayId) {
       this.state.selectedPlateId = null;
@@ -1116,6 +1176,9 @@ export class LabStore {
     }
     if (this.state.selectedGelId === assayId) {
       this.state.selectedGelId = null;
+    }
+    if (this.state.selectedWbId === assayId) {
+      this.state.selectedWbId = null;
     }
     if (this.state.selectedCrisprId === assayId) {
       this.state.selectedCrisprId = null;
@@ -2035,6 +2098,277 @@ export class LabStore {
     return run;
   }
 
+  // --- Western Blot (wb_gel) CRUD ---
+  async createWbAssay({
+    name,
+    gelType = '4-20%',
+    markerProfileId = 'protein-pageruler-plus-250',
+    laneCount = 10,
+    dualMarkers = true
+  }) {
+    const assayId = uid('assay-wb');
+    const draft = createDefaultWbAssay({
+      assayId,
+      name: String(name || '').trim() || 'WB 蛋白电泳实验',
+      gelType,
+      markerProfileId,
+      laneCount,
+      dualMarkers,
+      date: toLocalDateString(new Date())
+    });
+    const res = validateAssay(draft);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('assays', res.data);
+    this.state.selectedWbId = assayId;
+    this.state.gelCategory = 'wb';
+    this.state.wbViewMode = 'planner';
+    await this.reloadAll();
+    this.toast(`已创建 WB 实验「${res.data.name}」`, 'success');
+    return true;
+  }
+
+  async _mutateWbAssay(assayId, mutator, { toastMsg = '', skipReload = false } = {}) {
+    const wb = clone(this.state.assays.find((a) => a.assayId === assayId && a.type === 'wb_gel'));
+    if (!wb) return false;
+    const msgOrFalse = await mutator(wb);
+    if (msgOrFalse === false) return false;
+    const res = validateAssay(wb);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return false;
+    }
+    this.state.assays = this.state.assays.map((a) => (a.assayId === assayId ? res.data : a));
+    await this.adapter.put('assays', res.data);
+    if (skipReload) {
+      this.emit();
+    } else {
+      await this.reloadAll();
+    }
+    if (toastMsg) this.toast(toastMsg, 'success');
+    return true;
+  }
+
+  async updateWbAssay(assayId, patch = {}) {
+    return this._mutateWbAssay(assayId, (wb) => {
+      if (patch.gelType !== undefined) wb.gelType = patch.gelType;
+      if (patch.markerProfileId !== undefined) wb.markerProfileId = patch.markerProfileId;
+      if (patch.dualMarkers !== undefined) {
+        wb.dualMarkers = Boolean(patch.dualMarkers);
+        const lanes = Array.isArray(wb.lanes) ? wb.lanes : [];
+        if (lanes.length >= 3) {
+          lanes[lanes.length - 1].isMarker = wb.dualMarkers;
+          if (wb.dualMarkers) {
+            lanes[lanes.length - 1].label = 'Marker';
+          } else if (lanes[lanes.length - 1].label === 'Marker') {
+            lanes[lanes.length - 1].label = `Sample ${lanes.length - 1}`;
+          }
+          wb.laneHeaderLabels = lanes.filter((l) => !l.isMarker).map((l) => l.label);
+        }
+      }
+      if (patch.name !== undefined) wb.name = String(patch.name).trim() || wb.name;
+    });
+  }
+
+  async updateWbLanesFromText(assayId, labelsText, { skipReload = false } = {}) {
+    const labels = String(labelsText || '')
+      .split(/[,，\n]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return this._mutateWbAssay(
+      assayId,
+      (wb) => {
+        if (labels.length === 0) return;
+        wb.laneHeaderLabels = labels;
+        const sampleLanes = (wb.lanes || []).filter((l) => !l.isMarker);
+        const neededSamples = labels.length;
+        if (neededSamples === sampleLanes.length) {
+          sampleLanes.forEach((l, i) => {
+            l.label = labels[i];
+          });
+        } else {
+          const next = [{ laneNumber: 1, label: 'Marker', isMarker: true }];
+          labels.forEach((lbl, idx) => {
+            next.push({ laneNumber: idx + 2, label: lbl, isMarker: false });
+          });
+          if (wb.dualMarkers) {
+            next.push({ laneNumber: next.length + 1, label: 'Marker', isMarker: true });
+          }
+          wb.lanes = next;
+        }
+      },
+      { toastMsg: skipReload ? '' : '已更新 WB 泳道表头', skipReload }
+    );
+  }
+
+  async addWbTarget(assayId, { name, kda, kdaMax, antibody = '', dilution = '', isLoadingControl = false }) {
+    const cleanName = String(name || '').trim();
+    const mw = Number(kda);
+    if (!cleanName || !Number.isFinite(mw) || mw <= 0) {
+      this.toast('请填写有效的蛋白名称与分子量 (kDa)', 'error');
+      return false;
+    }
+    const mwMax = Number(kdaMax);
+    return this._mutateWbAssay(
+      assayId,
+      (wb) => {
+        const targets = Array.isArray(wb.targets) ? wb.targets : [];
+        targets.push({
+          id: uid('wbt'),
+          name: cleanName,
+          kda: mw,
+          kdaMax: Number.isFinite(mwMax) && mwMax >= mw ? mwMax : mw,
+          antibody: String(antibody || '').trim(),
+          dilution: String(dilution || '').trim(),
+          isLoadingControl: Boolean(isLoadingControl),
+          color: WB_TARGET_COLORS[targets.length % WB_TARGET_COLORS.length]
+        });
+        wb.targets = targets;
+      },
+      { toastMsg: `已添加目的蛋白「${cleanName} (${mw} kDa)」` }
+    );
+  }
+
+  async deleteWbTarget(assayId, targetId) {
+    return this._mutateWbAssay(
+      assayId,
+      (wb) => {
+        wb.targets = (wb.targets || []).filter((t) => t.id !== targetId);
+      },
+      { toastMsg: '已移除目的蛋白条带' }
+    );
+  }
+
+  async autoSuggestWbCutLines(assayId) {
+    return this._mutateWbAssay(assayId, (wb) => {
+      const cuts = suggestWbCutLines(wb.targets || [], wb.gelType || '4-20%');
+      wb.cutLinesKda = cuts;
+      if (cuts.length === 0) {
+        this.toast('当前蛋白间距过近或数量不足 2 条，无法自动切分', 'info');
+      } else {
+        this.toast(`已生成 ${cuts.length} 条水平裁膜线：${cuts.join(' / ')} kDa`, 'success');
+      }
+    });
+  }
+
+  async addWbCutLine(assayId, kda) {
+    const val = Math.round(Number(kda));
+    if (!Number.isFinite(val) || val <= 0) {
+      this.toast('请输入有效的裁膜分子量 (kDa)', 'error');
+      return false;
+    }
+    return this._mutateWbAssay(
+      assayId,
+      (wb) => {
+        const set = new Set((wb.cutLinesKda || []).map((n) => Number(n)).filter((n) => n > 0));
+        set.add(val);
+        wb.cutLinesKda = Array.from(set).sort((a, b) => b - a);
+      },
+      { toastMsg: `已添加 ${val} kDa 裁膜线` }
+    );
+  }
+
+  async deleteWbCutLine(assayId, kda) {
+    const targetVal = Number(kda);
+    return this._mutateWbAssay(assayId, (wb) => {
+      wb.cutLinesKda = (wb.cutLinesKda || []).filter((n) => Number(n) !== targetVal);
+    });
+  }
+
+  async addWbStrip(assayId, { label = '', kdaLabel = '' } = {}) {
+    return this._mutateWbAssay(
+      assayId,
+      (wb) => {
+        const strips = Array.isArray(wb.strips) ? wb.strips : [];
+        strips.push({
+          id: uid('wbs'),
+          label: String(label || '').trim() || `Band ${strips.length + 1}`,
+          kdaLabel: String(kdaLabel || '').trim(),
+          mediaId: null,
+          imageName: '',
+          crop: { topPct: 0, bottomPct: 0, leftPct: 0, rightPct: 0 },
+          brightness: 0,
+          contrast: 0,
+          invert: false
+        });
+        wb.strips = strips;
+      },
+      { toastMsg: '已新增条带膜槽位' }
+    );
+  }
+
+  async importWbStripImage(assayId, stripId, dbMediaRecord) {
+    if (!dbMediaRecord?.mediaId) return false;
+    const wbCurrent = this.state.assays.find((a) => a.assayId === assayId && a.type === 'wb_gel');
+    const prevMediaId = wbCurrent?.strips?.find((s) => s.id === stripId)?.mediaId || null;
+    await this.adapter.putMedia(dbMediaRecord);
+    const ok = await this._mutateWbAssay(
+      assayId,
+      (wb) => {
+        const strip = (wb.strips || []).find((s) => s.id === stripId);
+        if (!strip) return false;
+        strip.mediaId = dbMediaRecord.mediaId;
+        strip.imageName = dbMediaRecord.name || '';
+      },
+      { toastMsg: `已导入原图「${dbMediaRecord.name || 'WB 曝光图'}」` }
+    );
+    if (ok && prevMediaId && prevMediaId !== dbMediaRecord.mediaId && typeof this.adapter.deleteMedia === 'function') {
+      await this.adapter.deleteMedia(prevMediaId).catch(() => {});
+    }
+    return ok;
+  }
+
+  async updateWbStrip(assayId, stripId, field, value, { skipReload = false } = {}) {
+    return this._mutateWbAssay(
+      assayId,
+      (wb) => {
+        const strip = (wb.strips || []).find((s) => s.id === stripId);
+        if (!strip) return false;
+        if (field.startsWith('crop.')) {
+          const key = field.slice(5);
+          strip.crop = { ...(strip.crop || { topPct: 0, bottomPct: 0, leftPct: 0, rightPct: 0 }), [key]: Number(value) || 0 };
+        } else if (field === 'brightness' || field === 'contrast') {
+          strip[field] = Number(value) || 0;
+        } else if (field === 'invert') {
+          strip.invert = Boolean(value);
+        } else if (field === 'label' || field === 'kdaLabel') {
+          strip[field] = String(value ?? '');
+        }
+      },
+      { skipReload }
+    );
+  }
+
+  async moveWbStrip(assayId, stripId, direction) {
+    return this._mutateWbAssay(assayId, (wb) => {
+      const strips = Array.isArray(wb.strips) ? wb.strips : [];
+      const idx = strips.findIndex((s) => s.id === stripId);
+      const nextIdx = idx + Number(direction);
+      if (idx < 0 || nextIdx < 0 || nextIdx >= strips.length) return false;
+      const [item] = strips.splice(idx, 1);
+      strips.splice(nextIdx, 0, item);
+      wb.strips = strips;
+    });
+  }
+
+  async deleteWbStrip(assayId, stripId) {
+    const wbCurrent = this.state.assays.find((a) => a.assayId === assayId && a.type === 'wb_gel');
+    const mediaId = wbCurrent?.strips?.find((s) => s.id === stripId)?.mediaId || null;
+    const ok = await this._mutateWbAssay(
+      assayId,
+      (wb) => {
+        wb.strips = (wb.strips || []).filter((s) => s.id !== stripId);
+      },
+      { toastMsg: '已移除该条带膜' }
+    );
+    if (ok && mediaId && typeof this.adapter.deleteMedia === 'function') {
+      await this.adapter.deleteMedia(mediaId).catch(() => {});
+    }
+    return ok;
+  }
+
   saveGoogleClientId(clientId) {
     return this.saveGoogleCredentials({ clientId });
   }
@@ -2253,6 +2587,7 @@ export class LabStore {
     this.syncManager.dirtyQueue?.clear();
     this.state.selectedPlateId = null;
     this.state.selectedGelId = null;
+    this.state.selectedWbId = null;
     this.state.selectedCrisprId = null;
     this.state.selectedCrisprBatchId = 'all';
     this.state.crisprDraft = createDefaultCrisprDraft();

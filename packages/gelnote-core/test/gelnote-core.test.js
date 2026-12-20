@@ -4,12 +4,16 @@ import assert from 'node:assert/strict';
 import {
   DEFAULT_MARKER_PROFILES,
   DEFAULT_PROCESSING,
+  DEFAULT_PROTEIN_MARKER_PROFILES,
+  WB_GEL_PRESETS,
   addPngDpiBytes,
   applyPixelPipeline,
   autoCropRect,
   buildGelNoteResultSidecar,
   buildToneLut,
   clamp,
+  computeWbMigrationRatio,
+  createDefaultWbAssay,
   createSyntheticGelImageData,
   detectMarkerRegion,
   drawGelOverlay,
@@ -19,10 +23,13 @@ import {
   readPngDpi,
   rectToLaneCorners,
   relabelBands,
+  renderWbPlannerSvg,
   resolveTextOverlaps,
   splitMarkerBand,
+  suggestWbCutLines,
   transformContentGeometry
 } from '../src/index.js';
+import { validateAssay } from '../../shared/src/index.js';
 
 function makeMinimalPngBytes(width = 16, height = 16) {
   // Valid PNG signature + IHDR + IEND for pHYs & inspectImageHeader testing
@@ -319,4 +326,53 @@ test('CSV marker profiles roundtrip and gelnote-result sidecar builder', () => {
   assert.equal(sidecar.schema, 'gelnote-result');
   assert.equal(sidecar.needsReview, false);
   assert.equal(sidecar.detectedBands, 7);
+});
+
+test('WB protein markers, migration ratios, auto cut lines, SVG planner (light/dark), and schema validation', () => {
+  assert.equal(DEFAULT_PROTEIN_MARKER_PROFILES.length, 4);
+  assert.equal(DEFAULT_PROTEIN_MARKER_PROFILES[0].unit, 'kDa');
+  assert.ok(WB_GEL_PRESETS.some((p) => p.id === '4-20%'));
+
+  const rHigh = computeWbMigrationRatio(130, '4-20%');
+  const rMid = computeWbMigrationRatio(55, '4-20%');
+  const rLow = computeWbMigrationRatio(17, '4-20%');
+  assert.ok(rHigh < rMid && rMid < rLow, 'Higher kDa should stay closer to top well');
+
+  const wb = createDefaultWbAssay({
+    assayId: 'wb-test-1',
+    name: 'WB 裁膜测试',
+    gelType: '4-20%',
+    laneCount: 8,
+    dualMarkers: true
+  });
+  assert.equal(wb.type, 'wb_gel');
+  assert.equal(wb.lanes.length, 8);
+  assert.equal(wb.lanes[0].isMarker, true);
+  assert.equal(wb.lanes[7].isMarker, true);
+  assert.equal(wb.laneHeaderLabels.length, 6);
+
+  wb.targets = [
+    { id: 't1', name: 'TargetA', kda: 86, kdaMax: 86, antibody: 'Ab-A', dilution: '1:1000', color: '#4F6296' },
+    { id: 't2', name: 'Actin', kda: 42, kdaMax: 42, antibody: 'Ab-Actin', dilution: '1:5000', color: '#D99338', isLoadingControl: true },
+    { id: 't3', name: 'Cleaved', kda: 17, kdaMax: 19, antibody: 'Ab-C', dilution: '1:1000', color: '#C85252' }
+  ];
+  const cuts = suggestWbCutLines(wb.targets, '4-20%');
+  assert.equal(cuts.length, 2);
+  assert.ok(cuts[0] > 42 && cuts[0] < 86);
+  assert.ok(cuts[1] > 19 && cuts[1] < 42);
+  wb.cutLinesKda = cuts;
+
+  const validated = validateAssay(wb);
+  assert.equal(validated.ok, true, validated.errors?.join('; '));
+  assert.equal(validated.data.type, 'wb_gel');
+  assert.equal(validated.data.targets.length, 3);
+
+  const svgLight = renderWbPlannerSvg(validated.data, { dark: false });
+  assert.ok(svgLight.includes('TargetA'));
+  assert.ok(svgLight.includes('stroke-dasharray="6 4"'));
+  assert.ok(svgLight.includes('fill="#FFFFFF"'));
+
+  const svgDark = renderWbPlannerSvg(validated.data, { dark: true });
+  assert.ok(svgDark.includes('fill="#171B19"'));
+  assert.ok(svgDark.includes('Cleaved'));
 });

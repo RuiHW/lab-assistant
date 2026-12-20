@@ -7,7 +7,12 @@ import { escapeHtml } from '../utils/dom.js';
 import { iconHtml } from '../components/Icons.js';
 import { renderLabGrid } from '../components/LabGrid.js';
 import { renderModalShell } from '../components/Modal.js';
+import {
+  DEFAULT_PROTEIN_MARKER_PROFILES,
+  WB_GEL_PRESETS
+} from '../../../gelnote-core/src/index.js';
 import { renderGelAnnotatorSection } from '../components/GelAnnotator.js';
+import { renderWbWorkbench } from '../components/WbWorkbench.js';
 import { renderCrisprQcView } from '../components/CrisprQcWorkbench.js';
 
 function bpToPercentY(bp, minBp = 80, maxBp = 2200) {
@@ -685,14 +690,45 @@ function renderGelView(state, gels) {
 export function renderMolecularTab(state) {
   const plates = state.assays.filter((a) => a.type === 'plate_96');
   const gels = state.assays.filter((a) => a.type === 'dna_gel');
+  const wbs = state.assays.filter((a) => a.type === 'wb_gel');
   const crisprs = state.assays.filter((a) => a.type === 'crispr_qc');
   const currentPlate = plates.find((p) => p.assayId === state.selectedPlateId) || plates[0];
+  const gelCategory = state.gelCategory === 'wb' ? 'wb' : 'agarose';
 
   let activeContent = '';
   if (state.molecularSubTab === 'plate') {
     activeContent = renderPlateView(state, plates);
   } else if (state.molecularSubTab === 'gel') {
-    activeContent = renderGelView(state, gels);
+    const switcherHtml = `
+      <div class="lab-gel-category-bar">
+        <div class="lab-pill-group lab-pill-group--segmented" role="tablist" aria-label="跑胶分析分类">
+          <button
+            type="button"
+            class="lab-pill ${gelCategory === 'agarose' ? 'is-active' : ''}"
+            data-action="set-gel-category"
+            data-category="agarose"
+          >
+            ${iconHtml('dna', 'w-3 h-3')}
+            <span>琼脂糖凝胶电泳 (DNA · bp) (${gels.length})</span>
+          </button>
+          <button
+            type="button"
+            class="lab-pill ${gelCategory === 'wb' ? 'is-active' : ''}"
+            data-action="set-gel-category"
+            data-category="wb"
+          >
+            ${iconHtml('layers', 'w-3 h-3')}
+            <span>Western Blot (蛋白 · kDa) (${wbs.length})</span>
+          </button>
+        </div>
+      </div>
+    `;
+    activeContent = `
+      <div class="lab-stack-md">
+        ${switcherHtml}
+        ${gelCategory === 'wb' ? renderWbWorkbench(state, wbs) : renderGelView(state, gels)}
+      </div>
+    `;
   } else {
     activeContent = renderCrisprQcView(state, crisprs);
   }
@@ -714,7 +750,7 @@ export function renderMolecularTab(state) {
           data-action="set-molecular-subtab"
           data-subtab="gel"
         >
-          核酸电泳与基因型回写 (${gels.length})
+          跑胶分析 (${gels.length + wbs.length})
         </button>
         <button
           type="button"
@@ -877,7 +913,7 @@ export function renderMolecularModal(state) {
 
   if (modal.type === 'new-gel') {
     return renderModalShell({
-      title: '新建核酸电泳胶图',
+      title: '新建琼脂糖核酸电泳胶图',
       bodyHtml: `
         <form id="new-gel-form" data-form="new-gel" class="lab-stack-md">
           <label class="lab-field">
@@ -903,6 +939,53 @@ export function renderMolecularModal(state) {
       footerHtml: `
         <button type="button" class="lab-btn lab-btn--secondary" data-action="close-modal">取消</button>
         <button type="submit" form="new-gel-form" class="lab-btn lab-btn--primary">创建电泳胶</button>
+      `
+    });
+  }
+
+  if (modal.type === 'new-wb') {
+    return renderModalShell({
+      title: '新建 Western Blot 蛋白实验',
+      subtitle: '创建空白规划表，可按需添加目的蛋白、预染 Marker、裁膜线与曝光条带原图',
+      bodyHtml: `
+        <form id="new-wb-form" data-form="new-wb" class="lab-stack-md">
+          <label class="lab-field">
+            <span class="lab-label-sm">实验名称 *</span>
+            <input type="text" name="name" class="lab-input" placeholder="如：目标蛋白裂解验证 WB" required />
+          </label>
+          <div class="lab-grid-2">
+            <label class="lab-field">
+              <span class="lab-label-sm">凝胶类型</span>
+              <select name="gelType" class="lab-input">
+                ${WB_GEL_PRESETS.map(
+                  (p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.label)} (${p.minKda}–${p.maxKda} kDa)</option>`
+                ).join('')}
+              </select>
+            </label>
+            <label class="lab-field">
+              <span class="lab-label-sm">预染蛋白 Marker</span>
+              <select name="markerProfileId" class="lab-input">
+                ${DEFAULT_PROTEIN_MARKER_PROFILES.map(
+                  (m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)}</option>`
+                ).join('')}
+              </select>
+            </label>
+          </div>
+          <div class="lab-grid-2">
+            <label class="lab-field">
+              <span class="lab-label-sm">总泳道数 (含 Marker)</span>
+              <input type="number" name="laneCount" class="lab-input lab-mono" min="2" max="20" value="10" required />
+            </label>
+            <label class="lab-row-inline" style="cursor: pointer; padding-top: 22px;">
+              <input type="checkbox" name="dualMarkers" checked />
+              <span class="lab-text-sm">左右双侧点加 Marker</span>
+            </label>
+          </div>
+        </form>
+      `,
+      footerHtml: `
+        <button type="button" class="lab-btn lab-btn--secondary" data-action="close-modal">取消</button>
+        <button type="submit" form="new-wb-form" class="lab-btn lab-btn--primary">创建 WB 实验</button>
       `
     });
   }

@@ -175,7 +175,7 @@ export function validateCryoBox(input) {
 }
 
 /**
- * 3. 分子实验设计 (assays/{assayId}.json) - plate_96 | dna_gel | crispr_qc
+ * 3. 分子实验设计 (assays/{assayId}.json) - plate_96 | dna_gel | wb_gel | crispr_qc
  */
 export function validateAssay(input) {
   const errors = [];
@@ -183,8 +183,13 @@ export function validateAssay(input) {
 
   if (!isNonEmptyString(input.assayId)) errors.push('assayId 不能为空');
   if (!isNonEmptyString(input.name)) errors.push('实验名称 name 不能为空');
-  if (input.type !== 'plate_96' && input.type !== 'dna_gel' && input.type !== 'crispr_qc') {
-    errors.push(`assay.type 必须为 plate_96、dna_gel 或 crispr_qc，当前为: ${input.type}`);
+  if (
+    input.type !== 'plate_96' &&
+    input.type !== 'dna_gel' &&
+    input.type !== 'wb_gel' &&
+    input.type !== 'crispr_qc'
+  ) {
+    errors.push(`assay.type 必须为 plate_96、dna_gel、wb_gel 或 crispr_qc，当前为: ${input.type}`);
     return fail(errors);
   }
 
@@ -291,6 +296,63 @@ export function validateAssay(input) {
       syncedToAnimal: Boolean(input.syncedToAnimal),
       date: input.date || '',
       notes: input.notes || ''
+    });
+  }
+
+  if (input.type === 'wb_gel') {
+    if (!Array.isArray(input.lanes) || input.lanes.length === 0) {
+      errors.push('wb_gel lanes 必须为非空数组');
+    }
+    if (errors.length > 0) return fail(errors);
+
+    const targets = Array.isArray(input.targets) ? input.targets : [];
+    const cutLinesKda = Array.isArray(input.cutLinesKda)
+      ? input.cutLinesKda.map((v) => Number(v)).filter((v) => Number.isFinite(v) && v > 0)
+      : [];
+    const strips = Array.isArray(input.strips) ? input.strips : [];
+
+    return pass({
+      ...input,
+      gelType: input.gelType || '4-20%',
+      markerProfileId: input.markerProfileId || 'protein-pageruler-plus-250',
+      dualMarkers: input.dualMarkers !== false,
+      date: input.date || '',
+      notes: input.notes || '',
+      lanes: input.lanes.map((l, idx) => ({
+        laneNumber: Number.isInteger(l.laneNumber) ? l.laneNumber : idx + 1,
+        label: String(l.label || (l.isMarker ? 'Marker' : `Sample ${idx + 1}`)),
+        isMarker: Boolean(l.isMarker)
+      })),
+      laneHeaderLabels: Array.isArray(input.laneHeaderLabels)
+        ? input.laneHeaderLabels.map((s) => String(s ?? ''))
+        : input.lanes.filter((l) => !l.isMarker).map((l) => String(l.label || '')),
+      targets: targets.map((t, idx) => ({
+        id: String(t.id || `wb-t-${idx + 1}`),
+        name: String(t.name || `Target ${idx + 1}`),
+        kda: Math.max(1, Number(t.kda) || 40),
+        kdaMax: Math.max(Number(t.kda) || 40, Number(t.kdaMax) || Number(t.kda) || 40),
+        antibody: String(t.antibody || ''),
+        dilution: String(t.dilution || ''),
+        color: String(t.color || '#4F6296'),
+        isLoadingControl: Boolean(t.isLoadingControl)
+      })),
+      cutLinesKda,
+      strips: strips.map((s, idx) => ({
+        id: String(s.id || `wb-s-${idx + 1}`),
+        label: String(s.label || `Band ${idx + 1}`),
+        kdaLabel: String(s.kdaLabel || ''),
+        mediaId: s.mediaId || null,
+        imageName: String(s.imageName || ''),
+        brightness: Number.isFinite(Number(s.brightness)) ? Number(s.brightness) : 0,
+        contrast: Number.isFinite(Number(s.contrast)) ? Number(s.contrast) : 0,
+        invert: Boolean(s.invert),
+        crop: {
+          topPct: Number(s.crop?.topPct || 0),
+          bottomPct: Number(s.crop?.bottomPct || 0),
+          leftPct: Number(s.crop?.leftPct || 0),
+          rightPct: Number(s.crop?.rightPct || 0)
+        }
+      }))
     });
   }
 

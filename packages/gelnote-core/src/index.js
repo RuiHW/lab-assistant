@@ -1,8 +1,20 @@
 export {
   DEFAULT_MARKER_PROFILES,
+  DEFAULT_PROTEIN_MARKER_PROFILES,
   profilesToCsv,
   parseProfilesCsv
 } from './profiles.js';
+
+export {
+  WB_GEL_PRESETS,
+  WB_TARGET_COLORS,
+  computeWbMigrationRatio,
+  suggestWbCutLines,
+  createDefaultWbAssay,
+  renderWbPlannerSvg,
+  renderWbMontageCanvas,
+  exportWbMontagePngBlob
+} from './wb.js';
 
 export {
   clamp,

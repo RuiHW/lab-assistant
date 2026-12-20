@@ -17,6 +17,7 @@ import {
   sideAnchorOnLane
 } from '../../gelnote-core/src/index.js';
 import {
+  buildCrispresso2MacInstallScript,
   buildCrispresso2WslInstallScript,
   formatBatchSummaryCsv,
   formatQcSummaryCsv,
@@ -55,6 +56,14 @@ import {
   runCrisprSingleFromFiles,
   triggerBlobDownload
 } from './components/CrisprQcWorkbench.js';
+import {
+  clearWbRuntime,
+  paintWbMontageCanvas,
+  setWbStripImageEntry,
+  triggerWbMontagePngExport,
+  triggerWbPlannerPngExport,
+  triggerWbPlannerSvgExport
+} from './components/WbWorkbench.js';
 import { refreshDilutionResultsDom } from './components/DilutionCalculator.js';
 import { renderSettingsModal } from './components/SettingsModal.js';
 import { computeCountdownInfo, renderTodayModal, renderTodayTab } from './tabs/TodayTab.js';
@@ -150,9 +159,10 @@ function renderActiveModal(state) {
 }
 
 function renderAppShell(state) {
+  const theme = state.theme === 'dark' ? 'dark' : 'light';
   if (!state.ready) {
     return `
-      <div class="lab-app">
+      <div class="lab-app" data-theme="${theme}">
         <div class="lab-main" style="text-align: center; padding-top: 80px;">
           <div class="lab-title-md">正在加载个人湿实验工作台…</div>
           <p class="lab-help-text">初始化本地离线存储…</p>
@@ -163,23 +173,24 @@ function renderAppShell(state) {
 
   const dueCount = countDueCages(state);
   const ds = state.driveStatus || {};
-  const driveBadgeClass = ds.authorized
+  const driveDotClass = ds.authorized
     ? ds.syncing
-      ? 'lab-badge--amber'
-      : 'lab-badge--sage'
+      ? 'is-amber'
+      : 'is-sage'
     : ds.configured
-      ? 'lab-badge--amber'
-      : 'lab-badge--neutral';
+      ? 'is-amber'
+      : '';
   const driveBadgeText = ds.authorized
     ? ds.syncing
-      ? 'Drive 同步中…'
+      ? '同步中…'
       : ds.pendingCount > 0
-        ? `Drive 待推 (${ds.pendingCount})`
-        : 'Drive 已同步'
+        ? `待推 (${ds.pendingCount})`
+        : '已同步'
     : ds.configured
-      ? 'Drive 待授权'
-      : 'Drive 未配置';
+      ? '待授权'
+      : '未连接';
 
+  const currentTabMeta = TABS.find((t) => t.id === state.activeTab) || TABS[0];
   const tabHtml =
     state.activeTab === 'today'
       ? renderTodayTab(state)
@@ -189,56 +200,51 @@ function renderAppShell(state) {
           ? renderMolecularTab(state)
           : renderBiobankTab(state);
 
+  const storageShortLabel =
+    state.backendInfo.backend === 'tauri-fs'
+      ? '桌面本地'
+      : state.backendInfo.backend === 'capacitor-fs'
+        ? 'Android'
+        : state.backendInfo.backend === 'indexeddb'
+          ? '离线就绪'
+          : '临时会话';
+
   return `
-    <div class="lab-app">
-      <header class="lab-header">
-        <div class="lab-header-inner">
-          <div class="lab-brand">
-            <span class="lab-brand-mark">${iconHtml('flask', 'w-5 h-5')}</span>
-            <div>
-              <h1 class="lab-brand-title">湿实验科学助手</h1>
-              <div class="lab-brand-sub">离线优先 · 动物 → 冻存 → 孔板/胶图全链路溯源</div>
-            </div>
+    <div class="lab-app" data-theme="${theme}">
+      <div class="lab-shell">
+        <aside class="lab-rail" aria-label="主导航">
+          <div class="lab-rail-top">
+            <span class="lab-brand-mark" title="湿实验科学助手">${iconHtml('flask', 'w-5 h-5')}</span>
           </div>
 
-          <nav class="lab-nav-desktop" aria-label="主导航">
+          <nav class="lab-rail-nav" aria-label="功能切换">
             ${TABS.map(
               (t) => `
                 <button
                   type="button"
-                  class="lab-tab-btn ${state.activeTab === t.id ? 'is-active' : ''}"
+                  class="lab-rail-btn ${state.activeTab === t.id ? 'is-active' : ''}"
                   data-action="switch-tab"
                   data-tab="${t.id}"
+                  title="${t.label}"
                 >
-                  ${iconHtml(t.icon, 'w-4 h-4')}
+                  ${iconHtml(t.icon, 'w-5 h-5')}
                   <span>${t.label}</span>
-                  ${t.id === 'animals' && dueCount > 0 ? `<span class="lab-tab-badge">${dueCount}</span>` : ''}
+                  ${t.id === 'animals' && dueCount > 0 ? `<span class="lab-rail-dot">${dueCount}</span>` : ''}
                 </button>
               `
             ).join('')}
           </nav>
 
-          <div class="lab-header-actions">
+          <div class="lab-rail-bottom">
             <button
               type="button"
-              class="lab-badge ${driveBadgeClass}"
-              style="cursor: pointer; border: none;"
-              data-action="open-settings-modal"
-              title="配置 Google Drive Client ID 与多端同步"
+              class="lab-icon-btn"
+              data-action="toggle-theme"
+              title="${theme === 'dark' ? '切换浅色静谧模式' : '切换深色护眼模式'}"
+              aria-label="${theme === 'dark' ? '切换浅色模式' : '切换深色模式'}"
             >
-              ${escapeHtml(driveBadgeText)}
+              ${iconHtml(theme === 'dark' ? 'sun' : 'moon', 'w-4 h-4')}
             </button>
-            <span class="lab-badge ${state.backendInfo.persistent ? 'lab-badge--sage' : 'lab-badge--neutral'}">
-              ${
-                state.backendInfo.backend === 'tauri-fs'
-                  ? '桌面共享目录'
-                  : state.backendInfo.backend === 'capacitor-fs'
-                    ? 'Android 原生存储'
-                    : state.backendInfo.backend === 'indexeddb'
-                      ? 'IndexedDB 离线就绪'
-                      : '内存临时会话'
-              }
-            </span>
             <button
               type="button"
               class="lab-icon-btn"
@@ -246,15 +252,62 @@ function renderAppShell(state) {
               title="存储、JSON 备份与同步设置"
               aria-label="打开设置"
             >
-              ${iconHtml('settings', 'w-5 h-5')}
+              ${iconHtml('settings', 'w-4 h-4')}
             </button>
           </div>
-        </div>
-      </header>
+        </aside>
 
-      <main class="lab-main">
-        ${tabHtml}
-      </main>
+        <div class="lab-workspace">
+          <header class="lab-header">
+            <div class="lab-header-inner">
+              <div class="lab-brand">
+                <span class="lab-brand-mark lab-brand-mark--mobile">${iconHtml('flask', 'w-5 h-5')}</span>
+                <div>
+                  <h1 class="lab-brand-title">${escapeHtml(currentTabMeta.label)}</h1>
+                  <div class="lab-brand-sub">湿实验科学助手 · 动物 / 冻存 / 孔板 / 跑胶 / 测序</div>
+                </div>
+              </div>
+
+              <div class="lab-header-actions">
+                <button
+                  type="button"
+                  class="lab-sync-pill"
+                  data-action="open-settings-modal"
+                  title="配置 Google Drive Client ID 与多端同步"
+                >
+                  <span class="lab-sync-dot ${driveDotClass}"></span>
+                  <span>Drive ${escapeHtml(driveBadgeText)}</span>
+                </button>
+                <span class="lab-badge ${state.backendInfo.persistent ? 'lab-badge--sage' : 'lab-badge--neutral'}">
+                  ${escapeHtml(storageShortLabel)}
+                </span>
+                <button
+                  type="button"
+                  class="lab-icon-btn"
+                  data-action="toggle-theme"
+                  title="${theme === 'dark' ? '切换浅色静谧模式' : '切换深色护眼模式'}"
+                  aria-label="切换主题"
+                >
+                  ${iconHtml(theme === 'dark' ? 'sun' : 'moon', 'w-4 h-4')}
+                </button>
+                <button
+                  type="button"
+                  class="lab-icon-btn"
+                  data-action="open-settings-modal"
+                  title="存储、JSON 备份与同步设置"
+                  aria-label="打开设置"
+                >
+                  ${iconHtml('settings', 'w-4 h-4')}
+                </button>
+              </div>
+            </div>
+          </header>
+
+          <main class="lab-main">
+            ${tabHtml}
+          </main>
+        </div>
+      </div>
 
       <nav class="lab-nav-mobile" aria-label="移动端主导航">
         ${TABS.map(
@@ -301,6 +354,7 @@ export function mountLabApp(rootEl) {
   const store = new LabStore();
   let gelDragState = null;
   let gelRafId = null;
+  let wbRafId = null;
 
   const updateGelSidecar = (gel, reviewedBy = undefined, reviewedAt = undefined) => {
     if (!gel?.gelNote) return;
@@ -344,14 +398,23 @@ export function mountLabApp(rootEl) {
     const selStart = activeEl && 'selectionStart' in activeEl ? activeEl.selectionStart : null;
     const selEnd = activeEl && 'selectionEnd' in activeEl ? activeEl.selectionEnd : null;
 
+    if (typeof document !== 'undefined' && document.documentElement) {
+      document.documentElement.dataset.theme = store.state.theme === 'dark' ? 'dark' : 'light';
+    }
+
     rootEl.innerHTML = renderAppShell(store.state);
 
     if (
       store.state.activeTab === 'molecular' &&
-      store.state.molecularSubTab === 'gel' &&
-      store.state.gelViewMode !== 'virtual'
+      store.state.molecularSubTab === 'gel'
     ) {
-      paintGelCanvas(rootEl, store.state, store.adapter, () => render(), gelDragState);
+      if (store.state.gelCategory === 'wb') {
+        if (store.state.wbViewMode === 'montage') {
+          paintWbMontageCanvas(rootEl, store.state, store.adapter, () => render());
+        }
+      } else if (store.state.gelViewMode !== 'virtual') {
+        paintGelCanvas(rootEl, store.state, store.adapter, () => render(), gelDragState);
+      }
     }
 
     if (preserveKey && ['search-box-slots', 'change-recipe-volume', 'change-plate-overage'].includes(preserveKey)) {
@@ -374,6 +437,14 @@ export function mountLabApp(rootEl) {
     gelRafId = requestAnimationFrame(() => {
       gelRafId = null;
       paintGelCanvas(rootEl, store.state, store.adapter, () => render(), draftBox);
+    });
+  };
+
+  const scheduleWbPaint = () => {
+    if (wbRafId !== null) cancelAnimationFrame(wbRafId);
+    wbRafId = requestAnimationFrame(() => {
+      wbRafId = null;
+      paintWbMontageCanvas(rootEl, store.state, store.adapter, () => render());
     });
   };
 
@@ -602,6 +673,9 @@ export function mountLabApp(rootEl) {
       case 'switch-tab':
         store.setActiveTab(actionEl.dataset.tab);
         break;
+      case 'toggle-theme':
+        store.toggleTheme();
+        break;
       case 'go-sop-tab':
         store.setState({ activeTab: 'biobank', biobankSubTab: 'sop_audit' });
         break;
@@ -826,6 +900,63 @@ export function mountLabApp(rootEl) {
       case 'write-back-single-lane':
         await store.writeBackGelGenotypes(actionEl.dataset.assayId, [Number(actionEl.dataset.laneNumber)]);
         break;
+      case 'set-gel-category':
+        store.setGelCategory(actionEl.dataset.category);
+        break;
+      case 'wb-set-view':
+        store.setWbViewMode(actionEl.dataset.mode);
+        break;
+      case 'open-new-wb-modal':
+        store.setState({ modal: { type: 'new-wb' } });
+        break;
+      case 'wb-auto-cutlines':
+        await store.autoSuggestWbCutLines(actionEl.dataset.assayId);
+        break;
+      case 'wb-export-planner-svg': {
+        const wb = store.state.assays.find((a) => a.assayId === actionEl.dataset.assayId && a.type === 'wb_gel');
+        if (wb) {
+          triggerWbPlannerSvgExport(wb, store.state.theme === 'dark');
+          store.toast('已导出 WB 规划矢量 SVG', 'success');
+        }
+        break;
+      }
+      case 'wb-export-planner-png': {
+        const wb = store.state.assays.find((a) => a.assayId === actionEl.dataset.assayId && a.type === 'wb_gel');
+        if (!wb) break;
+        try {
+          await triggerWbPlannerPngExport(wb, store.state.theme === 'dark');
+          store.toast('已导出 WB 规划 2× 高清 PNG (2240×1360)', 'success');
+        } catch (err) {
+          store.toast(`WB 规划导出失败：${err.message}`, 'error');
+        }
+        break;
+      }
+      case 'wb-delete-target':
+        await store.deleteWbTarget(actionEl.dataset.assayId, actionEl.dataset.targetId);
+        break;
+      case 'wb-delete-cutline':
+        await store.deleteWbCutLine(actionEl.dataset.assayId, Number(actionEl.dataset.kda));
+        break;
+      case 'wb-add-strip':
+        await store.addWbStrip(actionEl.dataset.assayId);
+        break;
+      case 'wb-move-strip':
+        await store.moveWbStrip(actionEl.dataset.assayId, actionEl.dataset.stripId, Number(actionEl.dataset.dir));
+        break;
+      case 'wb-delete-strip':
+        await store.deleteWbStrip(actionEl.dataset.assayId, actionEl.dataset.stripId);
+        break;
+      case 'wb-export-montage-png': {
+        const wb = store.state.assays.find((a) => a.assayId === actionEl.dataset.assayId && a.type === 'wb_gel');
+        if (!wb) break;
+        try {
+          await triggerWbMontagePngExport(wb);
+          store.toast('已导出 600 DPI WB 多条带拼图 PNG', 'success');
+        } catch (err) {
+          store.toast(`WB 拼图导出失败：${err.message}`, 'error');
+        }
+        break;
+      }
       case 'crispr-set-mode':
         store.setState({
           crisprDraft: { ...store.state.crisprDraft, mode: actionEl.dataset.mode || 'single' }
@@ -1549,6 +1680,7 @@ export function mountLabApp(rootEl) {
         break;
       case 'confirm-clear-all-submit':
         for (const a of store.state.assays) clearGelRuntime(a.assayId);
+        clearWbRuntime();
         clearCrisprRuntime();
         await store.clearAllData();
         store.setState({ modal: null });
@@ -1597,6 +1729,36 @@ export function mountLabApp(rootEl) {
       store.setState({ selectedPlateId: target.value, selectedWellCoord: 'A1', plateOverageOverride: null });
     } else if (action === 'select-gel') {
       store.setState({ selectedGelId: target.value });
+    } else if (action === 'select-wb') {
+      store.setState({ selectedWbId: target.value });
+    } else if (action === 'wb-change-gel-type') {
+      await store.updateWbAssay(target.dataset.assayId, { gelType: target.value });
+    } else if (action === 'wb-change-marker') {
+      await store.updateWbAssay(target.dataset.assayId, { markerProfileId: target.value });
+    } else if (action === 'wb-toggle-dual-markers') {
+      await store.updateWbAssay(target.dataset.assayId, { dualMarkers: target.checked });
+    } else if (action === 'wb-montage-lanes-input') {
+      await store.updateWbLanesFromText(target.dataset.assayId, target.value, { skipReload: true });
+      scheduleWbPaint();
+    } else if (action === 'wb-strip-field') {
+      const { assayId, stripId, field } = target.dataset;
+      const val = target.type === 'checkbox' ? target.checked : target.value;
+      await store.updateWbStrip(assayId, stripId, field, val, { skipReload: target.type === 'range' || target.type === 'text' });
+      scheduleWbPaint();
+    } else if (action === 'wb-import-strip-image') {
+      const file = target.files?.[0];
+      if (!file) return;
+      try {
+        const { assayId, stripId } = target.dataset;
+        const record = await decodeImageFileToRecord(file);
+        const { imageData: _unusedImgData, ...dbRecord } = record;
+        await setWbStripImageEntry(dbRecord.mediaId, dbRecord.blob);
+        await store.importWbStripImage(assayId, stripId, dbRecord);
+      } catch (err) {
+        store.toast(`WB 条带图片导入失败：${err.message}`, 'error');
+      } finally {
+        target.value = '';
+      }
     } else if (action === 'crispr-select-batch') {
       const batchId = target.value || 'all';
       const allCrispr = store.state.assays.filter((a) => a.type === 'crispr_qc');
@@ -1945,6 +2107,35 @@ export function mountLabApp(rootEl) {
       const labelSpan = target.closest('label')?.querySelector('.lab-mono');
       if (labelSpan) labelSpan.textContent = String(val);
       scheduleGelPaint(gelDragState);
+    } else if (action === 'wb-strip-field') {
+      const { assayId, stripId, field } = target.dataset;
+      const wb = store.state.assays.find((a) => a.assayId === assayId && a.type === 'wb_gel');
+      const strip = wb?.strips?.find((s) => s.id === stripId);
+      if (!strip) return;
+      if (field.startsWith('crop.')) {
+        const key = field.slice(5);
+        strip.crop = { ...(strip.crop || { topPct: 0, bottomPct: 0, leftPct: 0, rightPct: 0 }), [key]: Number(target.value) || 0 };
+        const labelSpan = target.closest('label')?.querySelector('.lab-mono');
+        if (labelSpan) labelSpan.textContent = String(target.value);
+      } else if (field === 'brightness' || field === 'contrast') {
+        strip[field] = Number(target.value) || 0;
+        const labelSpan = target.closest('label')?.querySelector('.lab-mono');
+        if (labelSpan) labelSpan.textContent = String(target.value);
+      } else if (field === 'invert') {
+        strip.invert = Boolean(target.checked);
+      } else if (field === 'label' || field === 'kdaLabel') {
+        strip[field] = String(target.value ?? '');
+      }
+      scheduleWbPaint();
+    } else if (action === 'wb-montage-lanes-input') {
+      const wb = store.state.assays.find((a) => a.assayId === target.dataset.assayId && a.type === 'wb_gel');
+      if (wb) {
+        wb.laneHeaderLabels = String(target.value || '')
+          .split(/[,，\n]/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        scheduleWbPaint();
+      }
     } else if (action === 'change-recipe-volume') {
       const val = Number(target.value);
       if (Number.isFinite(val) && val > 0) {
@@ -2181,6 +2372,30 @@ export function mountLabApp(rootEl) {
         laneCount: Number(fd.get('laneCount') || 8)
       });
       if (ok) store.setState({ modal: null });
+    } else if (formType === 'new-wb') {
+      const ok = await store.createWbAssay({
+        name: String(fd.get('name') || ''),
+        gelType: String(fd.get('gelType') || '4-20%'),
+        markerProfileId: String(fd.get('markerProfileId') || 'protein-pageruler-plus-250'),
+        laneCount: Number(fd.get('laneCount') || 10),
+        dualMarkers: Boolean(form.elements.dualMarkers?.checked)
+      });
+      if (ok) store.setState({ modal: null });
+    } else if (formType === 'wb-update-lanes') {
+      await store.updateWbLanesFromText(form.dataset.assayId, String(fd.get('labelsText') || ''));
+    } else if (formType === 'wb-add-target') {
+      const ok = await store.addWbTarget(form.dataset.assayId, {
+        name: String(fd.get('name') || ''),
+        kda: Number(fd.get('kda')),
+        kdaMax: fd.get('kdaMax') ? Number(fd.get('kdaMax')) : undefined,
+        antibody: String(fd.get('antibody') || ''),
+        dilution: String(fd.get('dilution') || ''),
+        isLoadingControl: Boolean(form.elements.isLoadingControl?.checked)
+      });
+      if (ok) form.reset();
+    } else if (formType === 'wb-add-cutline') {
+      const ok = await store.addWbCutLine(form.dataset.assayId, Number(fd.get('kda')));
+      if (ok) form.reset();
     } else if (formType === 'new-box') {
       const ok = await store.createCustomCryoBox({
         name: String(fd.get('name') || ''),
