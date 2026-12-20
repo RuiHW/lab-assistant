@@ -35,3 +35,14 @@ export {
   renderCrisprReportSvg,
   renderBatchSummarySvg
 } from './svg.js';
+
+export {
+  parseTabTable,
+  parseCrispresso2QuantificationTable,
+  parseCrispresso2AllelesTable,
+  parseCrispresso2ResultToAssayPayload,
+  suggestNanoporeEdgeMaskBp,
+  buildCrispresso2CommandPreview,
+  buildCrispresso2WslInstallScript,
+  buildCrispresso2MacInstallScript
+} from './crispresso2-parser.js';

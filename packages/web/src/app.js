@@ -17,6 +17,7 @@ import {
   sideAnchorOnLane
 } from '../../gelnote-core/src/index.js';
 import {
+  buildCrispresso2WslInstallScript,
   formatBatchSummaryCsv,
   formatQcSummaryCsv,
   formatReferenceFasta,
@@ -42,11 +43,14 @@ import {
   triggerAutoLayout
 } from './components/GelAnnotator.js';
 import {
+  cancelCrispresso2Task,
+  checkCrispresso2WslEnv,
   clearCrisprRuntime,
   extractSvgDimensions,
   getCrisprRuntime,
   inspectCrisprBatchFiles,
   rasterizeSvgToPngBlob,
+  runCrispresso2ViaTauri,
   runCrisprBatchAnalysis,
   runCrisprSingleFromFiles,
   triggerBlobDownload
@@ -827,6 +831,49 @@ export function mountLabApp(rootEl) {
           crisprDraft: { ...store.state.crisprDraft, mode: actionEl.dataset.mode || 'single' }
         });
         break;
+      case 'crispr-set-engine':
+        store.setState({
+          crisprDraft: { ...store.state.crisprDraft, engine: actionEl.dataset.engine || 'local-js' }
+        });
+        break;
+      case 'crispr-check-env': {
+        const draft = store.state.crisprDraft;
+        const status = await checkCrispresso2WslEnv({
+          distro: draft.crispressoDistro,
+          envName: draft.crispressoEnvName
+        });
+        store.setState({
+          crisprDraft: { ...store.state.crisprDraft, crispressoEnvStatus: status }
+        });
+        store.toast(status.available ? `检测通过：${status.version}` : status.message, status.available ? 'success' : 'info');
+        break;
+      }
+      case 'crispr-copy-install-script': {
+        const osKind = actionEl.dataset.os || 'win';
+        const envName = store.state.crisprDraft?.crispressoEnvName || 'crispresso2';
+        const script =
+          osKind === 'mac'
+            ? buildCrispresso2MacInstallScript({ envName })
+            : buildCrispresso2WslInstallScript({ envName });
+        try {
+          await navigator.clipboard.writeText(script);
+          store.toast(
+            osKind === 'mac' ? '已复制 macOS 一键安装脚本' : '已复制 Windows WSL2 一键安装脚本',
+            'success'
+          );
+        } catch (_err) {
+          store.toast('剪贴板受限，请展开下方安装脚本手动复制', 'info');
+        }
+        break;
+      }
+      case 'crispr-cancel-run': {
+        await cancelCrispresso2Task();
+        store.setState({
+          crisprDraft: { ...store.state.crisprDraft, running: false, progressText: '已发送取消指令' }
+        });
+        store.toast('已取消 CRISPResso2 批量任务', 'info');
+        break;
+      }
       case 'crispr-set-zoom':
         store.setState({ crisprZoomMode: actionEl.dataset.mode || 'fit' });
         break;
@@ -845,18 +892,49 @@ export function mountLabApp(rootEl) {
         break;
       case 'crispr-run-single': {
         const draft = store.state.crisprDraft;
-        store.setState({ crisprDraft: { ...draft, running: true, progressText: '正在本地解析单样本 BAM/FASTQ…' } });
+        const isCrispresso2 = draft.engine === 'crispresso2';
+        store.setState({
+          crisprDraft: {
+            ...draft,
+            running: true,
+            progressText: isCrispresso2 ? '正在调用本地 WSL2 CRISPResso2…' : '正在本地解析单样本 BAM/FASTQ…'
+          }
+        });
         try {
-          const result = await runCrisprSingleFromFiles({
-            sampleName: draft.sampleName,
-            sgrna: draft.sgrna,
-            refSeq: draft.refSeq,
-            minReadQ: draft.minReadQ,
-            minWinQ: draft.minWinQ,
-            maxLen: draft.maxLen,
-            isCodingExon: draft.isCodingExon
-          });
-          await store.saveCrisprAssay(result);
+          if (isCrispresso2) {
+            const batchOut = await runCrispresso2ViaTauri({
+              mode: 'single',
+              sampleName: draft.sampleName,
+              sgrna: draft.sgrna,
+              refSeq: draft.refSeq,
+              expectedHdrSeq: draft.expectedHdrSeq,
+              isCodingExon: draft.isCodingExon,
+              distro: draft.crispressoDistro,
+              envName: draft.crispressoEnvName,
+              minBpQualityOrN: draft.crispressoMinQ,
+              edgeMaskBp: draft.crispressoEdgeMaskBp,
+              nProcesses: draft.crispressoNProcesses,
+              onProgress: (msg) => {
+                store.state.crisprDraft.progressText = msg;
+                const statusEl = rootEl.querySelector('.lab-btn[data-action="crispr-run-single"]')?.closest('.lab-row-between')?.querySelector('.lab-text-xs');
+                if (statusEl) statusEl.textContent = msg;
+              }
+            });
+            if (batchOut[0]?.result) {
+              await store.saveCrisprAssay(batchOut[0].result);
+            }
+          } else {
+            const result = await runCrisprSingleFromFiles({
+              sampleName: draft.sampleName,
+              sgrna: draft.sgrna,
+              refSeq: draft.refSeq,
+              minReadQ: draft.minReadQ,
+              minWinQ: draft.minWinQ,
+              maxLen: draft.maxLen,
+              isCodingExon: draft.isCodingExon
+            });
+            await store.saveCrisprAssay(result);
+          }
           store.setState({
             crisprDraft: { ...store.state.crisprDraft, running: false, progressText: '' }
           });
@@ -870,23 +948,47 @@ export function mountLabApp(rootEl) {
       }
       case 'crispr-run-batch': {
         const draft = store.state.crisprDraft;
-        store.setState({ crisprDraft: { ...draft, running: true, progressText: '正在批量解析平铺目录测序文件…' } });
+        const isCrispresso2 = draft.engine === 'crispresso2';
+        store.setState({
+          crisprDraft: {
+            ...draft,
+            running: true,
+            progressText: isCrispresso2 ? '正在通过本地 WSL2 启动 CRISPResso2 批量复核…' : '正在批量解析平铺目录测序文件…'
+          }
+        });
         try {
-          const batchResults = await runCrisprBatchAnalysis({
-            sgrna: draft.sgrna,
-            refSeq: draft.refSeq,
-            batchName: draft.batchName,
-            minReadQ: draft.minReadQ,
-            minWinQ: draft.minWinQ,
-            maxLen: draft.maxLen,
-            isCodingExon: draft.isCodingExon,
-            negCtrlStem: draft.negCtrlStem,
-            onProgress: (msg) => {
-              store.state.crisprDraft.progressText = msg;
-              const statusEl = rootEl.querySelector('.lab-btn[data-action="crispr-run-batch"]')?.closest('.lab-row-between')?.querySelector('.lab-text-xs');
-              if (statusEl) statusEl.textContent = msg;
-            }
-          });
+          const onProgress = (msg) => {
+            store.state.crisprDraft.progressText = msg;
+            const statusEl = rootEl.querySelector('.lab-btn[data-action="crispr-run-batch"]')?.closest('.lab-row-between')?.querySelector('.lab-text-xs');
+            if (statusEl) statusEl.textContent = msg;
+          };
+          const batchResults = isCrispresso2
+            ? await runCrispresso2ViaTauri({
+                mode: 'batch',
+                batchName: draft.batchName,
+                sgrna: draft.sgrna,
+                refSeq: draft.refSeq,
+                expectedHdrSeq: draft.expectedHdrSeq,
+                isCodingExon: draft.isCodingExon,
+                distro: draft.crispressoDistro,
+                envName: draft.crispressoEnvName,
+                minBpQualityOrN: draft.crispressoMinQ,
+                edgeMaskBp: draft.crispressoEdgeMaskBp,
+                nProcesses: draft.crispressoNProcesses,
+                negCtrlStem: draft.negCtrlStem,
+                onProgress
+              })
+            : await runCrisprBatchAnalysis({
+                sgrna: draft.sgrna,
+                refSeq: draft.refSeq,
+                batchName: draft.batchName,
+                minReadQ: draft.minReadQ,
+                minWinQ: draft.minWinQ,
+                maxLen: draft.maxLen,
+                isCodingExon: draft.isCodingExon,
+                negCtrlStem: draft.negCtrlStem,
+                onProgress
+              });
           await store.saveCrisprBatchAssays(batchResults);
           store.setState({
             crisprDraft: { ...store.state.crisprDraft, running: false, progressText: '' }

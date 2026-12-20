@@ -1,5 +1,7 @@
 import {
   analyzeCrisprSample,
+  buildCrispresso2CommandPreview,
+  buildCrispresso2WslInstallScript,
   computeNetEditing,
   formatBatchSummaryCsv,
   formatQcSummaryCsv,
@@ -7,10 +9,13 @@ import {
   formatTopAllelesCsv,
   loadReferenceText,
   matchFlatBatchFiles,
+  parseCrispresso2ResultToAssayPayload,
   renderBatchSummarySvg,
   renderCrisprReportSvg,
+  suggestNanoporeEdgeMaskBp,
   summarizeBatchResults
 } from '../../../crispr-qc-core/src/index.js';
+import { bytesToBase64, getTauriInvoke } from '../platform/runtime.js';
 import { escapeHtml } from '../utils/dom.js';
 import { iconHtml } from './Icons.js';
 
@@ -36,14 +41,22 @@ export function clearCrisprRuntime() {
 export function createDefaultCrisprDraft() {
   return {
     mode: 'single', // 'single' | 'batch'
+    engine: 'local-js', // 'local-js' | 'crispresso2'
     sampleName: '',
     batchName: '',
     sgrna: '',
     refSeq: '',
+    expectedHdrSeq: '',
     isCodingExon: true,
     minReadQ: 25,
     minWinQ: 20,
     maxLen: '',
+    crispressoEnvName: 'crispresso2',
+    crispressoDistro: '',
+    crispressoEdgeMaskBp: '',
+    crispressoNProcesses: 4,
+    crispressoMinQ: 20,
+    crispressoEnvStatus: null,
     negCtrlStem: '',
     running: false,
     progressText: '',
@@ -181,6 +194,173 @@ export async function runCrisprBatchAnalysis({
   return results;
 }
 
+export async function checkCrispresso2WslEnv({ distro = '', envName = 'crispresso2' } = {}) {
+  const invoke = getTauriInvoke();
+  if (!invoke) {
+    return {
+      available: false,
+      mode: 'browser',
+      version: '',
+      message: '当前为浏览器 / 手机端预览，无法直调本地 WSL2 命令行；请在 Windows/macOS Tauri 桌面端中使用。'
+    };
+  }
+  return invoke('check_crispresso2_env', {
+    distro: String(distro || '').trim(),
+    envName: String(envName || 'crispresso2').trim() || 'crispresso2'
+  });
+}
+
+export async function cancelCrispresso2Task() {
+  const invoke = getTauriInvoke();
+  if (!invoke) return false;
+  return invoke('cancel_crispresso2_run');
+}
+
+export async function runCrispresso2ViaTauri({
+  mode = 'single',
+  sampleName = '',
+  batchName = '',
+  sgrna,
+  refSeq,
+  expectedHdrSeq = '',
+  isCodingExon = true,
+  distro = '',
+  envName = 'crispresso2',
+  minBpQualityOrN = 20,
+  edgeMaskBp = '',
+  nProcesses = 4,
+  negCtrlStem = '',
+  onProgress = null
+}) {
+  const invoke = getTauriInvoke();
+  if (!invoke) {
+    throw new Error('仅 Windows / macOS Tauri 桌面客户端支持调用本地 WSL2 CRISPResso2');
+  }
+  const cleanSg = String(sgrna || '').trim();
+  if (!cleanSg) throw new Error('请输入有效的 sgRNA 序列');
+
+  const samplePayloads = [];
+  const metaList = [];
+
+  if (mode === 'batch') {
+    const matchedInfo = matchFlatBatchFiles(crisprFileRuntime.batchFiles);
+    if (matchedInfo.matched.length === 0) {
+      throw new Error('未在所选目录中匹配到可用的 .fastq / .fastq.gz 文件');
+    }
+    let sharedRefText = String(refSeq || '').trim();
+    if (!sharedRefText && matchedInfo.sharedSeqFile) {
+      sharedRefText = await matchedInfo.sharedSeqFile.text();
+    }
+    for (const item of matchedInfo.matched) {
+      const itemRef = item.seq ? await item.seq.text() : sharedRefText;
+      if (!itemRef || !itemRef.trim()) {
+        throw new Error(`样本「${item.sampleName}」缺少参考扩增子序列`);
+      }
+      const cleanRef = loadReferenceText(itemRef);
+      const fqBytes = await readFileAsBytes(item.fastq);
+      samplePayloads.push({
+        sampleName: item.sampleName,
+        fastqFileName: item.fastq.name,
+        fastqBase64: bytesToBase64(fqBytes),
+        refSeq: cleanRef,
+        sgrna: cleanSg,
+        expectedHdrSeq: String(expectedHdrSeq || '').trim()
+      });
+      metaList.push({
+        stem: item.stem,
+        sampleName: item.sampleName,
+        refSeq: cleanRef,
+        isNegCtrl: Boolean(negCtrlStem && item.stem === negCtrlStem),
+        batchName: String(batchName || '').trim() || `CRISPResso2 批次 (${matchedInfo.matched.length} 样本)`
+      });
+    }
+  } else {
+    const { fastqFile, seqFile } = crisprFileRuntime.single;
+    if (!fastqFile) throw new Error('请先选择 .fastq / .fastq.gz 原始测序文件');
+    let resolvedRef = String(refSeq || '').trim();
+    if (!resolvedRef && seqFile) {
+      resolvedRef = await seqFile.text();
+    }
+    if (!resolvedRef) throw new Error('请填写参考扩增子序列或导入 .seq / .fasta 文件');
+    const cleanRef = loadReferenceText(resolvedRef);
+    const inferredName =
+      String(sampleName || '').trim() ||
+      fastqFile.name.replace(/\.(fastq|fq)(\.gz)?$/i, '') ||
+      'Sample';
+    const fqBytes = await readFileAsBytes(fastqFile);
+    samplePayloads.push({
+      sampleName: inferredName,
+      fastqFileName: fastqFile.name,
+      fastqBase64: bytesToBase64(fqBytes),
+      refSeq: cleanRef,
+      sgrna: cleanSg,
+      expectedHdrSeq: String(expectedHdrSeq || '').trim()
+    });
+    metaList.push({
+      stem: inferredName,
+      sampleName: inferredName,
+      refSeq: cleanRef,
+      isNegCtrl: false,
+      batchName: ''
+    });
+  }
+
+  const refLenSample = samplePayloads[0]?.refSeq?.length || 0;
+  const resolvedEdgeMask =
+    edgeMaskBp !== '' && edgeMaskBp !== null && edgeMaskBp !== undefined && Number(edgeMaskBp) >= 0
+      ? Math.round(Number(edgeMaskBp))
+      : suggestNanoporeEdgeMaskBp(refLenSample);
+
+  let unlisten = null;
+  try {
+    if (typeof window !== 'undefined' && typeof window.__TAURI__?.event?.listen === 'function' && typeof onProgress === 'function') {
+      unlisten = await window.__TAURI__.event.listen('crispresso2-progress', (ev) => {
+        if (ev?.payload?.message) onProgress(ev.payload.message);
+      });
+    }
+    if (typeof onProgress === 'function') {
+      onProgress(`正在通过本地 WSL2/Conda 启动 CRISPResso2（共 ${samplePayloads.length} 个样本）…`);
+    }
+    const rawOutputs = await invoke('run_crispresso2_batch', {
+      request: {
+        distro: String(distro || '').trim(),
+        envName: String(envName || 'crispresso2').trim() || 'crispresso2',
+        minBpQualityOrN: Math.max(5, Math.round(Number(minBpQualityOrN) || 20)),
+        edgeMaskBp: resolvedEdgeMask,
+        nProcesses: Math.max(1, Math.min(16, Math.round(Number(nProcesses) || 4))),
+        samples: samplePayloads
+      }
+    });
+
+    return rawOutputs.map((out, idx) => {
+      const meta = metaList[idx] || {};
+      const parsed = parseCrispresso2ResultToAssayPayload({
+        sampleName: out.sampleName || meta.sampleName,
+        refSeq: meta.refSeq,
+        sgrna: cleanSg,
+        expectedHdrSeq: String(expectedHdrSeq || '').trim(),
+        quantTsv: out.quantTsv,
+        allelesTsv: out.allelesTsv,
+        isCodingExon,
+        minReadQ: Number(minBpQualityOrN) || 20,
+        edgeMaskBp: resolvedEdgeMask
+      });
+      return {
+        stem: meta.stem,
+        isNegCtrl: meta.isNegCtrl,
+        batchName: meta.batchName,
+        result: { ...parsed, outputDir: out.outputDir || '' }
+      };
+    });
+  } finally {
+    if (typeof unlisten === 'function') {
+      try {
+        unlisten();
+      } catch (_e) {}
+    }
+  }
+}
+
 export function extractSvgDimensions(svgStr, fallbackW = 1440, fallbackH = 1000) {
   const wm = String(svgStr || '').match(/\bwidth="(\d+(?:\.\d+)?)"/);
   const hm = String(svgStr || '').match(/\bheight="(\d+(?:\.\d+)?)"/);
@@ -239,6 +419,7 @@ export function triggerBlobDownload(filename, contentOrBlob, mimeType = 'text/pl
 function renderInputPanel(state, allAnimals) {
   const draft = state.crisprDraft || createDefaultCrisprDraft();
   const isBatch = draft.mode === 'batch';
+  const isCrispresso2 = draft.engine === 'crispresso2';
   const sf = crisprFileRuntime.single;
   const preview = draft.matchedPreview;
 
@@ -247,21 +428,41 @@ function renderInputPanel(state, allAnimals) {
       <div class="lab-card-subhead lab-wrap">
         <div>
           <h2 class="lab-title-md">CRISPR-Cas9 纳米孔扩增子测序离线解析</h2>
-          <p class="lab-help-text">100% 本地浏览器解析 BGZF/BAM 与 FASTQ，原始测序文件绝不上传云端；仅轻量质控结果随工作区同步。</p>
+          <p class="lab-help-text">${
+            isCrispresso2
+              ? '通过 Windows WSL2 / Conda 调用本地 CRISPResso2（支持 NHEJ + 精准 Insert/HDR -e 模式），输出统一矢量报告并可同步至手机查看。'
+              : '100% 本地浏览器解析 BGZF/BAM 与 FASTQ，原始测序文件绝不上传云端；仅轻量质控结果随工作区同步。'
+          }</p>
         </div>
-        <div class="lab-pill-group">
-          <button
-            type="button"
-            class="lab-pill ${!isBatch ? 'is-active' : ''}"
-            data-action="crispr-set-mode"
-            data-mode="single"
-          >单样本解析</button>
-          <button
-            type="button"
-            class="lab-pill ${isBatch ? 'is-active' : ''}"
-            data-action="crispr-set-mode"
-            data-mode="batch"
-          >整批平铺目录分析</button>
+        <div class="lab-row-inline lab-wrap" style="gap: 8px;">
+          <div class="lab-pill-group" role="group" aria-label="选择分析引擎">
+            <button
+              type="button"
+              class="lab-pill ${!isCrispresso2 ? 'is-active' : ''}"
+              data-action="crispr-set-engine"
+              data-engine="local-js"
+            >本地 JS (秒级)</button>
+            <button
+              type="button"
+              class="lab-pill ${isCrispresso2 ? 'is-active' : ''}"
+              data-action="crispr-set-engine"
+              data-engine="crispresso2"
+            >CRISPResso2 (权威复核)</button>
+          </div>
+          <div class="lab-pill-group">
+            <button
+              type="button"
+              class="lab-pill ${!isBatch ? 'is-active' : ''}"
+              data-action="crispr-set-mode"
+              data-mode="single"
+            >单样本解析</button>
+            <button
+              type="button"
+              class="lab-pill ${isBatch ? 'is-active' : ''}"
+              data-action="crispr-set-mode"
+              data-mode="batch"
+            >整批平铺目录分析</button>
+          </div>
         </div>
       </div>
 
@@ -430,74 +631,177 @@ function renderInputPanel(state, allAnimals) {
         >${escapeHtml(draft.refSeq)}</textarea>
       </label>
 
-      <details style="margin-top: 10px;">
-        <summary class="lab-text-xs lab-text-sage" style="cursor: pointer; font-weight: 600;">
-          展开质控阈值与外显子 / 内含子模式参数（当前：${draft.isCodingExon ? '编码外显子模式' : '内含子/大片段模式'} · ReadQ≥${draft.minReadQ} · WinQ≥${draft.minWinQ}）
-        </summary>
-        <div class="lab-grid-4" style="margin-top: 10px;">
-          <label class="lab-row-inline lab-text-sm" style="align-items: center;">
-            <input
-              type="checkbox"
-              data-action="crispr-draft-flag"
-              data-field="isCodingExon"
-              ${draft.isCodingExon ? 'checked' : ''}
-            />
-            <span>编码外显子（展示 FS/IF）</span>
-          </label>
-          <label class="lab-field">
-            <span class="lab-label-sm">minReadQ</span>
-            <input
-              type="number"
-              step="0.5"
-              min="5"
-              max="60"
-              class="lab-input lab-mono"
-              data-action="crispr-draft-input"
-              data-field="minReadQ"
-              value="${escapeHtml(draft.minReadQ)}"
-            />
-          </label>
-          <label class="lab-field">
-            <span class="lab-label-sm">minWinQ</span>
-            <input
-              type="number"
-              step="1"
-              min="5"
-              max="60"
-              class="lab-input lab-mono"
-              data-action="crispr-draft-input"
-              data-field="minWinQ"
-              value="${escapeHtml(draft.minWinQ)}"
-            />
-          </label>
-          <label class="lab-field">
-            <span class="lab-label-sm">maxLen (bp，留空=参考+27)</span>
-            <input
-              type="number"
-              step="1"
-              min="60"
-              class="lab-input lab-mono"
-              data-action="crispr-draft-input"
-              data-field="maxLen"
-              value="${escapeHtml(draft.maxLen)}"
-              placeholder="自动适配"
-            />
-          </label>
-        </div>
-      </details>
+      ${
+        isCrispresso2
+          ? (() => {
+              const refLenPreview = String(draft.refSeq || '').replace(/\s+/g, '').length;
+              const autoEdge = suggestNanoporeEdgeMaskBp(refLenPreview);
+              const envSt = draft.crispressoEnvStatus;
+              const cmdPreview = buildCrispresso2CommandPreview({
+                fastqPath: isBatch ? '<batch_sample.fastq.gz>' : (sf.fastqFile?.name || '<sample.fastq.gz>'),
+                refSeq: draft.refSeq || '<AMPLICON_SEQ>',
+                sgrna: draft.sgrna || '<SGRNA_20BP>',
+                expectedHdrSeq: draft.expectedHdrSeq,
+                minBpQualityOrN: draft.crispressoMinQ || 20,
+                nProcesses: draft.crispressoNProcesses || 4,
+                outputDir: '<output_dir>'
+              });
+              const installScript = buildCrispresso2WslInstallScript({
+                envName: draft.crispressoEnvName || 'crispresso2'
+              });
+              const macInstallScript = buildCrispresso2MacInstallScript({
+                envName: draft.crispressoEnvName || 'crispresso2'
+              });
+              return `
+                <label class="lab-field" style="margin-top: 10px;">
+                  <span class="lab-label-sm">可选：HDR / 预期 Insert 全长序列（<code>--expected_hdr_amplicon_seq</code>，留空仅测 Indel）</span>
+                  <textarea
+                    rows="2"
+                    class="lab-input lab-mono"
+                    data-action="crispr-draft-input"
+                    data-field="expectedHdrSeq"
+                    placeholder="检查精准 Knock-in / Insert 时，粘贴「WT 侧翼 + 预期插入片段」全长序列"
+                  >${escapeHtml(draft.expectedHdrSeq)}</textarea>
+                </label>
+
+                <div class="lab-inset-box" style="margin-top: 10px;">
+                  <div class="lab-row-between lab-wrap">
+                    <div>
+                      <div class="lab-label-sm">本地 CRISPResso2 环境（Windows WSL2 / macOS Conda）</div>
+                      <div class="lab-text-xs ${envSt?.available ? 'lab-text-sage' : 'lab-text-muted'}" style="margin-top: 2px;">
+                        ${
+                          envSt
+                            ? escapeHtml(`${envSt.available ? '✓ ' : ''}${envSt.version ? `${envSt.version} · ` : ''}${envSt.message}`)
+                            : 'Windows 默认通过 WSL2 Ubuntu 调用，macOS 直接调用本地 Conda 环境（默认 4 核）。'
+                        }
+                      </div>
+                    </div>
+                    <div class="lab-btn-row lab-wrap">
+                      <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="crispr-check-env">检测本地环境</button>
+                      <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="crispr-copy-install-script" data-os="win">复制 Windows WSL2 脚本</button>
+                      <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="crispr-copy-install-script" data-os="mac">复制 macOS 脚本</button>
+                    </div>
+                  </div>
+                  <details style="margin-top: 8px;">
+                    <summary class="lab-text-xs lab-text-sage" style="cursor: pointer; font-weight: 600;">
+                      展开 CRISPResso2 纳米孔参数与 Win/Mac 安装命令预览（默认 Q≥${draft.crispressoMinQ || 20} · 首尾屏蔽 ${draft.crispressoEdgeMaskBp !== '' ? draft.crispressoEdgeMaskBp : `自动 ${autoEdge}`} bp · ${draft.crispressoNProcesses || 4} 核）
+                    </summary>
+                    <div class="lab-grid-4" style="margin-top: 10px;">
+                      <label class="lab-field">
+                        <span class="lab-label-sm">Conda 环境名</span>
+                        <input type="text" class="lab-input lab-mono" data-action="crispr-draft-input" data-field="crispressoEnvName" value="${escapeHtml(draft.crispressoEnvName || 'crispresso2')}" />
+                      </label>
+                      <label class="lab-field">
+                        <span class="lab-label-sm">min_bp_quality_or_N</span>
+                        <input type="number" min="5" max="40" class="lab-input lab-mono" data-action="crispr-draft-input" data-field="crispressoMinQ" value="${escapeHtml(draft.crispressoMinQ || 20)}" />
+                      </label>
+                      <label class="lab-field">
+                        <span class="lab-label-sm">首尾屏蔽 (bp，留空自动)</span>
+                        <input type="number" min="0" max="200" class="lab-input lab-mono" data-action="crispr-draft-input" data-field="crispressoEdgeMaskBp" value="${escapeHtml(draft.crispressoEdgeMaskBp)}" placeholder="建议 ${autoEdge}" />
+                      </label>
+                      <label class="lab-field">
+                        <span class="lab-label-sm">并发核数 (1–16)</span>
+                        <input type="number" min="1" max="16" class="lab-input lab-mono" data-action="crispr-draft-input" data-field="crispressoNProcesses" value="${escapeHtml(draft.crispressoNProcesses || 4)}" />
+                      </label>
+                    </div>
+                    <div class="lab-label-sm" style="margin-top: 10px;">命令预览</div>
+                    <pre class="lab-mono lab-text-xs" style="background: var(--lab-surface-subtle); padding: 8px; border-radius: 6px; overflow-x: auto; margin-top: 4px;">${escapeHtml(cmdPreview)}</pre>
+                    <div class="lab-label-sm" style="margin-top: 10px;">Windows WSL2 + Miniforge + CRISPResso2 安装脚本</div>
+                    <pre class="lab-mono lab-text-xs" style="background: var(--lab-surface-subtle); padding: 8px; border-radius: 6px; overflow-x: auto; margin-top: 4px;">${escapeHtml(installScript)}</pre>
+                    <div class="lab-label-sm" style="margin-top: 10px;">macOS (M 系列 / Intel) + Miniforge + CRISPResso2 安装脚本</div>
+                    <pre class="lab-mono lab-text-xs" style="background: var(--lab-surface-subtle); padding: 8px; border-radius: 6px; overflow-x: auto; margin-top: 4px;">${escapeHtml(macInstallScript)}</pre>
+                  </details>
+                </div>
+              `;
+            })()
+          : `
+            <details style="margin-top: 10px;">
+              <summary class="lab-text-xs lab-text-sage" style="cursor: pointer; font-weight: 600;">
+                展开质控阈值与外显子 / 内含子模式参数（当前：${draft.isCodingExon ? '编码外显子模式' : '内含子/大片段模式'} · ReadQ≥${draft.minReadQ} · WinQ≥${draft.minWinQ}）
+              </summary>
+              <div class="lab-grid-4" style="margin-top: 10px;">
+                <label class="lab-row-inline lab-text-sm" style="align-items: center;">
+                  <input
+                    type="checkbox"
+                    data-action="crispr-draft-flag"
+                    data-field="isCodingExon"
+                    ${draft.isCodingExon ? 'checked' : ''}
+                  />
+                  <span>编码外显子（展示 FS/IF）</span>
+                </label>
+                <label class="lab-field">
+                  <span class="lab-label-sm">minReadQ</span>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="5"
+                    max="60"
+                    class="lab-input lab-mono"
+                    data-action="crispr-draft-input"
+                    data-field="minReadQ"
+                    value="${escapeHtml(draft.minReadQ)}"
+                  />
+                </label>
+                <label class="lab-field">
+                  <span class="lab-label-sm">minWinQ</span>
+                  <input
+                    type="number"
+                    step="1"
+                    min="5"
+                    max="60"
+                    class="lab-input lab-mono"
+                    data-action="crispr-draft-input"
+                    data-field="minWinQ"
+                    value="${escapeHtml(draft.minWinQ)}"
+                  />
+                </label>
+                <label class="lab-field">
+                  <span class="lab-label-sm">maxLen (bp，留空=参考+27)</span>
+                  <input
+                    type="number"
+                    step="1"
+                    min="60"
+                    class="lab-input lab-mono"
+                    data-action="crispr-draft-input"
+                    data-field="maxLen"
+                    value="${escapeHtml(draft.maxLen)}"
+                    placeholder="自动适配"
+                  />
+                </label>
+              </div>
+            </details>
+          `
+      }
 
       <div class="lab-row-between lab-wrap" style="margin-top: 14px;">
         <div class="lab-text-xs lab-text-muted">
           ${draft.running ? escapeHtml(draft.progressText || '正在本地高速解析，请稍候…') : '计算完全离线进行，结果保存于分子实验记录并随云端自动同步。'}
         </div>
-        <button
-          type="button"
-          class="lab-btn lab-btn--primary"
-          data-action="${isBatch ? 'crispr-run-batch' : 'crispr-run-single'}"
-          ${draft.running ? 'disabled' : ''}
-        >
-          ${iconHtml('dna', 'w-4 h-4')} ${draft.running ? '正在分析…' : isBatch ? '开始批量解析并汇总' : '开始单样本离线质控'}
-        </button>
+        <div class="lab-btn-row lab-wrap">
+          ${
+            draft.running && isCrispresso2
+              ? `<button type="button" class="lab-btn lab-btn--danger-soft lab-btn--sm" data-action="crispr-cancel-run">取消任务</button>`
+              : ''
+          }
+          <button
+            type="button"
+            class="lab-btn lab-btn--primary"
+            data-action="${isBatch ? 'crispr-run-batch' : 'crispr-run-single'}"
+            ${draft.running ? 'disabled' : ''}
+          >
+            ${iconHtml('dna', 'w-4 h-4')} ${
+              draft.running
+                ? '正在分析…'
+                : isCrispresso2
+                  ? isBatch
+                    ? '调用 CRISPResso2 批量复核'
+                    : '调用 CRISPResso2 单样本复核'
+                  : isBatch
+                    ? '开始批量解析并汇总'
+                    : '开始单样本离线质控'
+            }
+          </button>
+        </div>
       </div>
     </section>
   `;
@@ -705,6 +1009,7 @@ export function renderCrisprQcView(state, crisprAssays) {
               .join('')}
           </select>
           <span class="lab-badge lab-badge--sage">${current.sgInfo?.strand === '-' ? '反链' : '正链'} · Cut ${current.sgInfo?.cutAfter1Based || ''}|${(current.sgInfo?.cutAfter1Based || 0) + 1}</span>
+          <span class="lab-badge lab-badge--neutral">${current.engine === 'crispresso2' ? 'CRISPResso2 (WSL2)' : '本地 JS 离线'}</span>
         </div>
 
         <div class="lab-btn-row lab-wrap">
@@ -739,9 +1044,13 @@ export function renderCrisprQcView(state, crisprAssays) {
             <span class="lab-text-xs lab-text-muted">通过率 ${Number(qc.passRatePct || 0).toFixed(1)}% · ReadQ≥${current.thresholds?.minReadQ ?? 25} · WinQ≥${current.thresholds?.minWinQ ?? 20}</span>
           </div>
           <div class="lab-dilution-metric is-sage">
-            <span class="lab-label-sm">总编辑效率 (Indel)</span>
-            <span class="lab-dilution-metric-val lab-mono">${Number(m.editingPct || 0).toFixed(2)}%</span>
-            <span class="lab-text-xs lab-text-muted">${m.editedReads || 0} / ${qc.strictQcPassedReads || 0} reads${netEditPct !== null ? ` · 净编辑 ${netEditPct.toFixed(2)}%` : ''}</span>
+            <span class="lab-label-sm">${current.hdrMetrics?.enabled ? 'HDR 精准插入率' : '总编辑效率 (Indel)'}</span>
+            <span class="lab-dilution-metric-val lab-mono">${Number(current.hdrMetrics?.enabled ? current.hdrMetrics.hdrPct : m.editingPct || 0).toFixed(2)}%</span>
+            <span class="lab-text-xs lab-text-muted">${
+              current.hdrMetrics?.enabled
+                ? `${current.hdrMetrics.hdrReads || 0} HDR · ${current.hdrMetrics.nhejReads || 0} NHEJ (${Number(current.hdrMetrics.nhejPct || 0).toFixed(1)}%)`
+                : `${m.editedReads || 0} / ${qc.strictQcPassedReads || 0} reads${netEditPct !== null ? ` · 净编辑 ${netEditPct.toFixed(2)}%` : ''}`
+            }</span>
           </div>
           <div class="lab-dilution-metric">
             <span class="lab-label-sm">${isCodingExon ? '移码 (FS) / 框内 (IF)' : '野生型占比 (WT)'}</span>
@@ -757,9 +1066,17 @@ export function renderCrisprQcView(state, crisprAssays) {
             }</span>
           </div>
           <div class="lab-dilution-metric">
-            <span class="lab-label-sm">内源对照背景噪音</span>
-            <span class="lab-dilution-metric-val lab-mono">${Number(m.controlNoisePct || 0).toFixed(2)}%</span>
-            <span class="lab-text-xs lab-text-muted">${m.controlNoiseReads || 0} reads @ ${(current.windows?.ctrlWs0 || 0) + 1}-${current.windows?.ctrlWe0 || 0} bp</span>
+            <span class="lab-label-sm">${current.engine === 'crispresso2' ? '首尾屏蔽 (Edge Mask)' : '内源对照背景噪音'}</span>
+            <span class="lab-dilution-metric-val lab-mono">${
+              current.engine === 'crispresso2'
+                ? `${current.thresholds?.edgeMaskBp ?? 0} bp`
+                : `${Number(m.controlNoisePct || 0).toFixed(2)}%`
+            }</span>
+            <span class="lab-text-xs lab-text-muted">${
+              current.engine === 'crispresso2'
+                ? `min_bp_quality_or_N=${current.thresholds?.minReadQ ?? 20}`
+                : `${m.controlNoiseReads || 0} reads @ ${(current.windows?.ctrlWs0 || 0) + 1}-${current.windows?.ctrlWe0 || 0} bp`
+            }</span>
           </div>
         </div>
 

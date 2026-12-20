@@ -4,6 +4,9 @@ import { gzipSync } from 'node:zlib';
 
 import {
   analyzeCrisprSample,
+  buildCrispresso2CommandPreview,
+  buildCrispresso2MacInstallScript,
+  buildCrispresso2WslInstallScript,
   computeAnalysisWindows,
   computeNetEditing,
   decompressBgzf,
@@ -13,10 +16,14 @@ import {
   formatReferenceFasta,
   formatTopAllelesCsv,
   matchFlatBatchFiles,
+  parseCrispresso2AllelesTable,
+  parseCrispresso2QuantificationTable,
+  parseCrispresso2ResultToAssayPayload,
   parseFastqText,
   renderBatchSummarySvg,
   renderCrisprReportSvg,
   revcomp,
+  suggestNanoporeEdgeMaskBp,
   summarizeBatchResults
 } from '../src/index.js';
 import { validateAssay } from '../../shared/src/schemas.js';
@@ -385,4 +392,97 @@ test('matchFlatBatchFiles matches flat-directory BAM + FASTQ + .1.seq/.fastq.gz 
   assert.equal(batchCsv.charCodeAt(0), 0xfeff);
   assert.ok(batchCsv.includes('Net_Editing_Pct'));
   assert.ok(batchCsv.includes('45.50'));
+});
+
+test('CRISPResso2 TSV parser handles NHEJ and HDR modes, renders SVG, and generates WSL2 script', () => {
+  const ds = makeSyntheticDataset();
+
+  const quantNhej = [
+    'Amplicon\tUnmodified%\tModified%\tReads_in_input\tReads_aligned_all_amplicons\tReads_aligned\tUnmodified\tModified\tDiscarded',
+    'Reference\t20.0\t80.0\t1200\t1000\t1000\t200\t800\t200'
+  ].join('\n');
+
+  const allelesNhej = [
+    'Aligned_Sequence\tReference_Sequence\tReference_Name\tRead_Status\tn_deleted\tn_inserted\tn_mutated\t#Reads\t%Reads\tUnmodified',
+    'ACGTACGTAC-TACGT\tACGTACGTACGTACGT\tReference\tMODIFIED\t1\t0\t0\t500\t50.0\tFalse',
+    'ACGTAC---CGTACGT\tACGTACGTACGTACGT\tReference\tMODIFIED\t3\t0\t0\t300\t30.0\tFalse',
+    'ACGTACGTACGTACGT\tACGTACGTACGTACGT\tReference\tUNMODIFIED\t0\t0\t0\t200\t20.0\tTrue'
+  ].join('\n');
+
+  const qN = parseCrispresso2QuantificationTable(quantNhej);
+  assert.equal(qN.hasHdrRow, false);
+  assert.equal(qN.alignedReads, 1000);
+  assert.equal(qN.unmodifiedReads, 200);
+  assert.equal(qN.modifiedReads, 800);
+
+  const aN = parseCrispresso2AllelesTable(allelesNhej);
+  assert.equal(aN.frameshiftReads, 500);
+  assert.equal(aN.inFrameReads, 300);
+  assert.equal(aN.wtReads, 200);
+  assert.equal(aN.topAlleles[0].class, 'FS');
+
+  const nhejPayload = parseCrispresso2ResultToAssayPayload({
+    sampleName: 'NHEJ-01',
+    refSeq: ds.synthRef,
+    sgrna: ds.sgrna20,
+    quantTsv: quantNhej,
+    allelesTsv: allelesNhej,
+    isCodingExon: true,
+    minReadQ: 20,
+    edgeMaskBp: 20
+  });
+  assert.equal(nhejPayload.engine, 'crispresso2');
+  assert.equal(nhejPayload.editingMetrics.editingPct, 80);
+  assert.equal(nhejPayload.editingMetrics.frameshiftPct, 50);
+  assert.equal(nhejPayload.editingMetrics.inFramePct, 30);
+  assert.equal(nhejPayload.editingMetrics.wtPct, 20);
+  const svgOut = renderCrisprReportSvg(nhejPayload);
+  assert.ok(svgOut.includes('NHEJ-01'));
+  assert.ok(svgOut.includes('<svg'));
+
+  const quantHdr = [
+    'Amplicon\tUnmodified%\tModified%\tReads_in_input\tReads_aligned_all_amplicons\tReads_aligned\tUnmodified\tModified\tDiscarded',
+    'Reference\t10.0\t50.0\t1200\t1000\t600\t100\t500\t200',
+    'HDR\t0.0\t40.0\t1200\t1000\t400\t0\t400\t200'
+  ].join('\n');
+  const hdrPayload = parseCrispresso2ResultToAssayPayload({
+    sampleName: 'KI-01',
+    refSeq: ds.synthRef,
+    sgrna: ds.sgrna20,
+    expectedHdrSeq: ds.synthRef + 'GAATTC',
+    quantTsv: quantHdr,
+    allelesTsv: '',
+    minReadQ: 20
+  });
+  assert.equal(hdrPayload.hdrMetrics.enabled, true);
+  assert.equal(hdrPayload.hdrMetrics.hdrReads, 400);
+  assert.equal(hdrPayload.hdrMetrics.hdrPct, 40);
+  assert.equal(hdrPayload.hdrMetrics.nhejReads, 500);
+  assert.equal(hdrPayload.hdrMetrics.nhejPct, 50);
+  assert.match(hdrPayload.calledGenotypeSummary, /HDR 40\.0%/);
+
+  assert.equal(suggestNanoporeEdgeMaskBp(650), 100);
+  assert.equal(suggestNanoporeEdgeMaskBp(350), 40);
+  assert.equal(suggestNanoporeEdgeMaskBp(220), 20);
+  assert.equal(suggestNanoporeEdgeMaskBp(120), 0);
+
+  const cmd = buildCrispresso2CommandPreview({
+    fastqPath: 'sample.fastq.gz',
+    refSeq: ds.synthRef,
+    sgrna: ds.sgrna20,
+    expectedHdrSeq: ds.synthRef + 'GAATTC',
+    minBpQualityOrN: 20,
+    nProcesses: 4
+  });
+  assert.ok(cmd.includes('--min_bp_quality_or_N 20'));
+  assert.ok(cmd.includes('--expected_hdr_amplicon_seq'));
+
+  const script = buildCrispresso2WslInstallScript({ envName: 'crispresso2' });
+  assert.ok(script.includes('wsl --install -d Ubuntu'));
+  assert.ok(script.includes('crispresso2'));
+
+  const macScript = buildCrispresso2MacInstallScript({ envName: 'crispresso2' });
+  assert.ok(macScript.includes('Miniforge3-MacOSX-'));
+  assert.ok(macScript.includes('CONDA_SUBDIR=osx-64'));
+  assert.ok(macScript.includes('CRISPResso --version'));
 });

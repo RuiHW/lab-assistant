@@ -6,9 +6,11 @@ use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
@@ -28,6 +30,8 @@ const ALLOWED_COLLECTIONS: [&str; 9] = [
 struct AppState {
     data_dir: Arc<Mutex<PathBuf>>,
     config_file: PathBuf,
+    crispresso_cancel: Arc<AtomicBool>,
+    crispresso_child: Arc<Mutex<Option<Child>>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -486,6 +490,402 @@ async fn run_google_oauth_loopback(
     .map_err(|e| e.to_string())?
 }
 
+#[derive(Serialize)]
+struct Crispresso2EnvStatus {
+    available: bool,
+    mode: String,
+    version: String,
+    message: String,
+}
+
+#[derive(Deserialize)]
+struct Crispresso2SampleInput {
+    #[serde(rename = "sampleName")]
+    sample_name: String,
+    #[serde(rename = "fastqFileName")]
+    fastq_file_name: String,
+    #[serde(rename = "fastqBase64")]
+    fastq_base64: String,
+    #[serde(rename = "refSeq")]
+    ref_seq: String,
+    sgrna: String,
+    #[serde(rename = "expectedHdrSeq", default)]
+    expected_hdr_seq: String,
+}
+
+#[derive(Deserialize)]
+struct Crispresso2BatchRequest {
+    #[serde(default)]
+    distro: String,
+    #[serde(rename = "envName", default)]
+    env_name: String,
+    #[serde(rename = "minBpQualityOrN", default)]
+    min_bp_quality_or_n: u32,
+    #[serde(rename = "edgeMaskBp", default)]
+    edge_mask_bp: u32,
+    #[serde(rename = "nProcesses", default)]
+    n_processes: u32,
+    samples: Vec<Crispresso2SampleInput>,
+}
+
+#[derive(Serialize)]
+struct Crispresso2SampleOutput {
+    #[serde(rename = "sampleName")]
+    sample_name: String,
+    #[serde(rename = "quantTsv")]
+    quant_tsv: String,
+    #[serde(rename = "allelesTsv")]
+    alleles_tsv: String,
+    #[serde(rename = "outputDir")]
+    output_dir: String,
+}
+
+fn sanitize_env_token(raw: &str, fallback: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return fallback.to_string();
+    }
+    let clean: String = trimmed
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-' || *c == '.')
+        .collect();
+    if clean.is_empty() {
+        fallback.to_string()
+    } else {
+        clean
+    }
+}
+
+fn validate_dna_seq(raw: &str, label: &str) -> Result<String, String> {
+    let clean: String = raw
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
+    if clean.is_empty() || !clean.chars().all(|c| matches!(c, 'A' | 'C' | 'G' | 'T' | 'N')) {
+        return Err(format!("{label} 仅支持 A/C/G/T/N 碱基字符"));
+    }
+    Ok(clean)
+}
+
+fn win_path_to_wsl(path: &Path) -> String {
+    let s = path.to_string_lossy().replace('\\', "/");
+    let bytes = s.as_bytes();
+    if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'/' {
+        let drive = (bytes[0] as char).to_ascii_lowercase();
+        return format!("/mnt/{drive}{}", &s[2..]);
+    }
+    s
+}
+
+fn build_crispresso_command(
+    distro: &str,
+    env_name: &str,
+    args: &[String],
+) -> (Command, String) {
+    let safe_env = sanitize_env_token(env_name, "crispresso2");
+    if cfg!(target_os = "windows") {
+        let mut cmd = Command::new("wsl.exe");
+        if !distro.trim().is_empty() {
+            cmd.arg("-d").arg(sanitize_env_token(distro, "Ubuntu"));
+        }
+        cmd.arg("--").arg("conda").arg("run").arg("--no-capture-output").arg("-n").arg(&safe_env).arg("CRISPResso");
+        for a in args {
+            cmd.arg(a);
+        }
+        (cmd, "wsl2".to_string())
+    } else {
+        let mut cmd = Command::new("conda");
+        cmd.arg("run").arg("--no-capture-output").arg("-n").arg(&safe_env).arg("CRISPResso");
+        for a in args {
+            cmd.arg(a);
+        }
+        (cmd, "native-conda".to_string())
+    }
+}
+
+fn find_crispresso_output_files(out_dir: &Path) -> (String, String, String) {
+    let mut run_dir = out_dir.to_path_buf();
+    if let Ok(entries) = fs::read_dir(out_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir()
+                && p.file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|n| n.starts_with("CRISPResso_on_"))
+                    .unwrap_or(false)
+            {
+                run_dir = p;
+                break;
+            }
+        }
+    }
+
+    let quant_path = run_dir.join("CRISPResso_quantification_of_editing_frequency.txt");
+    let quant_tsv = fs::read_to_string(&quant_path).unwrap_or_default();
+
+    let mut alleles_tsv = String::new();
+    if let Ok(entries) = fs::read_dir(&run_dir) {
+        let mut candidates: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.is_file()
+                    && p.file_name()
+                        .and_then(|n| n.to_str())
+                        .map(|n| n.starts_with("Alleles_frequency_table") && n.ends_with(".txt"))
+                        .unwrap_or(false)
+            })
+            .collect();
+        // Prefer table around sgRNA if present
+        candidates.sort_by_key(|p| {
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if name.contains("around_sgRNA") { 0 } else { 1 }
+        });
+        if let Some(first) = candidates.first() {
+            alleles_tsv = fs::read_to_string(first).unwrap_or_default();
+        }
+    }
+
+    (quant_tsv, alleles_tsv, run_dir.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+async fn check_crispresso2_env(
+    distro: Option<String>,
+    env_name: Option<String>,
+) -> Result<Crispresso2EnvStatus, String> {
+    let distro_val = distro.unwrap_or_default();
+    let env_val = env_name.unwrap_or_else(|| "crispresso2".to_string());
+    tauri::async_runtime::spawn_blocking(move || -> Crispresso2EnvStatus {
+        let args = vec!["--version".to_string()];
+        let (mut cmd, mode) = build_crispresso_command(&distro_val, &env_val, &args);
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        match cmd.output() {
+            Ok(out) if out.status.success() => {
+                let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                let ver = if !stdout.is_empty() { stdout } else { stderr };
+                Crispresso2EnvStatus {
+                    available: true,
+                    mode,
+                    version: ver.lines().last().unwrap_or("CRISPResso2").to_string(),
+                    message: "CRISPResso2 环境就绪，可直接运行权威复核".to_string(),
+                }
+            }
+            Ok(out) => {
+                let err_txt = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                Crispresso2EnvStatus {
+                    available: false,
+                    mode,
+                    version: String::new(),
+                    message: if err_txt.is_empty() {
+                        "未检测到指定的 Conda 环境或 CRISPResso2，请先复制并运行一键安装脚本".to_string()
+                    } else {
+                        format!("检测未通过: {}", err_txt.lines().next().unwrap_or(&err_txt))
+                    },
+                }
+            }
+            Err(e) => Crispresso2EnvStatus {
+                available: false,
+                mode,
+                version: String::new(),
+                message: format!("无法调用 WSL2 / Conda: {e}"),
+            },
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn cancel_crispresso2_run(state: tauri::State<'_, AppState>) -> Result<bool, String> {
+    state.crispresso_cancel.store(true, Ordering::SeqCst);
+    if let Ok(mut guard) = state.crispresso_child.lock() {
+        if let Some(child) = guard.as_mut() {
+            let _ = child.kill();
+        }
+        *guard = None;
+    }
+    Ok(true)
+}
+
+#[tauri::command]
+async fn run_crispresso2_batch(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    request: Crispresso2BatchRequest,
+) -> Result<Vec<Crispresso2SampleOutput>, String> {
+    if request.samples.is_empty() {
+        return Err("没有可运行的样本".to_string());
+    }
+    let base_dir = read_data_dir(&state)?;
+    let cancel_flag = Arc::clone(&state.crispresso_cancel);
+    let child_slot = Arc::clone(&state.crispresso_child);
+    cancel_flag.store(false, Ordering::SeqCst);
+
+    tauri::async_runtime::spawn_blocking(move || -> Result<Vec<Crispresso2SampleOutput>, String> {
+        let run_ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let run_root = base_dir.join("crispresso2-runs").join(format!("run-{run_ts}"));
+        let input_dir = run_root.join("input");
+        let output_root = run_root.join("output");
+        fs::create_dir_all(&input_dir).map_err(|e| e.to_string())?;
+        fs::create_dir_all(&output_root).map_err(|e| e.to_string())?;
+
+        let min_q = if request.min_bp_quality_or_n > 0 { request.min_bp_quality_or_n } else { 20 };
+        let n_proc = request.n_processes.clamp(1, 16);
+        let edge_mask = request.edge_mask_bp;
+        let total = request.samples.len();
+        let mut results = Vec::with_capacity(total);
+
+        for (idx, sample) in request.samples.iter().enumerate() {
+            if cancel_flag.load(Ordering::SeqCst) {
+                return Err("已取消 CRISPResso2 批量任务".to_string());
+            }
+            let safe_name = sanitize_env_token(&sample.sample_name, &format!("sample-{}", idx + 1));
+            let safe_fname = sanitize_env_token(&sample.fastq_file_name, &format!("{safe_name}.fastq"));
+            let fq_path = input_dir.join(&safe_fname);
+            let fq_bytes = B64
+                .decode(sample.fastq_base64.as_bytes())
+                .map_err(|e| format!("解码样本 {safe_name} FASTQ 失败: {e}"))?;
+            atomic_write_bytes(&fq_path, &fq_bytes)?;
+
+            let ref_clean = validate_dna_seq(&sample.ref_seq, "参考扩增子序列")?;
+            let sg_clean = validate_dna_seq(&sample.sgrna, "sgRNA 序列")?;
+            let hdr_clean = if sample.expected_hdr_seq.trim().is_empty() {
+                String::new()
+            } else {
+                validate_dna_seq(&sample.expected_hdr_seq, "HDR 预期序列")?
+            };
+
+            let sample_out_dir = output_root.join(&safe_name);
+            fs::create_dir_all(&sample_out_dir).map_err(|e| e.to_string())?;
+
+            let fq_arg = if cfg!(target_os = "windows") {
+                win_path_to_wsl(&fq_path)
+            } else {
+                fq_path.to_string_lossy().to_string()
+            };
+            let out_arg = if cfg!(target_os = "windows") {
+                win_path_to_wsl(&sample_out_dir)
+            } else {
+                sample_out_dir.to_string_lossy().to_string()
+            };
+
+            let mut args = vec![
+                "--fastq_r1".to_string(),
+                fq_arg,
+                "--amplicon_seq".to_string(),
+                ref_clean,
+                "--guide_seq".to_string(),
+                sg_clean,
+                "--min_bp_quality_or_N".to_string(),
+                min_q.to_string(),
+                "--exclude_bp_from_left".to_string(),
+                edge_mask.to_string(),
+                "--exclude_bp_from_right".to_string(),
+                edge_mask.to_string(),
+                "--n_processes".to_string(),
+                n_proc.to_string(),
+                "--output_folder".to_string(),
+                out_arg,
+                "--name".to_string(),
+                safe_name.clone(),
+            ];
+            if !hdr_clean.is_empty() {
+                args.push("--expected_hdr_amplicon_seq".to_string());
+                args.push(hdr_clean);
+            }
+
+            let _ = app.emit(
+                "crispresso2-progress",
+                serde_json::json!({
+                    "current": idx + 1,
+                    "total": total,
+                    "sampleName": sample.sample_name,
+                    "message": format!("正在调用 CRISPResso2 分析第 {} / {} 个样本：{}", idx + 1, total, sample.sample_name)
+                }),
+            );
+
+            let (mut cmd, _mode) = build_crispresso_command(&request.distro, &request.env_name, &args);
+            cmd.stdout(Stdio::null()).stderr(Stdio::piped());
+            let child = cmd
+                .spawn()
+                .map_err(|e| format!("启动 CRISPResso2 失败: {e}"))?;
+            if let Ok(mut guard) = child_slot.lock() {
+                *guard = Some(child);
+            }
+
+            let output_status = loop {
+                if cancel_flag.load(Ordering::SeqCst) {
+                    if let Ok(mut guard) = child_slot.lock() {
+                        if let Some(c) = guard.as_mut() {
+                            let _ = c.kill();
+                        }
+                        *guard = None;
+                    }
+                    return Err("已取消 CRISPResso2 批量任务".to_string());
+                }
+                let maybe_done = {
+                    let mut guard = child_slot.lock().map_err(|_| "内部进程锁失败".to_string())?;
+                    if let Some(c) = guard.as_mut() {
+                        c.try_wait().map_err(|e| e.to_string())?
+                    } else {
+                        return Err("CRISPResso2 进程已被终止".to_string());
+                    }
+                };
+                if let Some(status) = maybe_done {
+                    let mut stderr_txt = String::new();
+                    if let Ok(mut guard) = child_slot.lock() {
+                        if let Some(mut c) = guard.take() {
+                            if let Some(mut err_pipe) = c.stderr.take() {
+                                let _ = err_pipe.read_to_string(&mut stderr_txt);
+                            }
+                        }
+                    }
+                    break (status, stderr_txt);
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            };
+
+            if !output_status.0.success() {
+                let tail = output_status
+                    .1
+                    .lines()
+                    .rev()
+                    .take(5)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect::<Vec<_>>()
+                    .join(" | ");
+                return Err(format!("样本 {} 运行 CRISPResso2 失败: {}", sample.sample_name, tail));
+            }
+
+            let (quant_tsv, alleles_tsv, final_dir) = find_crispresso_output_files(&sample_out_dir);
+            if quant_tsv.trim().is_empty() {
+                return Err(format!(
+                    "样本 {} 运行结束，但未在输出目录找到量化表",
+                    sample.sample_name
+                ));
+            }
+            results.push(Crispresso2SampleOutput {
+                sample_name: sample.sample_name.clone(),
+                quant_tsv,
+                alleles_tsv,
+                output_dir: final_dir,
+            });
+        }
+
+        Ok(results)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -513,6 +913,8 @@ pub fn run() {
             app.manage(AppState {
                 data_dir: Arc::new(Mutex::new(initial_data_dir)),
                 config_file,
+                crispresso_cancel: Arc::new(AtomicBool::new(false)),
+                crispresso_child: Arc::new(Mutex::new(None)),
             });
             Ok(())
         })
@@ -531,6 +933,9 @@ pub fn run() {
             fs_list_media,
             send_desktop_notification,
             run_google_oauth_loopback,
+            check_crispresso2_env,
+            run_crispresso2_batch,
+            cancel_crispresso2_run,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
