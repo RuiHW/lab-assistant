@@ -319,6 +319,23 @@ async function resolveImageBytes(storage, imagePath, imageBase64) {
   throw new Error(`未找到胶图文件: ${rawPath}`);
 }
 
+async function saveValidatedEntity(
+  storage,
+  { toolName, collection, label, validator, payload, summary, afterSummary }
+) {
+  storage.assertWritable(toolName);
+  const check = validator(payload);
+  if (!check.ok) {
+    throw new Error(`${label} 数据校验失败: ${check.errors.join('; ')}`);
+  }
+  const data = check.data;
+  return storage.putWithAudit(collection, data, {
+    toolName,
+    summary: typeof summary === 'function' ? summary(data) : summary,
+    afterSummary: typeof afterSummary === 'function' ? afterSummary(data) : afterSummary
+  });
+}
+
 export function createToolExecutor(storage) {
   return async function executeTool(name, args = {}) {
     switch (name) {
@@ -450,17 +467,16 @@ export function createToolExecutor(storage) {
         return { count: matches.length, matches };
       }
 
-      case 'upsert_cohort': {
-        const res = validateCohort(args.cohort);
-        if (!res.ok) {
-          throw new Error(`Cohort 数据校验失败: ${res.errors.join('; ')}`);
-        }
-        return storage.putWithAudit('cohorts', res.data, {
+      case 'upsert_cohort':
+        return saveValidatedEntity(storage, {
           toolName: 'upsert_cohort',
-          summary: args.summary || `写入或更新动物批次 ${res.data.cohortId}`,
-          afterSummary: `${res.data.cages.length} 笼, ${res.data.animals.length} 只动物`
+          collection: 'cohorts',
+          label: 'Cohort',
+          validator: validateCohort,
+          payload: args.cohort,
+          summary: (d) => args.summary || `写入或更新动物批次 ${d.cohortId}`,
+          afterSummary: (d) => `${d.cages.length} 笼, ${d.animals.length} 只动物`
         });
-      }
 
       case 'log_animal_measurements': {
         storage.assertWritable('log_animal_measurements');
@@ -574,17 +590,16 @@ export function createToolExecutor(storage) {
         };
       }
 
-      case 'create_assay': {
-        const res = validateAssay(args.assay);
-        if (!res.ok) {
-          throw new Error(`Assay 数据校验失败: ${res.errors.join('; ')}`);
-        }
-        return storage.putWithAudit('assays', res.data, {
+      case 'create_assay':
+        return saveValidatedEntity(storage, {
           toolName: 'create_assay',
-          summary: args.summary || `创建或更新分子实验 ${res.data.assayId} (${res.data.type})`,
-          afterSummary: res.data.name
+          collection: 'assays',
+          label: 'Assay',
+          validator: validateAssay,
+          payload: args.assay,
+          summary: (d) => args.summary || `创建或更新分子实验 ${d.assayId} (${d.type})`,
+          afterSummary: (d) => d.name
         });
-      }
 
       case 'apply_sop_template': {
         storage.assertWritable('apply_sop_template');
@@ -596,69 +611,63 @@ export function createToolExecutor(storage) {
           linkedCohortId: args.linkedCohortId || null,
           linkedCageIds: args.linkedCageIds || []
         });
-        const check = validateSchedule(sched);
-        if (!check.ok) throw new Error(`日程校验失败: ${check.errors.join('; ')}`);
-        return storage.putWithAudit('schedules', check.data, {
+        return saveValidatedEntity(storage, {
           toolName: 'apply_sop_template',
-          summary: `套用模板 ${tpl.name} 生成排期 ${check.data.scheduleId}`,
-          afterSummary: `${check.data.steps.length} 个带日期步骤`
+          collection: 'schedules',
+          label: '日程',
+          validator: validateSchedule,
+          payload: sched,
+          summary: (d) => `套用模板 ${tpl.name} 生成排期 ${d.scheduleId}`,
+          afterSummary: (d) => `${d.steps.length} 个带日期步骤`
         });
       }
 
       case 'rollback_audit_log':
         return storage.rollbackAuditLog(args.logId);
 
-      case 'save_dilution': {
-        storage.assertWritable('save_dilution');
-        const check = validateDilution(args.dilution);
-        if (!check.ok) {
-          throw new Error(`Dilution 数据校验失败: ${check.errors.join('; ')}`);
-        }
-        return storage.putWithAudit('dilutions', check.data, {
+      case 'save_dilution':
+        return saveValidatedEntity(storage, {
           toolName: 'save_dilution',
-          summary: args.summary || `保存稀释记录 ${check.data.title}`,
-          afterSummary: `${check.data.items.length} 条 → ${check.data.targetConc} ${check.data.targetUnit}`
+          collection: 'dilutions',
+          label: 'Dilution',
+          validator: validateDilution,
+          payload: args.dilution,
+          summary: (d) => args.summary || `保存稀释记录 ${d.title}`,
+          afterSummary: (d) => `${d.items.length} 条 → ${d.targetConc} ${d.targetUnit}`
         });
-      }
 
-      case 'save_reagent': {
-        storage.assertWritable('save_reagent');
-        const check = validateReagent(args.reagent);
-        if (!check.ok) {
-          throw new Error(`Reagent 数据校验失败: ${check.errors.join('; ')}`);
-        }
-        return storage.putWithAudit('reagents', check.data, {
+      case 'save_reagent':
+        return saveValidatedEntity(storage, {
           toolName: 'save_reagent',
-          summary: args.summary || `保存抗体/试剂 ${check.data.name}`,
-          afterSummary: `${check.data.category} · ${check.data.storageZone} · ${check.data.stockStatus}`
+          collection: 'reagents',
+          label: 'Reagent',
+          validator: validateReagent,
+          payload: args.reagent,
+          summary: (d) => args.summary || `保存抗体/试剂 ${d.name}`,
+          afterSummary: (d) => `${d.category} · ${d.storageZone} · ${d.stockStatus}`
         });
-      }
 
-      case 'save_breeding': {
-        storage.assertWritable('save_breeding');
-        const check = validateBreeding(args.breeding);
-        if (!check.ok) {
-          throw new Error(`Breeding 数据校验失败: ${check.errors.join('; ')}`);
-        }
-        return storage.putWithAudit('breedings', check.data, {
+      case 'save_breeding':
+        return saveValidatedEntity(storage, {
           toolName: 'save_breeding',
-          summary: args.summary || `保存繁育配笼 ${check.data.name}`,
-          afterSummary: `${check.data.status} · ${check.data.litters.length} 胎`
+          collection: 'breedings',
+          label: 'Breeding',
+          validator: validateBreeding,
+          payload: args.breeding,
+          summary: (d) => args.summary || `保存繁育配笼 ${d.name}`,
+          afterSummary: (d) => `${d.status} · ${d.litters.length} 胎`
         });
-      }
 
-      case 'save_project': {
-        storage.assertWritable('save_project');
-        const check = validateProject(args.project);
-        if (!check.ok) {
-          throw new Error(`Project 数据校验失败: ${check.errors.join('; ')}`);
-        }
-        return storage.putWithAudit('projects', check.data, {
+      case 'save_project':
+        return saveValidatedEntity(storage, {
           toolName: 'save_project',
-          summary: args.summary || `保存课题 ${check.data.name}`,
-          afterSummary: `${check.data.status} · ${check.data.entries.length} 条记录`
+          collection: 'projects',
+          label: 'Project',
+          validator: validateProject,
+          payload: args.project,
+          summary: (d) => args.summary || `保存课题 ${d.name}`,
+          afterSummary: (d) => `${d.status} · ${d.entries.length} 条记录`
         });
-      }
 
       case 'gelnote_list_marker_profiles':
         return {

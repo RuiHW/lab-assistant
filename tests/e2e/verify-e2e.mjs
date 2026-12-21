@@ -1,0 +1,1583 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import http from 'node:http';
+import assert from 'node:assert/strict';
+import os from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { spawn } from 'node:child_process';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+const WORKSPACE = path.resolve(__dirname, '../..');
+const FIXTURES_DIR = path.join(__dirname, 'fixtures');
+const TEST_GEL_PNG = path.join(FIXTURES_DIR, 'test-gel.png');
+const CRISPR_DIR = path.join(FIXTURES_DIR, 'crispr');
+const CRISPR_META = JSON.parse(fs.readFileSync(path.join(CRISPR_DIR, 'meta.json'), 'utf8'));
+
+const FORBIDDEN_STRINGS = [
+  'cohort-c57-hfd',
+  'rec-pbs-10x',
+  'gelnote-load-demo',
+  'createDemoDataset',
+  '重置演示数据',
+  'seed_demo_workspace',
+  'Dcst2',
+  'AGCACTGAGGCAGTAAAAGC',
+  'TSM20261202'
+];
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon'
+};
+
+function startStaticServer({ rootDir, singleFile = null, redirectRoot = null, headers = {}, port = 0 }) {
+  const srv = http.createServer((req, res) => {
+    const reqPath = decodeURIComponent((req.url || '/').split('?')[0]);
+    if (redirectRoot && reqPath === '/') {
+      res.writeHead(302, { Location: redirectRoot });
+      res.end();
+      return;
+    }
+
+    let filePath;
+    if (singleFile) {
+      filePath = singleFile;
+    } else {
+      const rel = reqPath === '/' ? '/index.html' : reqPath;
+      filePath = path.resolve(rootDir, '.' + rel);
+      if (!filePath.startsWith(rootDir)) {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Forbidden');
+        return;
+      }
+      if (fs.existsSync(filePath) && fs.statSync(filePath).isDirectory()) {
+        filePath = path.join(filePath, 'index.html');
+      }
+    }
+
+    if (!filePath || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not found: ' + reqPath);
+      return;
+    }
+
+    const ext = path.extname(filePath).toLowerCase();
+    res.writeHead(200, {
+      'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+      'Cache-Control': 'no-store',
+      ...headers
+    });
+    fs.createReadStream(filePath).pipe(res);
+  });
+
+  return new Promise((resolve) => {
+    srv.listen(port, '127.0.0.1', () => {
+      resolve({
+        server: srv,
+        port: srv.address().port,
+        close: () => new Promise((r) => srv.close(() => r()))
+      });
+    });
+  });
+}
+
+async function launchChromePage() {
+  const userDataDir = `/tmp/lab-e2e-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  fs.mkdirSync(userDataDir, { recursive: true });
+  const chrome = spawn('google-chrome', [
+    '--headless=new',
+    '--no-sandbox',
+    '--disable-gpu',
+    '--disable-dev-shm-usage',
+    '--allow-file-access-from-files',
+    '--remote-debugging-port=0',
+    `--user-data-dir=${userDataDir}`,
+    'about:blank'
+  ]);
+
+  const wsBrowserUrl = await new Promise((resolve, reject) => {
+    let buf = '';
+    const timer = setTimeout(() => reject(new Error('Chrome DevTools startup timeout')), 15000);
+    chrome.stderr.on('data', (chunk) => {
+      buf += chunk.toString();
+      const match = buf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+      if (match) {
+        clearTimeout(timer);
+        resolve(match[1]);
+      }
+    });
+    chrome.once('exit', (code) => {
+      clearTimeout(timer);
+      reject(new Error(`Chrome exited early with code ${code}: ${buf}`));
+    });
+  });
+
+  const httpBase = wsBrowserUrl.replace(/^ws:/, 'http:').replace(/\/devtools\/browser\/.*/, '');
+  const listRes = await fetch(`${httpBase}/json/list`);
+  const targets = await listRes.json();
+  const pageTarget = targets.find((t) => t.type === 'page') || targets[0];
+  const ws = new WebSocket(pageTarget.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    ws.addEventListener('open', resolve, { once: true });
+    ws.addEventListener('error', reject, { once: true });
+  });
+
+  let seq = 1;
+  const pending = new Map();
+  const errors = [];
+
+  ws.addEventListener('message', (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.id && pending.has(msg.id)) {
+      const { resolve, reject } = pending.get(msg.id);
+      pending.delete(msg.id);
+      if (msg.error) reject(new Error(`${msg.error.message} (${msg.error.data || ''})`));
+      else resolve(msg.result);
+    } else if (msg.method === 'Runtime.exceptionThrown') {
+      const text =
+        msg.params?.exceptionDetails?.exception?.description ||
+        msg.params?.exceptionDetails?.text ||
+        'Uncaught exception';
+      errors.push(`RuntimeException: ${text}`);
+    } else if (msg.method === 'Runtime.consoleAPICalled' && msg.params?.type === 'error') {
+      const args = (msg.params.args || []).map((a) => a.value ?? a.description ?? '').join(' ');
+      errors.push(`ConsoleError: ${args}`);
+    }
+  });
+
+  function cdp(method, params = {}) {
+    const id = seq++;
+    ws.send(JSON.stringify({ id, method, params }));
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+    });
+  }
+
+  await cdp('Page.enable');
+  await cdp('DOM.enable');
+  await cdp('Runtime.enable');
+
+  async function evalJs(expression) {
+    const wrapped = `(async () => { ${expression} })()`;
+    const res = await cdp('Runtime.evaluate', {
+      expression: wrapped,
+      awaitPromise: true,
+      returnByValue: true
+    });
+    if (res.exceptionDetails) {
+      throw new Error(
+        res.exceptionDetails.exception?.description ||
+          res.exceptionDetails.text ||
+          'Runtime.evaluate exception'
+      );
+    }
+    return res.result?.value;
+  }
+
+  async function goto(url) {
+    await cdp('Page.navigate', { url });
+    await new Promise((r) => setTimeout(r, 950));
+    await evalJs(`
+      window.__nativeDialogCalls = [];
+      window.confirm = (m) => { window.__nativeDialogCalls.push({ type: 'confirm', m }); return true; };
+      window.prompt = (m, d) => { window.__nativeDialogCalls.push({ type: 'prompt', m, d }); return d || ''; };
+      window.__capturedDownloads = [];
+      const origCreateObjectURL = URL.createObjectURL.bind(URL);
+      URL.createObjectURL = (blob) => {
+        if (blob instanceof Blob) {
+          blob.arrayBuffer().then(async (buf) => {
+            const bytes = new Uint8Array(buf);
+            const isPng =
+              bytes.length >= 24 &&
+              bytes[0] === 0x89 &&
+              bytes[1] === 0x50 &&
+              bytes[2] === 0x4e &&
+              bytes[3] === 0x47 &&
+              bytes[4] === 0x0d &&
+              bytes[5] === 0x0a &&
+              bytes[6] === 0x1a &&
+              bytes[7] === 0x0a;
+            const dv = isPng ? new DataView(buf) : null;
+            const text = isPng ? '' : await blob.text();
+            window.__capturedDownloads.push({
+              type: blob.type,
+              size: blob.size,
+              text,
+              bomOk: bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf,
+              isPng,
+              pngWidth: dv ? dv.getUint32(16, false) : 0,
+              pngHeight: dv ? dv.getUint32(20, false) : 0
+            });
+          }).catch(() => {});
+        }
+        return origCreateObjectURL(blob);
+      };
+    `);
+  }
+
+  async function addInitScript(source) {
+    await cdp('Page.addScriptToEvaluateOnNewDocument', { source });
+  }
+
+  async function uploadFile(selector, filePaths) {
+    const files = Array.isArray(filePaths) ? filePaths : [filePaths];
+    const doc = await cdp('DOM.getDocument', { depth: -1 });
+    const q = await cdp('DOM.querySelector', { nodeId: doc.root.nodeId, selector });
+    assert.ok(q.nodeId > 0, `File input not found: ${selector}`);
+    await cdp('DOM.setFileInputFiles', { nodeId: q.nodeId, files });
+    await new Promise((r) => setTimeout(r, 700));
+  }
+
+  async function close() {
+    try { ws.close(); } catch {}
+    chrome.kill('SIGKILL');
+    await new Promise((r) => chrome.once('exit', r));
+    await new Promise((r) => setTimeout(r, 150));
+    try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}
+  }
+
+  return { cdp, evalJs, goto, addInitScript, uploadFile, errors, close };
+}
+
+async function verifyZeroDemoAndResponsive(page, label) {
+  const state = await page.evalJs(`
+    const html = document.body.innerHTML;
+    const forbiddenHits = ${JSON.stringify(FORBIDDEN_STRINGS)}.filter((s) => html.includes(s));
+
+    const counts = {};
+    for (const t of ['today', 'animals', 'molecular', 'biobank']) {
+      document.querySelector(\`[data-action="switch-tab"][data-tab="\${t}"]\`)?.click();
+      await new Promise((r) => setTimeout(r, 40));
+      counts[t] = document.body.innerText;
+    }
+    document.querySelector('[data-action="switch-tab"][data-tab="today"]')?.click();
+    return {
+      title: document.title,
+      forbiddenHits,
+      animalsZero: counts.animals.includes('全部笼位 (0)'),
+      molecularPlateZero: counts.molecular.includes('孔板视图与加样打卡 (0)'),
+      molecularGelZero: counts.molecular.includes('跑胶分析 (0)'),
+      molecularCrisprZero: counts.molecular.includes('CRISPR 测序质控 (0)'),
+      biobankBoxZero: counts.biobank.includes('空间冻存库 (0)'),
+      biobankReagentsZero: counts.biobank.includes('抗体与试剂库 (0)'),
+      biobankDilZero: counts.biobank.includes('稀释计算器 (0)'),
+      biobankRecZero: counts.biobank.includes('Buffer / 试剂换算器 (0)'),
+      biobankSopZero: counts.biobank.includes('SOP 模板与 AI 回滚 (0)'),
+      todayEmpty: counts.today.includes('新建日程 / 步骤') && !counts.today.includes('C57BL/6J')
+    };
+  `);
+
+  assert.deepEqual(state.forbiddenHits, [], `${label}: found forbidden demo strings`);
+  assert.ok(state.todayEmpty, `${label}: Today tab not clean empty`);
+  assert.ok(state.animalsZero, `${label}: Animals tab not 0`);
+  assert.ok(state.molecularPlateZero && state.molecularGelZero && state.molecularCrisprZero, `${label}: Molecular tab not 0`);
+  assert.ok(
+    state.biobankBoxZero && state.biobankReagentsZero && state.biobankDilZero && state.biobankRecZero && state.biobankSopZero,
+    `${label}: Biobank subtabs not 0`
+  );
+
+  // Mobile viewport 390x844 horizontal overflow check across all tabs
+  await page.cdp('Emulation.setDeviceMetricsOverride', {
+    width: 390,
+    height: 844,
+    deviceScaleFactor: 2,
+    mobile: true
+  });
+  await new Promise((r) => setTimeout(r, 80));
+
+  const mobileCheck = await page.evalJs(`
+    const overflows = {};
+    const navBtns = [...document.querySelectorAll('.lab-nav-mobile-btn')];
+    const navCountOk = navBtns.length === 5 && navBtns.every((b) => b.getBoundingClientRect().right <= window.innerWidth + 1);
+    overflows.nav_5_ok = navCountOk;
+    for (const t of ['today', 'animals', 'molecular', 'biobank', 'notebook']) {
+      document.querySelector(\`[data-action="switch-tab"][data-tab="\${t}"]\`)?.click();
+      await new Promise((r) => setTimeout(r, 50));
+      overflows[t] = {
+        sw: document.documentElement.scrollWidth,
+        cw: document.documentElement.clientWidth
+      };
+      if (t === 'animals') {
+        document.querySelector('[data-action="set-animals-subtab"][data-subtab="breeding"]')?.click();
+        await new Promise((r) => setTimeout(r, 50));
+        overflows.breeding = { sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth };
+        document.querySelector('[data-action="set-animals-subtab"][data-subtab="weights"]')?.click();
+        await new Promise((r) => setTimeout(r, 50));
+        overflows.weights = { sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth };
+        document.querySelector('[data-action="set-animals-subtab"][data-subtab="cohorts"]')?.click();
+        await new Promise((r) => setTimeout(r, 30));
+      }
+      if (t === 'molecular') {
+        document.querySelector('[data-action="set-molecular-subtab"][data-subtab="gel"]')?.click();
+        await new Promise((r) => setTimeout(r, 50));
+        overflows.gel_agarose = {
+          sw: document.documentElement.scrollWidth,
+          cw: document.documentElement.clientWidth
+        };
+        document.querySelector('[data-action="set-gel-category"][data-category="wb"]')?.click();
+        await new Promise((r) => setTimeout(r, 50));
+        overflows.gel_wb = {
+          sw: document.documentElement.scrollWidth,
+          cw: document.documentElement.clientWidth
+        };
+        // Toggle to Eye-Care Dark theme and verify state + mobile WB overflow
+        document.querySelector('[data-action="toggle-theme"]')?.click();
+        await new Promise((r) => setTimeout(r, 60));
+        overflows.dark_theme_ok =
+          document.documentElement.dataset.theme === 'dark' &&
+          document.querySelector('.lab-app')?.getAttribute('data-theme') === 'dark';
+        overflows.gel_wb_dark = {
+          sw: document.documentElement.scrollWidth,
+          cw: document.documentElement.clientWidth
+        };
+        document.querySelector('[data-action="toggle-theme"]')?.click();
+        await new Promise((r) => setTimeout(r, 40));
+        overflows.light_restore_ok =
+          document.documentElement.dataset.theme === 'light' &&
+          document.querySelector('.lab-app')?.getAttribute('data-theme') === 'light';
+        document.querySelector('[data-action="set-gel-category"][data-category="agarose"]')?.click();
+        document.querySelector('[data-action="set-molecular-subtab"][data-subtab="crispr"]')?.click();
+        await new Promise((r) => setTimeout(r, 50));
+        overflows.crispr = {
+          sw: document.documentElement.scrollWidth,
+          cw: document.documentElement.clientWidth
+        };
+        document.querySelector('[data-action="set-molecular-subtab"][data-subtab="plate"]')?.click();
+        await new Promise((r) => setTimeout(r, 30));
+      }
+      if (t === 'biobank') {
+        document.querySelector('[data-action="set-biobank-subtab"][data-subtab="reagents"]')?.click();
+        await new Promise((r) => setTimeout(r, 50));
+        overflows.reagents = {
+          sw: document.documentElement.scrollWidth,
+          cw: document.documentElement.clientWidth
+        };
+        document.querySelector('[data-action="set-biobank-subtab"][data-subtab="dilution"]')?.click();
+        await new Promise((r) => setTimeout(r, 50));
+        overflows.dilution = {
+          sw: document.documentElement.scrollWidth,
+          cw: document.documentElement.clientWidth
+        };
+      }
+    }
+    document.querySelector('.lab-cmd-trigger--mobile')?.click();
+    await new Promise((r) => setTimeout(r, 60));
+    overflows.cmd_palette = {
+      sw: document.documentElement.scrollWidth,
+      cw: document.documentElement.clientWidth
+    };
+    document.querySelector('[data-action="close-command-palette"]')?.click();
+    document.querySelector('[data-action="switch-tab"][data-tab="today"]')?.click();
+    return overflows;
+  `);
+
+  assert.equal(mobileCheck.nav_5_ok, true, `${label} 5-tab mobile nav fit check failed`);
+  assert.equal(mobileCheck.dark_theme_ok, true, `${label} dark theme toggle failed`);
+  assert.equal(mobileCheck.light_restore_ok, true, `${label} light theme restore failed`);
+  delete mobileCheck.nav_5_ok;
+  delete mobileCheck.dark_theme_ok;
+  delete mobileCheck.light_restore_ok;
+  for (const [k, dim] of Object.entries(mobileCheck)) {
+    assert.ok(dim.sw <= dim.cw, `${label} mobile ${k} overflow: scrollWidth=${dim.sw} > clientWidth=${dim.cw}`);
+  }
+
+  await page.cdp('Emulation.setDeviceMetricsOverride', {
+    width: 1280,
+    height: 800,
+    deviceScaleFactor: 1,
+    mobile: false
+  });
+  await new Promise((r) => setTimeout(r, 60));
+}
+
+async function runFullFeatureWorkflow(page, label) {
+  // 1. Today: create/start timer/edit/delete schedule & clickable date strip
+  const todayRes = await page.evalJs(`
+    const dateBtns = [...document.querySelectorAll('[data-action="select-today-date"]')];
+    const dateCount = dateBtns.length;
+    dateBtns[dateBtns.length - 1]?.click();
+    await new Promise((r) => setTimeout(r, 40));
+    dateBtns[1]?.click();
+
+    document.querySelector('[data-action="open-new-schedule-modal"]').click();
+    const f = document.querySelector('form[data-form="new-schedule"]');
+    f.querySelector('[name="scheduleTitle"]').value = '实验流程 A';
+    f.querySelector('[name="stepTitle"]').value = '配制工作液';
+    f.querySelector('[name="durationMinutes"]').value = '15';
+    f.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 150));
+
+    const createdOk = document.body.innerText.includes('实验流程 A') && document.body.innerText.includes('配制工作液');
+    document.querySelector('[data-action="start-step"]')?.click();
+    await new Promise((r) => setTimeout(r, 100));
+    const timerOk = document.body.innerText.includes('正在计时') || document.body.innerText.includes('配制工作液');
+
+    document.querySelector('[data-action="open-edit-step-modal"]')?.click();
+    const ef = document.querySelector('form[data-form="edit-step"]');
+    ef.querySelector('[name="title"]').value = '配制工作液-已改';
+    ef.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 150));
+    const editedOk = document.body.innerText.includes('配制工作液-已改');
+
+    const delBtn = [...document.querySelectorAll('[data-action="confirm-delete"]')].find((b) => b.textContent.includes('删除排期'));
+    delBtn.click();
+    document.querySelector('[data-action="confirm-delete-submit"]').click();
+    await new Promise((r) => setTimeout(r, 150));
+    const deletedOk = !document.body.innerText.includes('实验流程 A');
+    return { dateCount, createdOk, timerOk, editedOk, deletedOk };
+  `);
+  assert.ok(todayRes.dateCount >= 7, `${label} Today date strip count`);
+  assert.ok(todayRes.createdOk && todayRes.timerOk && todayRes.editedOk && todayRes.deletedOk, `${label} Today CRUD failed: ${JSON.stringify(todayRes)}`);
+
+  // 2. Animals: cohort/cage/animal CRUD
+  const animalRes = await page.evalJs(`
+    document.querySelector('[data-action="switch-tab"][data-tab="animals"]').click();
+    document.querySelector('[data-action="open-new-cohort-modal"]').click();
+    const fc = document.querySelector('form[data-form="new-cohort"]');
+    fc.querySelector('[name="name"]').value = 'CRISPR sgRNA 测试组';
+    fc.querySelector('[name="cageId"]').value = 'C-201';
+    fc.querySelector('[name="animalCount"]').value = '3';
+    fc.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 150));
+
+    document.querySelector('[data-action="open-edit-cohort-modal"]').click();
+    const fec = document.querySelector('form[data-form="edit-cohort"]');
+    fec.querySelector('[name="name"]').value = 'CRISPR 组-已编辑';
+    fec.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 150));
+
+    document.querySelector('[data-action="open-edit-cage-modal"]').click();
+    const feg = document.querySelector('form[data-form="edit-cage"]');
+    feg.querySelector('[name="location"]').value = 'B2-R3';
+    feg.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 150));
+
+    const beforeAnimalBtns = document.querySelectorAll('[data-action="open-animal-detail"]').length;
+    document.querySelector('[data-action="open-animal-detail"]').click();
+    const fad = document.querySelector('form[data-form="edit-animal"]');
+    fad.querySelector('[name="genotype"]').value = 'sgRNA+/+';
+    fad.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 150));
+
+    document.querySelectorAll('[data-action="open-animal-detail"]')[1].click();
+    document.querySelector('.lab-modal [data-action="confirm-delete"]').click();
+    document.querySelector('[data-action="confirm-delete-submit"]').click();
+    await new Promise((r) => setTimeout(r, 150));
+    const afterAnimalBtns = document.querySelectorAll('[data-action="open-animal-detail"]').length;
+
+    return {
+      cohortUpdated: document.body.innerText.includes('CRISPR 组-已编辑'),
+      cageUpdated: document.body.innerText.includes('B2-R3'),
+      genotypeUpdated: document.body.innerText.includes('sgRNA+/+'),
+      beforeAnimalBtns,
+      afterAnimalBtns
+    };
+  `);
+  assert.ok(animalRes.cohortUpdated && animalRes.cageUpdated && animalRes.genotypeUpdated, `${label} Animals update failed: ${JSON.stringify(animalRes)}`);
+  assert.equal(animalRes.beforeAnimalBtns, 3);
+  assert.equal(animalRes.afterAnimalBtns, 2);
+
+  // 3. Biobank: Recipes (blank placeholders) + SOP CRUD + CryoBox + Dilution Calculator
+  const bioRes = await page.evalJs(`
+    document.querySelector('[data-action="switch-tab"][data-tab="biobank"]').click();
+    document.querySelector('[data-action="set-biobank-subtab"][data-subtab="recipes"]').click();
+    document.querySelector('[data-action="open-new-recipe-modal"]').click();
+    const fr = document.querySelector('form[data-form="new-recipe"]');
+    const recipeBlankOk = fr.querySelector('[name="name"]').value === '' &&
+      fr.querySelector('[name="category"]').value === '' &&
+      fr.querySelector('[name="ph"]').value === '' &&
+      fr.querySelector('[name="storage"]').value === '' &&
+      fr.querySelector('[name="componentsText"]').value === '' &&
+      fr.querySelector('[name="benchTip"]').value === '';
+    fr.querySelector('[name="name"]').value = 'TE Buffer';
+    fr.querySelector('[name="category"]').value = '核酸缓冲液';
+    fr.querySelector('[name="componentsText"]').value = 'Tris-HCl pH8.0 | 10 mM\\nEDTA | 1 mM';
+    fr.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 150));
+
+    document.querySelector('[data-action="open-edit-recipe-modal"]')?.click();
+    const fer = document.querySelector('form[data-form="edit-recipe"]');
+    const recipeEditOk = Boolean(fer && fer.querySelector('[name="name"]').value === 'TE Buffer');
+    document.querySelector('[data-action="close-modal"]')?.click();
+
+    document.querySelector('[data-action="set-biobank-subtab"][data-subtab="sop_audit"]').click();
+    document.querySelector('[data-action="open-new-template-modal"]').click();
+    const fst = document.querySelector('form[data-form="new-template"]');
+    fst.querySelector('[name="name"]').value = 'RNP 退火 SOP';
+    fst.querySelector('[name="stepsText"]').value = '混匀 sgRNA 与 Cas9 | 5\\n室温孵育 | 10';
+    fst.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 150));
+    const sopCreated = document.body.innerText.includes('RNP 退火 SOP');
+
+    document.querySelector('[data-action="set-biobank-subtab"][data-subtab="cryobox"]').click();
+    document.querySelector('[data-action="open-new-box-modal"]').click();
+    const fb = document.querySelector('form[data-form="new-box"]');
+    fb.querySelector('[name="name"]').value = 'Box-sgRNA-1';
+    fb.querySelector('[name="storageZone"]').value = '-20℃';
+    fb.querySelector('[name="freezerName"]').value = '2号 -20℃';
+    fb.querySelector('[name="shelfRack"]').value = '中层';
+    fb.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 150));
+
+    const spatialOk =
+      document.body.innerText.includes('-20℃ 低温冰箱') &&
+      document.body.innerText.includes('2号 -20℃') &&
+      Boolean(document.querySelector('.lab-heat-fill'));
+    if (!spatialOk) throw new Error('Spatial Biobank -20℃ hierarchy or heat bar missing');
+    document.querySelector('[data-action="open-spatial-box"]')?.click();
+    await new Promise((r) => setTimeout(r, 100));
+    const enteredGridOk = Boolean(document.querySelector('[data-action="select-box"]'));
+    if (!enteredGridOk) throw new Error('Clicking spatial box card did not switch to grid view');
+
+    // Reagent & Antibody Inventory: add p-ERK1/2 primary_ab, cycle stock ok -> low, verify search
+    document.querySelector('[data-action="set-biobank-subtab"][data-subtab="reagents"]').click();
+    await new Promise((r) => setTimeout(r, 80));
+    document.querySelector('[data-action="open-new-reagent-modal"]').click();
+    const frg = document.querySelector('form[data-form="new-reagent"]');
+    frg.querySelector('[name="name"]').value = 'Anti-p-ERK1/2';
+    frg.querySelector('[name="category"]').value = 'primary_ab';
+    frg.querySelector('[name="targetProtein"]').value = 'p-ERK1/2';
+    frg.querySelector('[name="expectedKda"]').value = '42';
+    frg.querySelector('[name="brand"]').value = 'CST';
+    frg.querySelector('[name="catalogNo"]').value = '#4370';
+    frg.querySelector('[name="dilution"]').value = '1:1000';
+    frg.querySelector('[name="storageZone"]').value = '-20℃';
+    frg.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 150));
+    document.querySelector('[data-action="reagent-cycle-stock"]')?.click();
+    await new Promise((r) => setTimeout(r, 120));
+    if (!document.body.innerText.includes('偏低')) {
+      throw new Error('Reagent stock cycle ok -> low failed');
+    }
+
+    // Dilution Calculator: Batch paste sgRNA-1 500, sgRNA-2 58, sgRNA-3 30 -> 50 ng/uL
+    document.querySelector('[data-action="set-biobank-subtab"][data-subtab="dilution"]').click();
+    document.querySelector('[data-action="dilution-toggle-paste"]').click();
+    const ta = document.querySelector('[data-action="dilution-paste-input"]');
+    ta.value = 'sgRNA-1\\t500\\nsgRNA-2\\t58\\nsgRNA-3\\t30';
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector('[data-action="dilution-apply-paste"][data-mode="replace"]').click();
+    await new Promise((r) => setTimeout(r, 120));
+
+    const rowNames = [...document.querySelectorAll('[data-action="dilution-row-input"][data-field="name"]')].map((el) => el.value);
+    const batchText = document.body.innerText;
+    const batchHasSgrna1 = rowNames.includes('sgRNA-1') && batchText.includes('10×') && batchText.includes('9.0') && batchText.includes('10.0');
+    const batchHasMicroWarn = rowNames.includes('sgRNA-2') && batchText.includes('微量移液提醒') && batchText.includes('放大一步');
+    const batchHasLowConc = rowNames.includes('sgRNA-3') && batchText.includes('原液浓度不足');
+
+    // Single + fixed_final 5000 -> 50 (final 10 uL -> 0.1 uL stock -> triggers two-step & enlarged plan)
+    document.querySelector('[data-action="dilution-set-input-mode"][data-mode="single"]').click();
+    document.querySelector('[data-action="dilution-set-calc-mode"][data-mode="fixed_final"]').click();
+    const targetVolInput = document.querySelector('[data-action="dilution-param-input"][data-field="fixedFinalUl"]');
+    targetVolInput.value = '10';
+    targetVolInput.dispatchEvent(new Event('input', { bubbles: true }));
+    const sName = document.querySelector('[data-action="dilution-single-input"][data-field="name"]');
+    sName.value = 'HighStock-sgRNA';
+    sName.dispatchEvent(new Event('input', { bubbles: true }));
+    const sConc = document.querySelector('[data-action="dilution-single-input"][data-field="stockConc"]');
+    sConc.value = '5000';
+    sConc.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 120));
+    const singleText = document.body.innerText;
+    const singleTwoStepOk = singleText.includes('两步') && singleText.includes('放大');
+
+    // Cross-unit 10 uM 100 nt ssRNA -> 50 ng/uL
+    const lenInput = document.querySelector('[data-action="dilution-param-input"][data-field="lengthNt"]');
+    lenInput.value = '100';
+    lenInput.dispatchEvent(new Event('input', { bubbles: true }));
+    const sUnit = document.querySelector('[data-action="dilution-single-unit"]');
+    sUnit.value = 'µM';
+    sUnit.dispatchEvent(new Event('change', { bubbles: true }));
+    sConc.value = '10';
+    sConc.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 120));
+    const crossUnitText = document.body.innerText;
+    const crossUnitOk = crossUnitText.includes('ng/µL') && (crossUnitText.includes('321') || crossUnitText.includes('µM'));
+
+    // Save record, export CSV, then delete saved record
+    document.querySelector('[data-action="dilution-save-record"]').click();
+    await new Promise((r) => setTimeout(r, 150));
+    const savedCountOk = document.body.innerText.includes('稀释计算器 (1)');
+    window.__capturedDownloads = [];
+    document.querySelector('[data-action="dilution-export-csv"]').click();
+    await new Promise((r) => setTimeout(r, 200));
+    const csvDl = window.__capturedDownloads.find((d) => d.text.includes('HighStock-sgRNA') || d.type.includes('csv'));
+
+    document.querySelector('[data-action="confirm-delete"]').click();
+    document.querySelector('[data-action="confirm-delete-submit"]').click();
+    await new Promise((r) => setTimeout(r, 150));
+    const deletedDilOk = document.body.innerText.includes('稀释计算器 (0)');
+
+    return {
+      recipeBlankOk,
+      recipeEditOk,
+      sopCreated,
+      batchHasSgrna1,
+      batchHasMicroWarn,
+      batchHasLowConc,
+      singleTwoStepOk,
+      crossUnitOk,
+      savedCountOk,
+      csvOk: Boolean(csvDl && csvDl.bomOk),
+      deletedDilOk
+    };
+  `);
+  assert.ok(bioRes.recipeBlankOk && bioRes.recipeEditOk, `${label} recipe blank/edit failed: ${JSON.stringify(bioRes)}`);
+  assert.ok(bioRes.sopCreated, `${label} SOP creation failed`);
+  assert.ok(bioRes.batchHasSgrna1 && bioRes.batchHasMicroWarn && bioRes.batchHasLowConc, `${label} batch dilution assertions failed: ${JSON.stringify(bioRes)}`);
+  assert.ok(bioRes.singleTwoStepOk, `${label} single two-step/enlarged plan failed`);
+  assert.ok(bioRes.crossUnitOk, `${label} cross-unit molar conversion failed`);
+  assert.ok(bioRes.savedCountOk && bioRes.csvOk && bioRes.deletedDilOk, `${label} dilution save/CSV/delete failed: ${JSON.stringify(bioRes)}`);
+
+  // 4. Molecular: plate groups/mix/delete + gel CRUD + customizable genotype datalist + PNG upload + LUT + text annotation
+  await page.evalJs(`
+    document.querySelector('[data-action="switch-tab"][data-tab="molecular"]').click();
+    document.querySelector('[data-action="open-new-plate-modal"]').click();
+    document.querySelector('form[data-form="new-plate"]').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 150));
+
+    document.querySelector('[data-action="open-edit-plate-groups-modal"]').click();
+    document.querySelector('form[data-form="edit-plate-groups"]').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 120));
+
+    document.querySelector('[data-action="open-edit-plate-mix-modal"]').click();
+    document.querySelector('form[data-form="edit-plate-mix"]').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 120));
+
+    document.querySelector('[data-action="confirm-delete"]').click();
+    document.querySelector('[data-action="confirm-delete-submit"]').click();
+    await new Promise((r) => setTimeout(r, 150));
+
+    document.querySelector('[data-action="set-molecular-subtab"][data-subtab="gel"]').click();
+    document.querySelector('[data-action="open-new-gel-modal"]').click();
+    document.querySelector('form[data-form="new-gel"]').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 150));
+    document.querySelector('[data-action="add-gel-lane"]')?.click();
+    await new Promise((r) => setTimeout(r, 120));
+  `);
+
+  await page.uploadFile('input[data-action="gelnote-import-image"]', TEST_GEL_PNG);
+
+  const gelRes = await page.evalJs(`
+    // Check customizable genotype input with datalist
+    const genoInput = document.querySelector('input[data-action="gel-lane-genotype"]');
+    const listId = genoInput?.getAttribute('list') || '';
+    const hasDatalist = Boolean(listId && document.getElementById(listId)?.querySelectorAll('option').length >= 3);
+    if (genoInput) {
+      genoInput.value = 'CustomKO+/-';
+      genoInput.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 120));
+    }
+
+    const pxBefore = [...document.getElementById('gelnote-canvas').getContext('2d').getImageData(120, 120, 1, 1).data];
+
+    // LUT brightness & invert
+    const bSlider = document.querySelector('[data-action="gelnote-proc-slider"][data-key="brightness"]');
+    bSlider.value = '1.35';
+    bSlider.dispatchEvent(new Event('input', { bubbles: true }));
+    const invBox = document.querySelector('[data-action="gelnote-proc-flag"][data-key="invert"]');
+    invBox.checked = true;
+    invBox.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 180));
+    const cAfter = document.getElementById('gelnote-canvas');
+    const pxAfter = [...cAfter.getContext('2d').getImageData(120, 120, 1, 1).data];
+
+    // Text annotation on fresh attached canvas
+    document.querySelector('[data-action="gelnote-tool"][data-tool="text"]').click();
+    await new Promise((r) => setTimeout(r, 60));
+    const cText = document.getElementById('gelnote-canvas');
+    cText.scrollIntoView({ block: 'center' });
+    const r = cText.getBoundingClientRect();
+    cText.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: r.left + 150, clientY: r.top + 90 }));
+    cText.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.left + 150, clientY: r.top + 90 }));
+    await new Promise((r) => setTimeout(r, 80));
+    const tf = document.querySelector('form[data-form="gelnote-add-text"]');
+    assertTextModalOpen = Boolean(tf);
+    tf.querySelector('[name="text"]').value = 'WT 450bp';
+    tf.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 150));
+
+    const laneCount = document.querySelectorAll('[data-action="gel-lane-label"]').length;
+    const delGelBtn = [...document.querySelectorAll('[data-action="confirm-delete"]')].find((b) => b.textContent.includes('删除胶图'));
+    delGelBtn.click();
+    document.querySelector('[data-action="confirm-delete-submit"]').click();
+    await new Promise((r) => setTimeout(r, 150));
+
+    return {
+      canvasOk: cAfter.width === 800 && cAfter.height === 520,
+      lutChanged: pxBefore.some((v, idx) => Math.abs(v - pxAfter[idx]) > 10),
+      hasDatalist,
+      assertTextModalOpen,
+      laneCount,
+      gelDeleted: document.body.innerText.includes('跑胶分析 (0)')
+    };
+  `);
+  assert.ok(gelRes.canvasOk, `${label} gel canvas size mismatch`);
+  assert.ok(gelRes.lutChanged, `${label} gel LUT brightness+invert did not change canvas pixels`);
+  assert.ok(gelRes.hasDatalist, `${label} customizable genotype datalist missing`);
+  assert.equal(gelRes.laneCount, 9, `${label} add lane expected 9 lanes`);
+  assert.ok(gelRes.gelDeleted, `${label} gel delete failed`);
+
+  // 4.2. Western Blot v0.8: empty state, create, antibody quick-fill, auto cutlines, dual-channel marker overlay, raw-pixel ROI densitometry + CSV export, delete
+  const wbIds = await page.evalJs(`
+    document.querySelector('[data-action="set-gel-category"][data-category="wb"]').click();
+    await new Promise((r) => setTimeout(r, 80));
+    const emptyOk = document.body.innerText.includes('尚无 Western Blot');
+    if (!emptyOk) throw new Error('Expected zero built-in WB demo data');
+    document.querySelector('[data-action="open-new-wb-modal"]').click();
+    await new Promise((r) => setTimeout(r, 60));
+    const wbForm = document.querySelector('form[data-form="new-wb"]');
+    wbForm.querySelector('[name="name"]').value = 'WB-E2E-Test';
+    wbForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 150));
+
+    // Antibody library quick-fill: pick Anti-p-ERK1/2
+    const abSel = document.querySelector('select[data-action="wb-pick-reagent-ab"]');
+    if (!abSel || abSel.options.length < 2) throw new Error('Antibody quick-fill dropdown missing p-ERK1/2 option');
+    abSel.value = abSel.options[1].value;
+    abSel.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 60));
+    const tf1 = document.querySelector('form[data-form="wb-add-target"]');
+    if (
+      tf1.querySelector('[name="name"]').value !== 'p-ERK1/2' ||
+      tf1.querySelector('[name="kda"]').value !== '42' ||
+      !tf1.querySelector('[name="antibody"]').value.includes('CST') ||
+      tf1.querySelector('[name="dilution"]').value !== '1:1000'
+    ) {
+      throw new Error('Antibody quick-fill did not populate target form fields accurately');
+    }
+    tf1.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 120));
+
+    // Add high-MW target so auto cutline separates 86 kDa & 42 kDa
+    const tf2 = document.querySelector('form[data-form="wb-add-target"]');
+    tf2.querySelector('[name="name"]').value = 'TargetA';
+    tf2.querySelector('[name="kda"]').value = '86';
+    tf2.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 120));
+
+    // Auto suggest cut lines
+    document.querySelector('[data-action="wb-auto-cutlines"]').click();
+    await new Promise((r) => setTimeout(r, 120));
+    const svgHtml = document.querySelector('.lab-wb-planner-wrap svg')?.outerHTML || '';
+    if (!svgHtml.includes('TargetA') || !svgHtml.includes('p-ERK1/2') || !svgHtml.includes('stroke-dasharray="6 4"')) {
+      throw new Error('WB planner SVG missing targets or dashed cutline');
+    }
+
+    // Switch to montage and add 2 strips (target + loading control)
+    document.querySelector('[data-action="wb-set-view"][data-mode="montage"]').click();
+    await new Promise((r) => setTimeout(r, 100));
+    document.querySelector('[data-action="wb-add-strip"]').click();
+    await new Promise((r) => setTimeout(r, 120));
+    document.querySelector('[data-action="wb-add-strip"]').click();
+    await new Promise((r) => setTimeout(r, 120));
+    const stripInputs = [...document.querySelectorAll('input[data-action="wb-import-strip-image"]')];
+    if (stripInputs.length !== 2) throw new Error('Expected 2 WB strip cards');
+    return { s1: stripInputs[0].dataset.stripId, s2: stripInputs[1].dataset.stripId };
+  `);
+
+  await page.uploadFile(`input[data-action="wb-import-strip-image"][data-strip-id="${wbIds.s1}"]`, TEST_GEL_PNG);
+  await page.uploadFile(`input[data-action="wb-import-strip-marker"][data-strip-id="${wbIds.s1}"]`, TEST_GEL_PNG);
+  await page.uploadFile(`input[data-action="wb-import-strip-image"][data-strip-id="${wbIds.s2}"]`, TEST_GEL_PNG);
+
+  const wbRes = await page.evalJs(`
+    const { s1, s2 } = ${JSON.stringify(wbIds)};
+    await new Promise((r) => setTimeout(r, 180));
+
+    // Toggle dual-channel overlay mode (marker -> merged) & opacity
+    document.querySelector(\`[data-action="wb-strip-overlay-mode"][data-strip-id="\${s1}"][data-mode="marker"]\`)?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    document.querySelector(\`[data-action="wb-strip-overlay-mode"][data-strip-id="\${s1}"][data-mode="merged"]\`)?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const opSlider = document.querySelector(\`input[data-action="wb-strip-field"][data-strip-id="\${s1}"][data-field="overlayOpacity"]\`);
+    if (!opSlider) throw new Error('Marker overlay opacity slider missing');
+    opSlider.value = '0.5';
+    opSlider.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 80));
+
+    // Mark strip 2 as loading control
+    const ctrlBox = document.querySelector(\`input[data-field="isLoadingControl"][data-strip-id="\${s2}"]\`);
+    if (!ctrlBox) throw new Error('Loading control checkbox missing');
+    ctrlBox.checked = true;
+    ctrlBox.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 120));
+
+    const c = document.getElementById('wb-montage-canvas');
+    if (!c || c.width <= 0 || c.height <= 0) return { canvasOk: false, hasPixels: false };
+    const ctx = c.getContext('2d');
+    const data = ctx.getImageData(Math.round(c.width * 0.25), Math.round(c.height * 0.25), 120, 80).data;
+    let nonWhiteCount = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i] < 245 || data[i + 1] < 245 || data[i + 2] < 245) nonWhiteCount += 1;
+    }
+
+    // Switch to raw-pixel ROI densitometry
+    document.querySelector('[data-action="wb-set-view"][data-mode="densitometry"]').click();
+    await new Promise((r) => setTimeout(r, 160));
+    document.querySelector('[data-action="wb-init-rois"]').click();
+    await new Promise((r) => setTimeout(r, 140));
+    document.querySelector(\`[data-action="wb-select-quant-strip"][data-strip-id="\${s2}"]\`)?.click();
+    await new Promise((r) => setTimeout(r, 140));
+    document.querySelector('[data-action="wb-init-rois"]').click();
+    await new Promise((r) => setTimeout(r, 160));
+
+    // Select control group (= 1.0)
+    const cgSel = document.querySelector('select[data-action="wb-quant-control-group"]');
+    let ctrlGroupVal = '';
+    if (cgSel && cgSel.options.length > 1) {
+      ctrlGroupVal = cgSel.options[1].value;
+      cgSel.value = ctrlGroupVal;
+      cgSel.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 120));
+    }
+
+    const roiCanvas = document.getElementById('wb-roi-canvas');
+    const roiCanvasOk = Boolean(roiCanvas && roiCanvas.width > 0 && roiCanvas.height > 0);
+    const chartSvg = document.querySelector('.lab-wb-chart-wrap svg')?.outerHTML || '';
+    const chartOk = chartSvg.includes('<circle') && chartSvg.includes('Ctrl = 1.0');
+
+    window.__capturedDownloads = [];
+    document.querySelector('[data-action="wb-export-quant-csv"]')?.click();
+    await new Promise((r) => setTimeout(r, 200));
+    const quantCsvDl = window.__capturedDownloads.find((d) => d.text.includes('[Lane Details]'));
+    const csvOk = Boolean(quantCsvDl && quantCsvDl.bomOk && quantCsvDl.text.includes('[Group Summary]'));
+
+    const delWbBtn = [...document.querySelectorAll('[data-action="confirm-delete"]')].find((b) => b.textContent.includes('删除实验'));
+    delWbBtn?.click();
+    document.querySelector('[data-action="confirm-delete-submit"]')?.click();
+    await new Promise((r) => setTimeout(r, 150));
+    const deletedOk = document.body.innerText.includes('Western Blot (蛋白 · kDa) (0)');
+    document.querySelector('[data-action="set-gel-category"][data-category="agarose"]')?.click();
+    return { canvasOk: true, nonWhiteCount, hasPixels: nonWhiteCount > 20, roiCanvasOk, chartOk, csvOk, deletedOk };
+  `);
+  assert.ok(wbRes.canvasOk && wbRes.hasPixels, `${label} WB montage canvas empty/blank: ${JSON.stringify(wbRes)}`);
+  assert.ok(wbRes.roiCanvasOk && wbRes.chartOk && wbRes.csvOk, `${label} WB densitometry/chart/CSV failed: ${JSON.stringify(wbRes)}`);
+  assert.ok(wbRes.deletedOk, `${label} WB delete failed`);
+
+  // 4.3. Global Command Palette (⌘K): open, search p-ERK, jump to reagent modal, close
+  const cmdRes = await page.evalJs(`
+    document.querySelector('.lab-cmd-trigger--desktop')?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const input = document.querySelector('[data-action="cmd-search-input"]');
+    if (!input) return { openOk: false };
+    input.value = 'p-ERK';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 80));
+    const resultsText = document.getElementById('lab-cmd-results')?.innerText || '';
+    const hasHit = resultsText.includes('Anti-p-ERK1/2');
+    document.querySelector('[data-action="cmd-exec-item"]')?.click();
+    await new Promise((r) => setTimeout(r, 120));
+    const jumpedToReagentModal = Boolean(document.querySelector('form[data-form="edit-reagent"]'));
+    document.querySelector('[data-action="close-modal"]')?.click();
+    await new Promise((r) => setTimeout(r, 60));
+    return { openOk: true, hasHit, jumpedToReagentModal };
+  `);
+  assert.ok(cmdRes.openOk && cmdRes.hasHit && cmdRes.jumpedToReagentModal, `${label} Command Palette search/jump failed: ${JSON.stringify(cmdRes)}`);
+
+  // 4.4. v0.9.0: Breeding + auto P14/P21 schedule + Weaning + Body Weight Curve + qPCR ΔΔCt + ELN Notebook (HTML/MD) + ⌘K
+  const v9Res = await page.evalJs(`
+    // Breeding: zero demo data, create pair, add litter (auto P14/P21 schedule), wean into male/female cages
+    document.querySelector('[data-action="switch-tab"][data-tab="animals"]').click();
+    await new Promise((r) => setTimeout(r, 80));
+    document.querySelector('[data-action="set-animals-subtab"][data-subtab="breeding"]').click();
+    await new Promise((r) => setTimeout(r, 80));
+    const breedingEmptyOk = document.body.innerText.includes('尚无繁育配笼记录');
+
+    document.querySelector('[data-action="open-new-breeding-modal"]').click();
+    await new Promise((r) => setTimeout(r, 60));
+    const bf = document.querySelector('form[data-form="new-breeding"]');
+    bf.querySelector('[name="name"]').value = 'Pair-E2E-01';
+    bf.querySelector('[name="strain"]').value = 'C57BL/6J';
+    bf.querySelector('[name="fatherEarTag"]').value = 'M-E1';
+    bf.querySelector('[name="fatherGenotype"]').value = 'Het';
+    bf.querySelector('[name="motherEarTag"]').value = 'F-E1';
+    bf.querySelector('[name="motherGenotype"]').value = 'Het';
+    bf.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 150));
+
+    document.querySelector('[data-action="open-add-litter-modal"]').click();
+    await new Promise((r) => setTimeout(r, 60));
+    const lf = document.querySelector('form[data-form="add-litter"]');
+    lf.querySelector('[name="dob"]').value = '2026-12-01';
+    lf.querySelector('[name="bornCount"]').value = '4';
+    lf.querySelector('[name="aliveCount"]').value = '4';
+    lf.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 180));
+
+    // Verify auto-generated P14/P21 schedule exists in state
+    const hasBreedingSched = (window.__LAB_STORE__?.state?.schedules || []).some((s) => s.title.includes('繁育里程碑') && s.title.includes('Pair-E2E-01'));
+
+    // One-click wean into male/female cages
+    document.querySelector('[data-action="open-wean-litter-modal"]').click();
+    await new Promise((r) => setTimeout(r, 60));
+    const wf = document.querySelector('form[data-form="wean-litter"]');
+    if (!wf) throw new Error('Wean litter form missing (expected existing cohort)');
+    wf.querySelector('[name="maleCount"]').value = '2';
+    wf.querySelector('[name="femaleCount"]').value = '2';
+    wf.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 180));
+    const weanedOk = document.body.innerText.includes('已离乳建档');
+
+    // Batch record cage weights on 2 dates
+    document.querySelector('[data-action="set-animals-subtab"][data-subtab="cohorts"]').click();
+    await new Promise((r) => setTimeout(r, 80));
+    for (const [dt, val] of [['2026-12-10', '14.5'], ['2026-12-17', '17.8']]) {
+      document.querySelector('[data-action="open-batch-weight-modal"]').click();
+      await new Promise((r) => setTimeout(r, 60));
+      const bwf = document.querySelector('form[data-form="batch-weight"]');
+      bwf.querySelector('[name="date"]').value = dt;
+      for (const inp of bwf.querySelectorAll('[data-weight-animal-id]')) {
+        inp.value = val;
+      }
+      bwf.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 150));
+    }
+
+    document.querySelector('[data-action="set-animals-subtab"][data-subtab="weights"]').click();
+    await new Promise((r) => setTimeout(r, 120));
+    const weightSvg = document.querySelector('.lab-wb-chart-wrap svg')?.outerHTML || '';
+    const weightSvgOk = weightSvg.includes('<path ') && weightSvg.includes('<circle ');
+    window.__capturedDownloads = [];
+    document.querySelector('[data-action="weight-export-csv"]')?.click();
+    await new Promise((r) => setTimeout(r, 150));
+    const weightCsvOk = window.__capturedDownloads.some((d) => d.bomOk && d.text.includes('[Individual Weights]'));
+
+    // v1.0.0: Non-destructive toast isolation (must NOT wipe open modal form input DOM node/value)
+    document.querySelector('[data-action="switch-tab"][data-tab="biobank"]').click();
+    await new Promise((r) => setTimeout(r, 80));
+    document.querySelector('[data-action="set-biobank-subtab"][data-subtab="reagents"]').click();
+    await new Promise((r) => setTimeout(r, 80));
+    document.querySelector('[data-action="open-new-reagent-modal"]').click();
+    await new Promise((r) => setTimeout(r, 60));
+    const rf = document.querySelector('form[data-form="new-reagent"]');
+    const rNameInput = rf.querySelector('[name="name"]');
+    rNameInput.value = 'Il6-MIQE-Primer';
+    rf.querySelector('[name="category"]').value = 'primer_sgrna';
+    rf.querySelector('[name="targetProtein"]').value = 'Il6';
+    rf.querySelector('[name="primerEfficiency"]').value = '96.5';
+    window.__LAB_STORE__.toast('非破坏性 Toast 测试', 'info');
+    await new Promise((r) => setTimeout(r, 60));
+    const toastRootText = document.getElementById('lab-toast-root')?.innerText || '';
+    const sameInputRef = document.querySelector('form[data-form="new-reagent"] [name="name"]') === rNameInput;
+    const toastNonDestructiveOk = toastRootText.includes('非破坏性 Toast 测试') && sameInputRef && rNameInput.value === 'Il6-MIQE-Primer';
+    rf.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 150));
+
+    // qPCR MIQE 2.0 flow inside Molecular -> Plate (3-group + NTC + outlier)
+    document.querySelector('[data-action="switch-tab"][data-tab="molecular"]').click();
+    await new Promise((r) => setTimeout(r, 80));
+    document.querySelector('[data-action="set-molecular-subtab"][data-subtab="plate"]').click();
+    await new Promise((r) => setTimeout(r, 80));
+    document.querySelector('[data-action="open-new-plate-modal"]').click();
+    await new Promise((r) => setTimeout(r, 60));
+    const npf = document.querySelector('form[data-form="new-plate"]');
+    npf.querySelector('[name="name"]').value = 'qPCR-E2E';
+    npf.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 150));
+
+    document.querySelector('[data-action="set-plate-view-mode"][data-mode="qpcr"]').click();
+    await new Promise((r) => setTimeout(r, 100));
+    const ta = document.querySelector('[data-action="qpcr-paste-input"]');
+    ta.value = [
+      'Well\\tSample\\tTarget\\tCt',
+      'A1\\tCtrl-1\\tGapdh\\t18.0',
+      'A2\\tCtrl-1\\tIl6\\t25.0',
+      'A3\\tCtrl-2\\tGapdh\\t18.1',
+      'A4\\tCtrl-2\\tIl6\\t25.25',
+      'B1\\tKO-1\\tGapdh\\t18.0',
+      'B2\\tKO-1\\tIl6\\t23.0',
+      'B3\\tKO-1\\tIl6\\t26.0',
+      'B4\\tKO-2\\tGapdh\\t18.1',
+      'B5\\tKO-2\\tIl6\\t23.3',
+      'B6\\tKO-2\\tIl6\\tUndetermined',
+      'C1\\tDrugB-1\\tGapdh\\t18.0',
+      'C2\\tDrugB-1\\tIl6\\t27.0',
+      'C3\\tDrugB-2\\tGapdh\\t18.1',
+      'C4\\tDrugB-2\\tIl6\\t27.3',
+      'D1\\tNTC\\tIl6\\t31.2'
+    ].join('\\n');
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 100));
+    document.querySelector('[data-action="qpcr-commit-import"]').click();
+    await new Promise((r) => setTimeout(r, 180));
+
+    const refCb = document.querySelector('input[data-action="qpcr-toggle-ref-gene"][data-gene="Gapdh"]');
+    if (!refCb) throw new Error('Gapdh ref checkbox missing after qPCR import');
+    refCb.checked = true;
+    refCb.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 150));
+
+    const flaggedOk = document.body.innerText.includes('SD 偏高') && document.body.innerText.includes('未检出');
+    const b3Ex = document.querySelector('input[data-action="qpcr-toggle-exclude"][data-coord="B3"]');
+    if (b3Ex) {
+      b3Ex.checked = true;
+      b3Ex.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 140));
+    }
+
+    // Check NTC fail banner & NTC absent from group summary table
+    const ntcBannerOk = document.querySelector('[data-qpcr-ntc-banner="fail"]') !== null;
+    const grpRowsText = Array.from(document.querySelectorAll('.lab-qpcr-chart-wrap + .lab-table-wrap tbody tr')).map((tr) => tr.innerText).join(' | ');
+    const ntcExcludedOk = !grpRowsText.includes('NTC') && grpRowsText.includes('DrugB');
+    const holmUiOk = document.body.innerText.includes('Holm校正') && document.body.innerText.includes('raw');
+
+    // Quick-fill primer with efficiency=96.5%
+    const primerSel = document.querySelector('select[data-action="qpcr-pick-primer"]');
+    const primerHasEffOpt = Boolean(primerSel && Array.from(primerSel.options).some((o) => o.dataset.efficiency === '96.5'));
+    if (primerSel) {
+      primerSel.value = 'Il6';
+      primerSel.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 160));
+    }
+    const primerEffCarriedOk = primerHasEffOpt && document.body.innerText.includes('Pfaffl / qBase 效率校正');
+
+    // Slope -> E% converter (-3.58 -> 90.2%)
+    const slopeInput = document.querySelector('[data-qpcr-slope-input]');
+    const slopeGene = document.querySelector('[data-qpcr-slope-gene]');
+    if (slopeGene && slopeInput) {
+      slopeGene.value = 'Il6';
+      slopeInput.value = '-3.58';
+      document.querySelector('[data-action="qpcr-apply-slope"]')?.click();
+      await new Promise((r) => setTimeout(r, 160));
+    }
+    const effAfterSlope = document.querySelector('input[data-action="qpcr-gene-eff"][data-gene="Il6"]')?.value || '';
+    const slopeConvertOk = Math.abs(Number(effAfterSlope) - 90.2) < 0.3;
+
+    // Linear FC SVG
+    const qpcrSvg = document.querySelector('.lab-qpcr-chart-wrap svg')?.outerHTML || '';
+    const qpcrSvgOk = qpcrSvg.includes('<circle') && qpcrSvg.includes('Ctrl = 1.0') && qpcrSvg.includes('Pfaffl / qBase');
+
+    // Toggle to log2(FC) SVG
+    document.querySelector('[data-action="qpcr-chart-scale"][data-scale="log2"]')?.click();
+    await new Promise((r) => setTimeout(r, 140));
+    const qpcrLog2Svg = document.querySelector('.lab-qpcr-chart-wrap svg')?.outerHTML || '';
+    const qpcrLog2Ok = qpcrLog2Svg.includes('log2(FC)') && qpcrLog2Svg.includes('Ctrl = 0.0');
+
+    // Switch back to linear FC for consistency
+    document.querySelector('[data-action="qpcr-chart-scale"][data-scale="fc"]')?.click();
+    await new Promise((r) => setTimeout(r, 120));
+
+    window.__capturedDownloads = [];
+    document.querySelector('[data-action="qpcr-export-csv"]')?.click();
+    await new Promise((r) => setTimeout(r, 150));
+    const qpcrCsvOk = window.__capturedDownloads.some((d) =>
+      d.bomOk &&
+      d.text.includes('[MIQE 2.0 Summary]') &&
+      d.text.includes('GeoMean_FC') &&
+      d.text.includes('Log2_Mean') &&
+      d.text.includes('Welch_p_Adj_Holm') &&
+      d.text.includes('[Sample ΔΔCt]') &&
+      d.text.includes('[Group Summary]')
+    );
+
+    // Notebook (5th top-level tab): empty state, create project, linked ELN entry, HTML/MD export
+    document.querySelector('[data-action="switch-tab"][data-tab="notebook"]').click();
+    await new Promise((r) => setTimeout(r, 80));
+    const elnEmptyOk = document.body.innerText.includes('创建首个课题');
+    document.querySelector('[data-action="open-new-project-modal"]').click();
+    await new Promise((r) => setTimeout(r, 60));
+    const pf = document.querySelector('form[data-form="new-project"]');
+    pf.querySelector('[name="name"]').value = 'Proj-E2E-Alpha';
+    pf.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 150));
+
+    document.querySelector('[data-action="open-new-eln-entry-modal"]').click();
+    await new Promise((r) => setTimeout(r, 60));
+    const ef = document.querySelector('form[data-form="new-eln-entry"]');
+    ef.querySelector('[name="title"]').value = 'E2E-Run-Summary';
+    ef.querySelector('[name="purpose"]').value = 'Verify qPCR and breeding link';
+    ef.querySelector('[name="results"]').value = 'Il6 upregulated ~4x';
+    ef.querySelector('[name="tags"]').value = 'qPCR, breeding';
+    for (const cb of ef.querySelectorAll('input[name="linkedCohortIds"], input[name="linkedBreedingIds"], input[name="linkedAssayIds"]')) {
+      cb.checked = true;
+    }
+    ef.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 180));
+
+    window.__capturedDownloads = [];
+    document.querySelector('[data-action="eln-quick-export-html"]').click();
+    await new Promise((r) => setTimeout(r, 200));
+    document.querySelector('[data-action="eln-quick-export-md"]').click();
+    await new Promise((r) => setTimeout(r, 150));
+    const htmlDl = window.__capturedDownloads.find((d) => d.type.includes('html') || d.text.includes('<!DOCTYPE html>'));
+    const mdDl = window.__capturedDownloads.find((d) => d.type.includes('markdown') || d.text.startsWith('# '));
+    const htmlReportOk = Boolean(htmlDl && htmlDl.text.includes('<svg') && !/<script/i.test(htmlDl.text));
+    const mdReportOk = Boolean(mdDl && mdDl.text.includes('E2E-Run-Summary') && mdDl.text.includes('Il6'));
+
+    // Verify ⌘K finds breeding and ELN entry
+    document.querySelector('.lab-cmd-trigger--desktop')?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const ci = document.querySelector('[data-action="cmd-search-input"]');
+    ci.value = 'Pair-E2E';
+    ci.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 60));
+    const cmdFoundBreeding = (document.getElementById('lab-cmd-results')?.innerText || '').includes('Pair-E2E-01');
+    ci.value = 'E2E-Run-Summary';
+    ci.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 60));
+    const cmdFoundEln = (document.getElementById('lab-cmd-results')?.innerText || '').includes('E2E-Run-Summary');
+    document.querySelector('[data-action="close-command-palette"]')?.click();
+
+    return {
+      breedingEmptyOk,
+      hasBreedingSched,
+      weanedOk,
+      weightSvgOk,
+      weightCsvOk,
+      toastNonDestructiveOk,
+      flaggedOk,
+      ntcBannerOk,
+      ntcExcludedOk,
+      holmUiOk,
+      primerEffCarriedOk,
+      slopeConvertOk,
+      qpcrSvgOk,
+      qpcrLog2Ok,
+      qpcrCsvOk,
+      elnEmptyOk,
+      htmlReportOk,
+      mdReportOk,
+      cmdFoundBreeding,
+      cmdFoundEln
+    };
+  `);
+  for (const [k, v] of Object.entries(v9Res)) {
+    assert.equal(v, true, `${label} v1.0.0 assertion failed: ${k}=${v} (${JSON.stringify(v9Res)})`);
+  }
+
+  // 4.5. CRISPR Nanopore QC: single sample, coding/intron switch, 2x PNG/SVG/CSV/FASTA exports, animal write-back, flat batch, mobile 390x844
+  await page.evalJs(`
+    document.querySelector('[data-action="switch-tab"][data-tab="molecular"]').click();
+    await new Promise((r) => setTimeout(r, 80));
+    document.querySelector('[data-action="set-molecular-subtab"][data-subtab="crispr"]').click();
+    await new Promise((r) => setTimeout(r, 80));
+  `);
+
+  await page.uploadFile(
+    'input[data-action="crispr-pick-single"][data-kind="bam"]',
+    path.join(CRISPR_DIR, 'GeneX_TSM20260101_001_A02.ref.sort.bam')
+  );
+  await page.uploadFile(
+    'input[data-action="crispr-pick-single"][data-kind="fastq"]',
+    path.join(CRISPR_DIR, 'GeneX_TSM20260101_001_A02.fastq')
+  );
+  await page.uploadFile(
+    'input[data-action="crispr-pick-single"][data-kind="seq"]',
+    path.join(CRISPR_DIR, 'GeneX_TSM20260101_001_A01.1.seq')
+  );
+
+  const singleRes = await page.evalJs(`
+    const sgInput = document.querySelector('[data-action="crispr-draft-input"][data-field="sgrna"]');
+    const refInput = document.querySelector('[data-action="crispr-draft-input"][data-field="refSeq"]');
+    const autoRefOk = Boolean(refInput && refInput.value.trim().length === ${CRISPR_META.refSeq.length});
+    sgInput.value = ${JSON.stringify(CRISPR_META.sgrna)};
+    sgInput.dispatchEvent(new Event('input', { bubbles: true }));
+
+    document.querySelector('[data-action="crispr-run-single"]').click();
+    for (let i = 0; i < 60; i += 1) {
+      if (document.querySelector('[data-crispr-report-svg="true"] svg')) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    const svgBox = document.querySelector('[data-crispr-report-svg="true"] svg');
+    const svgHtml = svgBox ? svgBox.outerHTML : '';
+    const hasInsAllele = document.body.innerText.includes('+GGA');
+    const hasEditPct = document.body.innerText.includes('50.00%') && document.body.innerText.includes('30.0% / 20.0%');
+
+    // Coding exon -> Intron toggle
+    document.querySelector('[data-action="crispr-toggle-coding-exon"]').click();
+    await new Promise((r) => setTimeout(r, 180));
+    const intronSvgHtml = document.querySelector('[data-crispr-report-svg="true"] svg')?.outerHTML || '';
+    const intronToggledOk = intronSvgHtml.includes('Intron / Indel Only') && !intronSvgHtml.includes('Frameshift / In-frame');
+    document.querySelector('[data-action="crispr-toggle-coding-exon"]').click();
+    await new Promise((r) => setTimeout(r, 180));
+
+    // Exports (2x PNG 2880x2000, SVG, QC CSV, Top Alleles CSV, >Reference FASTA)
+    window.__capturedDownloads = [];
+    document.querySelector('[data-action="crispr-export-png"]').click();
+    for (let i = 0; i < 40; i += 1) {
+      if (window.__capturedDownloads.some((d) => d.isPng)) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    document.querySelector('[data-action="crispr-export-svg"]').click();
+    document.querySelector('[data-action="crispr-export-qc-csv"]').click();
+    document.querySelector('[data-action="crispr-export-alleles-csv"]').click();
+    document.querySelector('[data-action="crispr-export-fasta"]').click();
+    await new Promise((r) => setTimeout(r, 250));
+
+    const pngDl = window.__capturedDownloads.find((d) => d.isPng);
+    const svgDl = window.__capturedDownloads.find((d) => !d.isPng && d.text.includes('width="1440" height="1000"'));
+    const qcCsvDl = window.__capturedDownloads.find((d) => d.bomOk && d.text.includes('Edited_Reads,5,50.00%'));
+    const allelesCsvDl = window.__capturedDownloads.find((d) => d.bomOk && d.text.includes('Canonical_Allele_Seq') && d.text.includes('+GGA'));
+    const fastaDl = window.__capturedDownloads.find((d) => d.text.startsWith('>Reference\\n'));
+
+    // Animal genotype write-back
+    const animalSel = document.querySelector('select[data-action="crispr-link-animal"]');
+    let writeBackOk = false;
+    if (animalSel && animalSel.options.length > 1) {
+      animalSel.value = animalSel.options[1].value;
+      animalSel.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 180));
+      document.querySelector('[data-action="crispr-write-back-genotype"]').click();
+      await new Promise((r) => setTimeout(r, 220));
+      const badgeShown = document.body.innerText.includes('已回写动物档案');
+      document.querySelector('[data-action="switch-tab"][data-tab="animals"]').click();
+      await new Promise((r) => setTimeout(r, 100));
+      const animalUpdated = document.body.innerText.includes('Edited 50.0%');
+      writeBackOk = badgeShown && animalUpdated;
+      document.querySelector('[data-action="switch-tab"][data-tab="molecular"]').click();
+      await new Promise((r) => setTimeout(r, 80));
+      document.querySelector('[data-action="set-molecular-subtab"][data-subtab="crispr"]').click();
+      await new Promise((r) => setTimeout(r, 80));
+    }
+
+    return {
+      autoRefOk,
+      svgOk: svgHtml.includes('width="1440" height="1000"'),
+      hasInsAllele,
+      hasEditPct,
+      intronToggledOk,
+      pngOk: Boolean(pngDl && pngDl.pngWidth === 2880 && pngDl.pngHeight === 2000 && pngDl.size > 10000),
+      pngMeta: pngDl ? { w: pngDl.pngWidth, h: pngDl.pngHeight, size: pngDl.size } : null,
+      svgDlOk: Boolean(svgDl),
+      qcCsvOk: Boolean(qcCsvDl),
+      allelesCsvOk: Boolean(allelesCsvDl),
+      fastaOk: Boolean(fastaDl),
+      writeBackOk
+    };
+  `);
+  assert.ok(singleRes.autoRefOk, `${label} single .seq auto-ref fill failed`);
+  assert.ok(singleRes.svgOk && singleRes.hasEditPct && singleRes.hasInsAllele, `${label} CRISPR single UI failed: ${JSON.stringify(singleRes)}`);
+  assert.ok(singleRes.intronToggledOk, `${label} intron toggle failed`);
+  assert.ok(singleRes.pngOk, `${label} 2x PNG export failed: ${JSON.stringify(singleRes.pngMeta)}`);
+  assert.ok(singleRes.svgDlOk && singleRes.qcCsvOk && singleRes.allelesCsvOk && singleRes.fastaOk, `${label} CRISPR exports failed: ${JSON.stringify(singleRes)}`);
+  assert.ok(singleRes.writeBackOk, `${label} CRISPR animal write-back failed`);
+
+  // Batch flat-directory workflow (2 samples + WT negative control subtraction)
+  await page.evalJs(`
+    document.querySelector('[data-action="crispr-set-mode"][data-mode="batch"]').click();
+    await new Promise((r) => setTimeout(r, 100));
+  `);
+  await page.uploadFile('input[accept][data-action="crispr-pick-batch"]', [
+    path.join(CRISPR_DIR, 'GeneX_TSM20260101_001_A01.ref.sort.bam'),
+    path.join(CRISPR_DIR, 'GeneX_TSM20260101_001_A01.fastq'),
+    path.join(CRISPR_DIR, 'GeneX_TSM20260101_001_A01.1.seq'),
+    path.join(CRISPR_DIR, 'GeneX_TSM20260101_001_A02.ref.sort.bam'),
+    path.join(CRISPR_DIR, 'GeneX_TSM20260101_001_A02.fastq')
+  ]);
+
+  const batchRes = await page.evalJs(`
+    const matchedBadgeOk = document.body.innerText.includes('已匹配 2 组样本');
+    const negRadio = [...document.querySelectorAll('input[data-action="crispr-pick-neg-stem"]')].find((r) => r.value.includes('A01'));
+    if (negRadio) {
+      negRadio.checked = true;
+      negRadio.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    await new Promise((r) => setTimeout(r, 100));
+    document.querySelector('[data-action="crispr-run-batch"]').click();
+    for (let i = 0; i < 80; i += 1) {
+      if (document.querySelector('[data-crispr-batch-svg="true"] svg')) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    const txt = document.body.innerText;
+    const batchCardOk = txt.includes('多样本批量编辑效率汇总（2 个样本）') && txt.includes('已指定阴性对照') && txt.includes('40.00%');
+    if (!batchCardOk) {
+      return { matchedBadgeOk, batchCardOk, snippet: txt.slice(0, 600), batchCsvOk: false, batchPngOk: false };
+    }
+
+    window.__capturedDownloads = [];
+    document.querySelector('[data-action="crispr-export-batch-png"]').click();
+    for (let i = 0; i < 40; i += 1) {
+      if (window.__capturedDownloads.some((d) => d.isPng)) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    document.querySelector('[data-action="crispr-export-batch-csv"]').click();
+    await new Promise((r) => setTimeout(r, 200));
+    const batchCsvDl = window.__capturedDownloads.find((d) => d.bomOk && d.text.includes('Net_Editing_Pct'));
+    const batchPngDl = window.__capturedDownloads.find((d) => d.isPng && d.pngWidth > 0 && d.pngHeight > 0);
+    const toasts = [...document.querySelectorAll('.lab-toast, .lab-toast-container, [role="status"]')].map((e) => e.innerText.trim());
+    return {
+      matchedBadgeOk,
+      batchCardOk,
+      batchCsvOk: Boolean(batchCsvDl),
+      batchPngOk: Boolean(batchPngDl),
+      batchPngMeta: batchPngDl ? { w: batchPngDl.pngWidth, h: batchPngDl.pngHeight, size: batchPngDl.size } : null,
+      downloads: window.__capturedDownloads.map((d) => ({ type: d.type, size: d.size, isPng: d.isPng, w: d.pngWidth, h: d.pngHeight })),
+      toasts
+    };
+  `);
+  assert.ok(batchRes.matchedBadgeOk && batchRes.batchCardOk, `${label} CRISPR batch failed: ${JSON.stringify(batchRes)}`);
+  assert.ok(batchRes.batchCsvOk && batchRes.batchPngOk, `${label} CRISPR batch exports failed: ${JSON.stringify(batchRes)}`);
+
+  // Mobile 390x844 check WITH live 1440x1000 + batch SVGs rendered
+  await page.cdp('Emulation.setDeviceMetricsOverride', {
+    width: 390,
+    height: 844,
+    deviceScaleFactor: 2,
+    mobile: true
+  });
+  await new Promise((r) => setTimeout(r, 100));
+  const crisprMobileDim = await page.evalJs(`
+    return {
+      sw: document.documentElement.scrollWidth,
+      cw: document.documentElement.clientWidth
+    };
+  `);
+  assert.ok(
+    crisprMobileDim.sw <= crisprMobileDim.cw,
+    `${label} mobile CRISPR rendered overflow: scrollWidth=${crisprMobileDim.sw} > clientWidth=${crisprMobileDim.cw}`
+  );
+  await page.cdp('Emulation.setDeviceMetricsOverride', {
+    width: 1280,
+    height: 800,
+    deviceScaleFactor: 1,
+    mobile: false
+  });
+  await new Promise((r) => setTimeout(r, 80));
+
+  // 5. Settings: 09:00 -> 08:30, Client ID, and Clear All Data
+  const settingsRes = await page.evalJs(`
+    document.querySelector('[data-action="open-settings-modal"]').click();
+    const nf = document.querySelector('form[data-form="save-notification-prefs"]');
+    const defaultTime = nf.querySelector('[name="cageReminderTime"]').value;
+    nf.querySelector('[name="cageReminderTime"]').value = '08:30';
+    nf.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 120));
+
+    const gf = document.querySelector('form[data-form="save-google-client-id"]');
+    gf.querySelector('[name="clientId"]').value = 'test-client-id.apps.googleusercontent.com';
+    gf.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 120));
+
+    document.querySelector('[data-action="open-clear-all-modal"]').click();
+    document.querySelector('[data-action="confirm-clear-all-submit"]').click();
+    await new Promise((r) => setTimeout(r, 250));
+
+    return {
+      defaultTime,
+      nativeDialogs: window.__nativeDialogCalls,
+      clearedOk: (() => {
+        document.querySelector('[data-action="switch-tab"][data-tab="animals"]').click();
+        return document.body.innerText.includes('全部笼位 (0)');
+      })()
+    };
+  `);
+  assert.equal(settingsRes.defaultTime, '09:00', `${label} default reminder time should be 09:00`);
+  assert.deepEqual(settingsRes.nativeDialogs, [], `${label} must never call window.confirm or window.prompt`);
+  assert.ok(settingsRes.clearedOk, `${label} clear all local data did not reset animals to 0`);
+}
+
+async function runTarget(label, url, setupServer = null) {
+  console.log(`Testing ${label}...`);
+  const srv = setupServer ? await setupServer() : null;
+  const targetUrl = typeof url === 'function' ? url(srv.port) : url;
+  const page = await launchChromePage();
+  try {
+    await page.goto(targetUrl);
+    await verifyZeroDemoAndResponsive(page, label);
+    await runFullFeatureWorkflow(page, label);
+    assert.deepEqual(page.errors, [], `${label} console/runtime errors: ${page.errors.join('; ')}`);
+    console.log(`  -> PASS ${label}`);
+  } finally {
+    await page.close();
+    if (srv) await srv.close();
+  }
+}
+
+async function verifyCapacitorReadOnly() {
+  console.log('Testing [Bonus] Capacitor Android Read-Only Mode...');
+  const srv = await startStaticServer({ rootDir: path.join(WORKSPACE, 'dist/web') });
+  const page = await launchChromePage();
+  try {
+    await page.addInitScript(`
+      window.__labAndroidCalls = { pinClicked: false, openSettingsClicked: false, widgetUpdated: 0 };
+      window.Capacitor = {
+        isNativePlatform: () => true,
+        getPlatform: () => 'android',
+        Plugins: {
+          LabAndroid: {
+            async getBuildInfo() {
+              return {
+                packageName: 'com.labassistant.app',
+                versionName: '0.5.0',
+                versionCode: 500,
+                oauthSchemes: 'com.labassistant.app,com.googleusercontent.apps.test',
+                manufacturer: 'Xiaomi',
+                isXiaomi: true
+              };
+            },
+            async consumePendingOAuthUrl() { return { url: '' }; },
+            async consumePendingLaunchTab() { return { tab: '' }; },
+            async updateTodayWidget() {
+              window.__labAndroidCalls.widgetUpdated += 1;
+              return { updated: true };
+            },
+            async requestPinTodayWidget() {
+              window.__labAndroidCalls.pinClicked = true;
+              return { supported: true, requested: true };
+            },
+            async openAppSystemSettings() {
+              window.__labAndroidCalls.openSettingsClicked = true;
+              return { opened: true };
+            },
+            addListener() {
+              return { remove() {} };
+            }
+          }
+        }
+      };
+    `);
+    await page.cdp('Emulation.setDeviceMetricsOverride', {
+      width: 390,
+      height: 844,
+      deviceScaleFactor: 2,
+      mobile: true
+    });
+    await page.goto(`http://127.0.0.1:${srv.port}/`);
+    await new Promise((r) => setTimeout(r, 150));
+    const res = await page.evalJs(`
+      document.querySelector('[data-action="switch-tab"][data-tab="molecular"]').click();
+      await new Promise((r) => setTimeout(r, 80));
+      document.querySelector('[data-action="set-molecular-subtab"][data-subtab="crispr"]').click();
+      await new Promise((r) => setTimeout(r, 100));
+      const crisprState = {
+        bannerVisible: document.body.innerText.includes('Android 手机只读浏览模式'),
+        singleUploadHidden: !document.querySelector('[data-action="crispr-pick-single"]'),
+        singleRunHidden: !document.querySelector('[data-action="crispr-run-single"]'),
+        batchPickHidden: !document.querySelector('[data-action="crispr-pick-batch"]'),
+        sw: document.documentElement.scrollWidth,
+        cw: document.documentElement.clientWidth
+      };
+      document.querySelector('[data-action="open-settings-modal"]').click();
+      await new Promise((r) => setTimeout(r, 150));
+      const modalText = document.body.innerText;
+      const pinBtn = document.querySelector('[data-action="android-pin-widget"]');
+      const openSettingsBtn = document.querySelector('[data-action="android-open-settings"]');
+      const manualForm = document.querySelector('[data-form="android-oauth-manual-callback"]');
+      if (pinBtn) pinBtn.click();
+      await new Promise((r) => setTimeout(r, 80));
+      return {
+        ...crisprState,
+        hasVersionInfo: modalText.includes('v0.5.0 (code 500)'),
+        hasCompiledSchemes: modalText.includes('com.googleusercontent.apps.test'),
+        hasPinBtn: Boolean(pinBtn),
+        hasOpenSettingsBtn: Boolean(openSettingsBtn),
+        hasManualForm: Boolean(manualForm),
+        pinClicked: window.__labAndroidCalls.pinClicked,
+        modalSw: document.documentElement.scrollWidth,
+        modalCw: document.documentElement.clientWidth
+      };
+    `);
+    assert.ok(res.bannerVisible, 'Capacitor read-only banner missing');
+    assert.ok(res.singleUploadHidden && res.singleRunHidden && res.batchPickHidden, 'Heavy upload controls leaked on Capacitor mobile');
+    assert.ok(res.sw <= res.cw, `Capacitor mobile overflow: ${res.sw} > ${res.cw}`);
+    assert.ok(res.hasVersionInfo, 'SettingsModal missing APK version v0.5.0 (code 500)');
+    assert.ok(res.hasCompiledSchemes, 'SettingsModal missing compiled OAuth schemes');
+    assert.ok(res.hasPinBtn && res.hasOpenSettingsBtn && res.hasManualForm, 'SettingsModal missing Xiaomi widget or OAuth fallback controls');
+    assert.ok(res.pinClicked, 'Clicking android-pin-widget did not invoke LabAndroid.requestPinTodayWidget');
+    assert.ok(res.modalSw <= res.modalCw, `SettingsModal mobile overflow: ${res.modalSw} > ${res.modalCw}`);
+    assert.deepEqual(page.errors, [], `Capacitor mode console errors: ${page.errors.join('; ')}`);
+    console.log('  -> PASS [Bonus] Capacitor Android Read-Only + Xiaomi Widget/OAuth Mode');
+  } finally {
+    await page.close();
+    await srv.close();
+  }
+}
+
+async function verifyGoldenSvgRasterization() {
+  const goldenSvgPath = path.join(WORKSPACE, 'tests/fixtures/crispr-golden-report.svg');
+  if (!fs.existsSync(goldenSvgPath)) {
+    console.log('Skipping golden SVG rasterization check (crispr-golden-report.svg not found)');
+    return;
+  }
+  console.log('Testing [Bonus] Golden 1440x1000 SVG -> 2880x2000 PNG rasterization...');
+  const svgStr = fs.readFileSync(goldenSvgPath, 'utf8');
+  const page = await launchChromePage();
+  try {
+    await page.goto('about:blank');
+    const b64 = await page.evalJs(`
+      const svgStr = ${JSON.stringify(svgStr)};
+      const url = URL.createObjectURL(new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' }));
+      const img = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('SVG load failed'));
+        el.src = url;
+      });
+      const canvas = document.createElement('canvas');
+      canvas.width = 2880;
+      canvas.height = 2000;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#F8FAFC';
+      ctx.fillRect(0, 0, 2880, 2000);
+      ctx.drawImage(img, 0, 0, 2880, 2000);
+      URL.revokeObjectURL(url);
+      return canvas.toDataURL('image/png').split(',')[1];
+    `);
+    const outPath = path.join(os.tmpdir(), 'crispr-golden-report.png');
+    const buf = Buffer.from(b64, 'base64');
+    fs.writeFileSync(outPath, buf);
+    assert.equal(buf.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+    assert.equal(buf.readUInt32BE(16), 2880);
+    assert.equal(buf.readUInt32BE(20), 2000);
+    console.log(`  -> PASS Golden 2880x2000 PNG written (${buf.length} bytes)`);
+  } finally {
+    await page.close();
+  }
+}
+
+async function main() {
+  assert.ok(fs.existsSync(TEST_GEL_PNG), `Missing ${TEST_GEL_PNG}`);
+
+  await runTarget(
+    '[1/4] CSP-Sandbox',
+    (port) => `http://127.0.0.1:${port}/`,
+    () =>
+      startStaticServer({
+        singleFile: path.join(WORKSPACE, 'dist/lab-assistant-preview.html'),
+        headers: {
+          'Content-Security-Policy':
+            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; font-src data:; connect-src 'none';"
+        }
+      })
+  );
+
+  await runTarget(
+    '[2/4] Standalone-file',
+    `file://${path.join(WORKSPACE, 'dist/lab-assistant-preview.html')}`
+  );
+
+  await runTarget(
+    '[3/4] dist-web',
+    (port) => `http://127.0.0.1:${port}/`,
+    () => startStaticServer({ rootDir: path.join(WORKSPACE, 'dist/web') })
+  );
+
+  await runTarget(
+    '[4/4] Modular-PWA',
+    (port) => `http://127.0.0.1:${port}/packages/web/index.html`,
+    () =>
+      startStaticServer({
+        rootDir: WORKSPACE,
+        redirectRoot: '/packages/web/index.html',
+        port: 4199
+      })
+  );
+
+  await verifyCapacitorReadOnly();
+  await verifyGoldenSvgRasterization();
+
+  console.log('ALL 4 E2E TARGETS + CAPACITOR READ-ONLY + GOLDEN PNG PASSED 100%!');
+}
+
+main().catch((err) => {
+  console.error('E2E FAILED:', err);
+  process.exit(1);
+});

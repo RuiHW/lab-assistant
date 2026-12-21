@@ -1,3 +1,4 @@
+import { escXml } from '../../shared/src/utils.js';
 import { DEFAULT_PROTEIN_MARKER_PROFILES } from './profiles.js';
 import { clamp } from './math.js';
 import { addPngDpiBlob } from './png.js';
@@ -29,14 +30,6 @@ function getProteinMarkerProfile(markerProfileId) {
     DEFAULT_PROTEIN_MARKER_PROFILES.find((p) => p.id === markerProfileId) ||
     DEFAULT_PROTEIN_MARKER_PROFILES[0]
   );
-}
-
-function escXml(val) {
-  return String(val ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
 }
 
 /**

@@ -10,8 +10,8 @@ import {
   renderWbQuantChartSvg
 } from '../../../gelnote-core/src/index.js';
 import { escapeHtml } from '../utils/dom.js';
+import { rasterizeSvgToPngBlob, toSafeFilename, triggerBlobDownload } from '../utils/export.js';
 import { iconHtml } from './Icons.js';
-import { triggerBlobDownload } from './CrisprQcWorkbench.js';
 
 // Runtime cache: mediaId -> { img, url, pending, rawImageData }
 const wbStripImageCache = new Map();
@@ -250,37 +250,15 @@ export function hitTestWbRoi(canvas, strip, pt) {
 
 export function triggerWbPlannerSvgExport(wbAssay, dark = false) {
   const svg = renderWbPlannerSvg(wbAssay, { dark });
-  const safeName = String(wbAssay?.name || 'wb-planner').replace(/[^\w.\-\u4e00-\u9fa5]+/g, '_');
+  const safeName = toSafeFilename(wbAssay?.name, 'wb-planner');
   triggerBlobDownload(`${safeName}_planner.svg`, svg, 'image/svg+xml;charset=utf-8');
 }
 
 export async function triggerWbPlannerPngExport(wbAssay, dark = false) {
   const svg = renderWbPlannerSvg(wbAssay, { dark });
-  const svgBlob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
-  const url = URL.createObjectURL(svgBlob);
-  try {
-    const img = await new Promise((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('SVG 栅格化失败'));
-      el.src = url;
-    });
-    const canvas = document.createElement('canvas');
-    canvas.width = 2240;
-    canvas.height = 1360;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Canvas 上下文不可用');
-    ctx.fillStyle = dark ? '#171B19' : '#FFFFFF';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-    const pngBlob = await new Promise((resolve, reject) => {
-      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('PNG 导出失败'))), 'image/png');
-    });
-    const safeName = String(wbAssay?.name || 'wb-planner').replace(/[^\w.\-\u4e00-\u9fa5]+/g, '_');
-    triggerBlobDownload(`${safeName}_planner_2x.png`, pngBlob, 'image/png');
-  } finally {
-    URL.revokeObjectURL(url);
-  }
+  const pngBlob = await rasterizeSvgToPngBlob(svg, 2240, 1360, dark ? '#171B19' : '#FFFFFF');
+  const safeName = toSafeFilename(wbAssay?.name, 'wb-planner');
+  triggerBlobDownload(`${safeName}_planner_2x.png`, pngBlob, 'image/png');
 }
 
 export async function triggerWbMontagePngExport(wbAssay) {
@@ -291,51 +269,29 @@ export async function triggerWbMontagePngExport(wbAssay) {
     showKda: true,
     includeMarkerOverlay: wbAssay?.exportIncludeMarkerOverlay !== false
   });
-  const safeName = String(wbAssay?.name || 'wb-montage').replace(/[^\w.\-\u4e00-\u9fa5]+/g, '_');
+  const safeName = toSafeFilename(wbAssay?.name, 'wb-montage');
   triggerBlobDownload(`${safeName}_montage_600dpi.png`, pngBlob, 'image/png');
 }
 
 export function triggerWbQuantChartSvgExport(wbAssay, targetStripId, dark = false) {
   const summary = computeWbQuantSummary(wbAssay);
   const svg = renderWbQuantChartSvg(summary, { targetStripId, dark });
-  const safeName = String(wbAssay?.name || 'wb-quant').replace(/[^\w.\-\u4e00-\u9fa5]+/g, '_');
+  const safeName = toSafeFilename(wbAssay?.name, 'wb-quant');
   triggerBlobDownload(`${safeName}_quant_chart.svg`, svg, 'image/svg+xml;charset=utf-8');
 }
 
 export async function triggerWbQuantChartPngExport(wbAssay, targetStripId, dark = false) {
   const summary = computeWbQuantSummary(wbAssay);
   const svg = renderWbQuantChartSvg(summary, { targetStripId, dark });
-  const svgBlob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
-  const url = URL.createObjectURL(svgBlob);
-  try {
-    const img = await new Promise((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('定量柱状图 SVG 栅格化失败'));
-      el.src = url;
-    });
-    const canvas = document.createElement('canvas');
-    canvas.width = 1760;
-    canvas.height = 840;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Canvas 上下文不可用');
-    ctx.fillStyle = dark ? '#171B19' : '#FFFFFF';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-    const pngBlob = await new Promise((resolve, reject) => {
-      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('PNG 导出失败'))), 'image/png');
-    });
-    const safeName = String(wbAssay?.name || 'wb-quant').replace(/[^\w.\-\u4e00-\u9fa5]+/g, '_');
-    triggerBlobDownload(`${safeName}_quant_chart_2x.png`, pngBlob, 'image/png');
-  } finally {
-    URL.revokeObjectURL(url);
-  }
+  const pngBlob = await rasterizeSvgToPngBlob(svg, 1760, 840, dark ? '#171B19' : '#FFFFFF');
+  const safeName = toSafeFilename(wbAssay?.name, 'wb-quant');
+  triggerBlobDownload(`${safeName}_quant_chart_2x.png`, pngBlob, 'image/png');
 }
 
 export function triggerWbQuantCsvExport(wbAssay) {
   const summary = computeWbQuantSummary(wbAssay);
   const csv = formatWbQuantCsv(wbAssay, summary);
-  const safeName = String(wbAssay?.name || 'wb-quant').replace(/[^\w.\-\u4e00-\u9fa5]+/g, '_');
+  const safeName = toSafeFilename(wbAssay?.name, 'wb-quant');
   triggerBlobDownload(`${safeName}_quant.csv`, csv, 'text/csv;charset=utf-8');
 }
 

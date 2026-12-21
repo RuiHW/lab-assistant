@@ -1,3 +1,4 @@
+import { escXml } from '../../shared/src/utils.js';
 import { classifyIndel } from './bam.js';
 import { summarizeBatchResults } from './batch.js';
 
@@ -16,14 +17,6 @@ const CLASS_COLORS = {
   WT: '#10B981',
   EDITED: '#2563EB'
 };
-
-function escXml(val) {
-  return String(val ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
 
 function fmtInt(n) {
   return Number(n || 0).toLocaleString('en-US');

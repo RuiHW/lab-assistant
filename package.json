@@ -1,6 +1,6 @@
 {
   "name": "lab-assistant",
-  "version": "0.9.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -13,6 +13,7 @@
     "icons": "node scripts/generate-app-icons.mjs",
     "build:web": "node scripts/prepare-web-dist.mjs",
     "build:standalone": "node scripts/build-standalone.mjs",
-    "serve": "node scripts/serve.mjs"
+    "serve": "node scripts/serve.mjs",
+    "test:e2e": "node tests/e2e/verify-e2e.mjs"
   }
 }

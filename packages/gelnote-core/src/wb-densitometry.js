@@ -1,27 +1,13 @@
-import { clamp, median } from './math.js';
-
-function escXml(val) {
-  return String(val ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-function roundNum(val, digits = 3) {
-  const f = Math.pow(10, digits);
-  return Math.round((Number(val) || 0) * f) / f;
-}
+import { renderScatterBarChartSvg } from '../../shared/src/charts.js';
+import { calcMean, calcSampleSd, clamp, csvCell, escXml, inferGroupName, roundNum } from '../../shared/src/utils.js';
+import { median } from './math.js';
 
 /**
  * Infer experimental group name from lane label by stripping trailing replicate suffix.
  * e.g. "Ctrl-1" -> "Ctrl", "KO_2" -> "KO", "Treat 3" -> "Treat", "WT(1)" -> "WT".
  */
 export function inferLaneGroupName(label) {
-  const raw = String(label || '').trim();
-  if (!raw) return 'Group';
-  const stripped = raw.replace(/(?:[\s\-_#]+|\()(\d+)\)?$/, '').trim();
-  return stripped || raw;
+  return inferGroupName(label, 'Group');
 }
 
 /**
@@ -125,17 +111,6 @@ export function measureStripDensitometry(
       areaPx
     };
   });
-}
-
-function calcMean(vals) {
-  if (!vals.length) return 0;
-  return vals.reduce((acc, v) => acc + v, 0) / vals.length;
-}
-
-function calcSampleSd(vals, mean) {
-  if (vals.length <= 1) return 0;
-  const variance = vals.reduce((acc, v) => acc + (v - mean) * (v - mean), 0) / (vals.length - 1);
-  return Math.sqrt(Math.max(0, variance));
 }
 
 /**
@@ -261,62 +236,20 @@ export function computeWbQuantSummary(wbAssay) {
  * Render an 880×420 SVG bar chart with Mean ± SD error whiskers and individual replicate scatter dots.
  */
 export function renderWbQuantChartSvg(quantSummary, { targetStripId = null, dark = false } = {}) {
-  const width = 880;
-  const height = 420;
-  const pal = dark
-    ? {
-        bg: '#171B19',
-        panel: '#1E2421',
-        axis: '#64746C',
-        grid: 'rgba(220, 232, 226, 0.1)',
-        text: '#E9EFEA',
-        muted: '#94A39B',
-        bar: '#67A989',
-        barStroke: '#82BF9F',
-        dot: '#E9EFEA',
-        dotStroke: '#171B19',
-        refLine: '#E09F52'
-      }
-    : {
-        bg: '#FFFFFF',
-        panel: '#FCFCFA',
-        axis: '#47504A',
-        grid: 'rgba(24, 30, 26, 0.08)',
-        text: '#181B19',
-        muted: '#6C7570',
-        bar: '#386650',
-        barStroke: '#2B513F',
-        dot: '#181B19',
-        dotStroke: '#FFFFFF',
-        refLine: '#B46917'
-      };
-
   const targets = quantSummary?.targets || [];
   const target =
     (targetStripId ? targets.find((t) => t.stripId === targetStripId) : null) ||
     targets[0] ||
     null;
 
-  const parts = [];
-  const add = (s) => parts.push(s);
-  add(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`);
-  add(
-    '<style>' +
-      'text{font-family:"PingFang SC","Noto Sans SC",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;}' +
-      '.mono{font-family:"JetBrains Mono","SFMono-Regular",ui-monospace,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums;}' +
-      '</style>'
-  );
-  add(`<rect x="0" y="0" width="${width}" height="${height}" rx="16" fill="${pal.bg}"/>`);
-
   if (!target || !target.groups.length) {
-    add(
-      `<text x="${width / 2}" y="${height / 2 - 6}" text-anchor="middle" font-size="14" font-weight="600" fill="${pal.muted}">尚无灰度定量结果</text>`
-    );
-    add(
-      `<text x="${width / 2}" y="${height / 2 + 18}" text-anchor="middle" font-size="12" fill="${pal.muted}">请先在条带画布上生成 ROI 框并点击「重新计算灰度」</text>`
-    );
-    add('</svg>');
-    return parts.join('');
+    return renderScatterBarChartSvg({
+      width: 880,
+      height: 420,
+      dark,
+      emptyTitle: '尚无灰度定量结果',
+      emptySubtitle: '请先在条带画布上生成 ROI 框并点击「重新计算灰度」'
+    });
   }
 
   const yTitle = target.isControlNormalized
@@ -325,94 +258,25 @@ export function renderWbQuantChartSvg(quantSummary, { targetStripId = null, dark
       ? `${target.label} / ${target.controlLabel} 比值`
       : '净积分灰度 (Net IntDen)';
 
-  add(`<text x="34" y="34" font-size="16" font-weight="700" fill="${pal.text}">${escXml(target.label)}${target.kdaLabel ? ` (${escXml(target.kdaLabel)})` : ''} 定量统计</text>`);
-  add(`<text x="34" y="54" font-size="11.5" fill="${pal.muted}">${escXml(yTitle)} · Mean ± SD（含单泳道重复散点）</text>`);
-
-  const plotX = 88;
-  const plotY = 80;
-  const plotW = 752;
-  const plotH = 278;
-  const plotBottom = plotY + plotH;
-
-  let maxDataVal = target.isControlNormalized ? 1.2 : 0;
-  for (const g of target.groups) {
-    maxDataVal = Math.max(maxDataVal, g.mean + g.sd, ...(g.values || []));
-  }
-  const yMax = maxDataVal > 0 ? maxDataVal * 1.18 : 1;
-
-  const yToPx = (v) => plotBottom - (clamp(v, 0, yMax) / yMax) * plotH;
-
-  // Horizontal grid + Y ticks
-  const tickCount = 5;
-  for (let i = 0; i <= tickCount; i += 1) {
-    const val = (yMax * i) / tickCount;
-    const py = yToPx(val);
-    add(`<line x1="${plotX}" y1="${py.toFixed(1)}" x2="${plotX + plotW}" y2="${py.toFixed(1)}" stroke="${pal.grid}" stroke-width="1"/>`);
-    const fmt = yMax >= 100 ? Math.round(val).toString() : val.toFixed(2);
-    add(`<text class="mono" x="${plotX - 10}" y="${(py + 3.5).toFixed(1)}" text-anchor="end" font-size="10.5" fill="${pal.muted}">${fmt}</text>`);
-  }
-
-  // Control baseline = 1.0 dashed guide
-  if (target.isControlNormalized) {
-    const refY = yToPx(1.0);
-    add(`<line x1="${plotX}" y1="${refY.toFixed(1)}" x2="${plotX + plotW}" y2="${refY.toFixed(1)}" stroke="${pal.refLine}" stroke-width="1.4" stroke-dasharray="5 4"/>`);
-    add(`<text class="mono" x="${plotX + plotW - 4}" y="${(refY - 6).toFixed(1)}" text-anchor="end" font-size="10" font-weight="600" fill="${pal.refLine}">Ctrl = 1.0</text>`);
-  }
-
-  // Axes
-  add(`<line x1="${plotX}" y1="${plotY}" x2="${plotX}" y2="${plotBottom}" stroke="${pal.axis}" stroke-width="1.3"/>`);
-  add(`<line x1="${plotX}" y1="${plotBottom}" x2="${plotX + plotW}" y2="${plotBottom}" stroke="${pal.axis}" stroke-width="1.3"/>`);
-
-  const nGroups = target.groups.length;
-  const slotW = plotW / Math.max(1, nGroups);
-  const barW = Math.min(72, slotW * 0.52);
-
-  target.groups.forEach((g, idx) => {
-    const cx = plotX + idx * slotW + slotW / 2;
-    const barTop = yToPx(g.mean);
-    const barH = Math.max(1, plotBottom - barTop);
-
-    add(`<rect x="${(cx - barW / 2).toFixed(1)}" y="${barTop.toFixed(1)}" width="${barW.toFixed(1)}" height="${barH.toFixed(1)}" rx="6" fill="${pal.bar}" fill-opacity="0.72" stroke="${pal.barStroke}" stroke-width="1.2"/>`);
-
-    // SD error bar
-    if (g.sd > 0) {
-      const errTop = yToPx(g.mean + g.sd);
-      const errBot = yToPx(Math.max(0, g.mean - g.sd));
-      const capW = Math.min(18, barW * 0.34);
-      add(`<line x1="${cx.toFixed(1)}" y1="${errTop.toFixed(1)}" x2="${cx.toFixed(1)}" y2="${errBot.toFixed(1)}" stroke="${pal.text}" stroke-width="1.5"/>`);
-      add(`<line x1="${(cx - capW / 2).toFixed(1)}" y1="${errTop.toFixed(1)}" x2="${(cx + capW / 2).toFixed(1)}" y2="${errTop.toFixed(1)}" stroke="${pal.text}" stroke-width="1.5"/>`);
-      add(`<line x1="${(cx - capW / 2).toFixed(1)}" y1="${errBot.toFixed(1)}" x2="${(cx + capW / 2).toFixed(1)}" y2="${errBot.toFixed(1)}" stroke="${pal.text}" stroke-width="1.5"/>`);
-    }
-
-    // Replicate scatter dots with deterministic horizontal jitter
-    const dotCount = g.values.length;
-    g.values.forEach((v, di) => {
-      const jitterSpread = Math.min(barW * 0.55, 28);
-      const offset =
-        dotCount <= 1 ? 0 : ((di / (dotCount - 1)) - 0.5) * jitterSpread;
-      const dx = cx + offset;
-      const dy = yToPx(v);
-      add(`<circle cx="${dx.toFixed(1)}" cy="${dy.toFixed(1)}" r="4" fill="${pal.dot}" stroke="${pal.dotStroke}" stroke-width="1.3"/>`);
-    });
-
-    // Mean value label above whisker
-    const labelVal = yMax >= 100 ? Math.round(g.mean).toString() : g.mean.toFixed(2);
-    const valY = Math.max(plotY + 12, yToPx(g.mean + g.sd) - 8);
-    add(`<text class="mono" x="${cx.toFixed(1)}" y="${valY.toFixed(1)}" text-anchor="middle" font-size="10.5" font-weight="600" fill="${pal.text}">${labelVal}</text>`);
-
-    // Group label & sample size
-    add(`<text x="${cx.toFixed(1)}" y="${plotBottom + 20}" text-anchor="middle" font-size="12" font-weight="600" fill="${pal.text}">${escXml(g.group)}</text>`);
-    add(`<text class="mono" x="${cx.toFixed(1)}" y="${plotBottom + 36}" text-anchor="middle" font-size="10.2" fill="${pal.muted}">n=${g.n}</text>`);
+  return renderScatterBarChartSvg({
+    width: 880,
+    height: 420,
+    dark,
+    title: `${target.label}${target.kdaLabel ? ` (${target.kdaLabel})` : ''} 定量统计`,
+    subtitle: `${yTitle} · Mean ± SD（含单泳道重复散点）`,
+    plot: { x: 88, y: 80, w: 752, h: 278 },
+    minYMax: target.isControlNormalized ? 1.2 : 0,
+    yPadRatio: 1.18,
+    refLine: target.isControlNormalized ? { value: 1.0, label: 'Ctrl = 1.0' } : null,
+    groups: target.groups.map((g) => ({
+      group: g.group,
+      n: g.n,
+      value: g.mean,
+      errLow: g.mean - g.sd,
+      errHigh: g.mean + g.sd,
+      values: g.values || []
+    }))
   });
-
-  add('</svg>');
-  return parts.join('');
-}
-
-function csvCell(v) {
-  const s = String(v ?? '');
-  if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
-  return s;
 }
 
 /**

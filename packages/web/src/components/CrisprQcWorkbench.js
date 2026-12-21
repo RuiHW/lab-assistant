@@ -17,6 +17,7 @@ import {
 } from '../../../crispr-qc-core/src/index.js';
 import { bytesToBase64, getTauriInvoke } from '../platform/runtime.js';
 import { escapeHtml } from '../utils/dom.js';
+import { rasterizeSvgToPngBlob, triggerBlobDownload } from '../utils/export.js';
 import { iconHtml } from './Icons.js';
 
 // Runtime-only File handles (raw BAM/FASTQ never leave this device or enter JSON shards)
@@ -368,52 +369,6 @@ export function extractSvgDimensions(svgStr, fallbackW = 1440, fallbackH = 1000)
     width: wm ? Math.round(Number(wm[1])) : fallbackW,
     height: hm ? Math.round(Number(hm[1])) : fallbackH
   };
-}
-
-export async function rasterizeSvgToPngBlob(svgStr, targetWidth = 2880, targetHeight = 2000, background = '#F8FAFC') {
-  const svgBlob = new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' });
-  const svgUrl = URL.createObjectURL(svgBlob);
-  try {
-    const img = await new Promise((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('SVG 图像光栅化加载失败'));
-      el.src = svgUrl;
-    });
-    const canvas = document.createElement('canvas');
-    canvas.width = targetWidth;
-    canvas.height = targetHeight;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('无法创建 Canvas 2D 上下文');
-    ctx.fillStyle = background;
-    ctx.fillRect(0, 0, targetWidth, targetHeight);
-    ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
-
-    const pngBlob = await new Promise((resolve, reject) => {
-      canvas.toBlob((blob) => {
-        if (blob) resolve(blob);
-        else reject(new Error('PNG 编码失败'));
-      }, 'image/png');
-    });
-    return pngBlob;
-  } finally {
-    URL.revokeObjectURL(svgUrl);
-  }
-}
-
-export function triggerBlobDownload(filename, contentOrBlob, mimeType = 'text/plain;charset=utf-8') {
-  const blob =
-    contentOrBlob instanceof Blob
-      ? contentOrBlob
-      : new Blob([contentOrBlob], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
 function renderInputPanel(state, allAnimals) {

@@ -45,22 +45,22 @@ export function renderBreedingWorkbench(state) {
 
   return `
     <div class="lab-stack-lg">
-      <section class="lab-kpi-row">
-        <div class="lab-kpi-card">
-          <div class="lab-kpi-label">在配繁育笼</div>
-          <div class="lab-kpi-value lab-mono">${activeCount}</div>
+      <section class="lab-stat-strip">
+        <div class="lab-stat-card">
+          <div class="lab-stat-label">在配繁育笼</div>
+          <div class="lab-stat-value lab-mono">${activeCount}</div>
         </div>
-        <div class="lab-kpi-card">
-          <div class="lab-kpi-label">累计登记胎数</div>
-          <div class="lab-kpi-value lab-mono">${totalLitters}</div>
+        <div class="lab-stat-card">
+          <div class="lab-stat-label">累计登记胎数</div>
+          <div class="lab-stat-value lab-mono">${totalLitters}</div>
         </div>
-        <div class="lab-kpi-card">
-          <div class="lab-kpi-label">待剪尾/离乳预警</div>
-          <div class="lab-kpi-value lab-mono ${dueLitters > 0 ? 'lab-text-danger' : 'lab-text-sage'}">${dueLitters}</div>
+        <div class="lab-stat-card ${dueLitters > 0 ? 'is-alert' : ''}">
+          <div class="lab-stat-label">待剪尾/离乳预警</div>
+          <div class="lab-stat-value lab-mono ${dueLitters > 0 ? 'lab-text-danger' : 'lab-text-sage'}">${dueLitters}</div>
         </div>
-        <div class="lab-kpi-card">
-          <div class="lab-kpi-label">总配笼记录</div>
-          <div class="lab-kpi-value lab-mono">${breedings.length}</div>
+        <div class="lab-stat-card">
+          <div class="lab-stat-label">总配笼记录</div>
+          <div class="lab-stat-value lab-mono">${breedings.length}</div>
         </div>
       </section>
 

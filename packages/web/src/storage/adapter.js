@@ -1,3 +1,5 @@
+import { deepClone } from '../../../shared/src/utils.js';
+
 export const COLLECTIONS = [
   'cohorts',
   'biobank',
@@ -30,9 +32,7 @@ const DB_NAME = 'lab_assistant_mvp_v1';
 const DB_VERSION = 5; // v5 adds breedings & projects collections
 const LS_KEY = 'lab_assistant_mvp_fallback_v1';
 
-function clone(obj) {
-  return JSON.parse(JSON.stringify(obj));
-}
+const clone = deepClone;
 
 function getId(collection, entity) {
   const key = ID_FIELDS[collection];

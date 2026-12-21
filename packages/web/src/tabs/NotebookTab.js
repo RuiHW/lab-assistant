@@ -11,9 +11,9 @@ import {
 } from '../../../gelnote-core/src/index.js';
 import { renderCrisprReportSvg } from '../../../crispr-qc-core/src/index.js';
 import { escapeHtml } from '../utils/dom.js';
+import { blobToDataUrl, toSafeFilename, triggerBlobDownload } from '../utils/export.js';
 import { iconHtml } from '../components/Icons.js';
 import { renderModalShell } from '../components/Modal.js';
-import { triggerBlobDownload } from '../components/CrisprQcWorkbench.js';
 
 const PROJECT_STATUS_LABELS = {
   active: { text: '进行中', cls: 'lab-badge--sage' },
@@ -64,20 +64,11 @@ async function collectExtraVisuals(reportData, adapter) {
   return { extraSvgs, mediaDataUrls };
 }
 
-function blobToDataUrl(blob) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(reader.error || new Error('read failed'));
-    reader.readAsDataURL(blob);
-  });
-}
-
 export async function triggerElnHtmlExport({ state, adapter, scope, projectId, entryId, dateFrom, dateTo, customSummary }) {
   const reportData = collectElnReportData({ state, scope, projectId, entryId, dateFrom, dateTo, customSummary });
   const { extraSvgs, mediaDataUrls } = await collectExtraVisuals(reportData, adapter);
   const html = renderElnReportHtml(reportData, { extraSvgs, mediaDataUrls });
-  const safeName = String(reportData.title || 'lab_report').replace(/[^A-Za-z0-9\u4e00-\u9fa5_-]+/g, '_').slice(0, 48);
+  const safeName = toSafeFilename(reportData.title, 'lab_report').slice(0, 48);
   triggerBlobDownload(`${safeName}.html`, new Blob([html], { type: 'text/html;charset=utf-8' }), 'text/html;charset=utf-8');
   return html;
 }
@@ -85,7 +76,7 @@ export async function triggerElnHtmlExport({ state, adapter, scope, projectId, e
 export function triggerElnMarkdownExport({ state, scope, projectId, entryId, dateFrom, dateTo, customSummary }) {
   const reportData = collectElnReportData({ state, scope, projectId, entryId, dateFrom, dateTo, customSummary });
   const md = renderElnReportMarkdown(reportData);
-  const safeName = String(reportData.title || 'lab_report').replace(/[^A-Za-z0-9\u4e00-\u9fa5_-]+/g, '_').slice(0, 48);
+  const safeName = toSafeFilename(reportData.title, 'lab_report').slice(0, 48);
   triggerBlobDownload(`${safeName}.md`, new Blob([md], { type: 'text/markdown;charset=utf-8' }), 'text/markdown;charset=utf-8');
   return md;
 }

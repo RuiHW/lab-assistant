@@ -1,13 +1,6 @@
 import { computeLitterGenotypeStats, computeWeightSeries, renderWeightChartSvg } from './breeding-weight.js';
 import { computeQpcrDdct, renderQpcrChartSvg } from './qpcr.js';
-
-function escHtml(str) {
-  return String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
+import { escXml as escHtml } from './utils.js';
 
 function inDateRange(dateStr, from, to) {
   if (!from && !to) return true;

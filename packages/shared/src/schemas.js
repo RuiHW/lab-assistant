@@ -1,4 +1,5 @@
 import { parseCoord, validateGridDimensions } from './grid.js';
+import { clamp } from './utils.js';
 
 function isPlainObject(v) {
   return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
@@ -24,11 +25,7 @@ function pass(data) {
   return { ok: true, data, errors: [] };
 }
 
-function clampNum(v, lo, hi) {
-  const n = Number(v);
-  if (!Number.isFinite(n)) return lo;
-  return Math.max(lo, Math.min(hi, n));
-}
+const clampNum = clamp;
 
 export const STORAGE_ZONES = ['-80℃', '-20℃', '4℃', 'LN2'];
 export const REAGENT_CATEGORIES = ['primary_ab', 'secondary_ab', 'primer_sgrna', 'plasmid_virus'];
@@ -346,6 +343,15 @@ export function validateAssay(input) {
         if (isNonEmptyString(sk)) sampleGroups[sk.trim()] = String(sv || '').trim();
       }
     }
+    const geneEfficiencies = {};
+    if (isPlainObject(qpcrCfg.geneEfficiencies)) {
+      for (const [gk, gv] of Object.entries(qpcrCfg.geneEfficiencies)) {
+        const effNum = Number(gv);
+        if (isNonEmptyString(gk) && Number.isFinite(effNum)) {
+          geneEfficiencies[gk.trim()] = Math.round(clampNum(effNum, 50, 130) * 10) / 10;
+        }
+      }
+    }
 
     return pass({
       ...input,
@@ -359,7 +365,10 @@ export function validateAssay(input) {
         refGenes: Array.isArray(qpcrCfg.refGenes) ? qpcrCfg.refGenes.map((g) => String(g || '').trim()).filter(Boolean) : [],
         controlGroup: String(qpcrCfg.controlGroup || '').trim(),
         sdThreshold: clampNum(qpcrCfg.sdThreshold ?? 0.5, 0.1, 5),
-        sampleGroups
+        sampleGroups,
+        geneEfficiencies,
+        strictRefComplete: qpcrCfg.strictRefComplete !== false,
+        chartScale: qpcrCfg.chartScale === 'log2' ? 'log2' : 'fc'
       },
       wells: normalizedWells
     });
@@ -834,6 +843,17 @@ export function validateReagent(input) {
     }
   }
 
+  const effRaw = input.primerEfficiency;
+  let primerEfficiency = null;
+  if (effRaw !== undefined && effRaw !== null && String(effRaw).trim() !== '') {
+    const parsedEff = Number(effRaw);
+    if (!Number.isFinite(parsedEff) || parsedEff < 50 || parsedEff > 130) {
+      errors.push('引物扩增效率 primerEfficiency 需在 50%–130% 之间');
+    } else {
+      primerEfficiency = Math.round(parsedEff * 10) / 10;
+    }
+  }
+
   if (errors.length > 0) return fail(errors);
 
   const storageZone = STORAGE_ZONES.includes(input.storageZone) ? input.storageZone : '-20℃';
@@ -845,6 +865,7 @@ export function validateReagent(input) {
     category: input.category,
     targetProtein: String(input.targetProtein || '').trim(),
     expectedKda,
+    primerEfficiency,
     hostSpecies: String(input.hostSpecies || '').trim(),
     brand: String(input.brand || '').trim(),
     catalogNo: String(input.catalogNo || '').trim(),

@@ -1,0 +1,565 @@
+import { toLocalDateString } from '../../../shared/src/index.js';
+import { triggerBlobDownload } from '../utils/export.js';
+import { clearGelRuntime } from '../components/GelAnnotator.js';
+import { clearCrisprRuntime } from '../components/CrisprQcWorkbench.js';
+import { clearWbRuntime } from '../components/WbWorkbench.js';
+import { clearQpcrDrafts } from '../components/QpcrWorkbench.js';
+import {
+  triggerWeightChartPngExport,
+  triggerWeightChartSvgExport,
+  triggerWeightCsvExport
+} from '../components/WeightTracker.js';
+import {
+  triggerElnHtmlExport,
+  triggerElnMarkdownExport
+} from '../tabs/NotebookTab.js';
+import {
+  buildSearchItems,
+  filterSearchItems
+} from '../components/CommandPalette.js';
+
+export async function handleGeneralClick(ctx, action, actionEl) {
+  const { rootEl, store, render } = ctx;
+
+  switch (action) {
+      case 'switch-tab':
+        store.setActiveTab(actionEl.dataset.tab);
+        break;
+      case 'toggle-theme':
+        store.toggleTheme();
+        break;
+      case 'open-command-palette':
+        store.openCommandPalette();
+        break;
+      case 'close-command-palette':
+        store.closeCommandPalette();
+        break;
+      case 'cmd-backdrop-close':
+        if (event.target.classList.contains('lab-cmd-backdrop')) {
+          store.closeCommandPalette();
+        }
+        break;
+      case 'cmd-set-category':
+        store.setState({ commandCategory: actionEl.dataset.category || 'all', commandActiveIndex: 0 });
+        break;
+      case 'cmd-exec-item': {
+        const items = filterSearchItems(
+          buildSearchItems(store.state),
+          store.state.commandQuery || '',
+          store.state.commandCategory || 'all'
+        );
+        const idx = Number(actionEl.dataset.cmdIndex || 0);
+        const hit = items.find((i) => i.id === actionEl.dataset.cmdId) || items[idx];
+        store.executeCommandItem(hit);
+        break;
+      }
+      case 'set-biobank-view':
+        store.setState({ biobankViewMode: actionEl.dataset.mode === 'grid' ? 'grid' : 'spatial' });
+        break;
+      case 'set-biobank-zone-filter':
+        store.setState({ biobankZoneFilter: actionEl.dataset.zone || 'all' });
+        break;
+      case 'open-spatial-box':
+        store.setState({
+          biobankViewMode: 'grid',
+          selectedBoxId: actionEl.dataset.boxId,
+          selectedSlotCoord: 'A1',
+          highlightedSlotCoords: []
+        });
+        break;
+      case 'open-new-reagent-modal':
+        store.setState({ modal: { type: 'new-reagent' } });
+        break;
+      case 'open-edit-reagent-modal':
+        store.setState({ modal: { type: 'edit-reagent', reagentId: actionEl.dataset.reagentId } });
+        break;
+      case 'reagent-set-cat':
+        store.setState({ reagentCategoryFilter: actionEl.dataset.category || 'all' });
+        break;
+      case 'reagent-set-stock':
+        store.setState({ reagentStockFilter: actionEl.dataset.stock || 'all' });
+        break;
+      case 'reagent-cycle-stock':
+        await store.cycleReagentStockStatus(actionEl.dataset.reagentId);
+        break;
+      case 'go-sop-tab':
+        store.setState({ activeTab: 'biobank', biobankSubTab: 'sop_audit' });
+        break;
+      case 'close-modal':
+        store.setState({ modal: null });
+        break;
+      case 'open-settings-modal':
+        store.setState({ modal: { type: 'settings' } });
+        break;
+      case 'dismiss-toast':
+        store.dismissToast(actionEl.dataset.toastId);
+        break;
+      case 'toast-action': {
+        const toast = store.state.toasts.find((t) => t.id === actionEl.dataset.toastId);
+        if (toast?.action?.onClick) {
+          toast.action.onClick();
+        }
+        store.dismissToast(actionEl.dataset.toastId);
+        break;
+      }
+
+      // Cross-module jumps
+      case 'jump-cryo':
+        store.setState({ modal: null });
+        store.jumpToCryoSlot(actionEl.dataset.boxId, actionEl.dataset.coord);
+        break;
+      case 'jump-cage':
+        store.jumpToCage(actionEl.dataset.cohortId, actionEl.dataset.cageId);
+        break;
+      case 'jump-assay':
+        store.setState({ modal: null });
+        store.jumpToAssay(actionEl.dataset.assayId, actionEl.dataset.subtab || 'plate');
+        break;
+
+      // Tab 1: Today
+      case 'select-today-date':
+        store.setState({ todaySelectedDate: actionEl.dataset.date || null });
+        break;
+      case 'open-new-schedule-modal':
+        store.setState({
+          modal: { type: 'new-schedule', scheduleId: actionEl.dataset.scheduleId || '' }
+        });
+        break;
+      case 'open-edit-step-modal':
+        store.setState({
+          modal: {
+            type: 'edit-step',
+            scheduleId: actionEl.dataset.scheduleId,
+            stepId: actionEl.dataset.stepId
+          }
+        });
+        break;
+      case 'restart-step-timer':
+        await store.restartStepTimer(actionEl.dataset.scheduleId, actionEl.dataset.stepId);
+        break;
+      case 'start-step':
+        await store.startScheduleStep(actionEl.dataset.scheduleId, actionEl.dataset.stepId);
+        break;
+      case 'complete-step':
+        await store.completeScheduleStep(actionEl.dataset.scheduleId, actionEl.dataset.stepId);
+        break;
+      case 'toggle-step-done':
+        await store.toggleScheduleStep(actionEl.dataset.scheduleId, actionEl.dataset.stepId);
+        break;
+      case 'quick-check-cage':
+        await store.completeCageCheck(actionEl.dataset.cohortId, actionEl.dataset.cageId, '今日工作台快捷确认');
+        break;
+
+      // Tab 2: Animals
+      case 'set-animal-filter':
+        store.setState({ animalFilter: actionEl.dataset.filter });
+        break;
+      case 'open-complete-check-modal':
+        store.setState({
+          modal: { type: 'complete-check', cohortId: actionEl.dataset.cohortId, cageId: actionEl.dataset.cageId }
+        });
+        break;
+      case 'open-edit-cage-check-modal':
+        store.setState({
+          modal: { type: 'edit-cage-check', cohortId: actionEl.dataset.cohortId, cageId: actionEl.dataset.cageId }
+        });
+        break;
+      case 'open-cage-history-modal':
+        store.setState({
+          modal: { type: 'cage-history', cohortId: actionEl.dataset.cohortId, cageId: actionEl.dataset.cageId }
+        });
+        break;
+      case 'open-new-cohort-modal':
+        store.setState({ modal: { type: 'new-cohort' } });
+        break;
+      case 'open-edit-cohort-modal':
+        store.setState({ modal: { type: 'edit-cohort', cohortId: actionEl.dataset.cohortId } });
+        break;
+      case 'open-add-cage-modal':
+        store.setState({ modal: { type: 'add-cage', cohortId: actionEl.dataset.cohortId } });
+        break;
+      case 'open-edit-cage-modal':
+        store.setState({
+          modal: { type: 'edit-cage', cohortId: actionEl.dataset.cohortId, cageId: actionEl.dataset.cageId }
+        });
+        break;
+      case 'open-add-animal-modal':
+        store.setState({
+          modal: { type: 'add-animal', cohortId: actionEl.dataset.cohortId, cageId: actionEl.dataset.cageId }
+        });
+        break;
+      case 'open-animal-detail':
+        store.setState({
+          modal: { type: 'animal-detail', cohortId: actionEl.dataset.cohortId, animalId: actionEl.dataset.animalId }
+        });
+        break;
+      case 'open-harvest-modal': {
+        const firstCohort = store.state.cohorts[0];
+        const firstBox = store.state.biobank[0];
+        if (!firstCohort || !firstBox) {
+          store.toast(
+            !firstCohort ? '请先在动物页新建至少 1 个动物批次' : '请先在样本库新建至少 1 个冻存盒',
+            'info'
+          );
+          break;
+        }
+        const defaultAlive = (firstCohort?.animals || [])
+          .filter((a) => a.status === 'alive')
+          .slice(0, 2)
+          .map((a) => a.animalId);
+        store.setState({
+          modal: {
+            type: 'endpoint-harvest',
+            cohortId: firstCohort.cohortId,
+            boxId: firstBox.boxId,
+            animalIds: defaultAlive,
+            tissues: ['血清', '肝脏'],
+            markHarvested: true
+          }
+        });
+        break;
+      }
+      case 'harvest-toggle-animal': {
+        const m = store.state.modal;
+        if (!m || m.type !== 'endpoint-harvest') break;
+        const id = actionEl.dataset.animalId;
+        const next = m.animalIds.includes(id) ? m.animalIds.filter((x) => x !== id) : [...m.animalIds, id];
+        store.setState({ modal: { ...m, animalIds: next } });
+        break;
+      }
+      case 'harvest-select-cage': {
+        const m = store.state.modal;
+        if (!m || m.type !== 'endpoint-harvest') break;
+        const cohort = store.state.cohorts.find((c) => c.cohortId === m.cohortId);
+        const cageIds = (cohort?.animals || [])
+          .filter((a) => a.cageId === actionEl.dataset.cageId)
+          .map((a) => a.animalId);
+        const merged = Array.from(new Set([...m.animalIds, ...cageIds]));
+        store.setState({ modal: { ...m, animalIds: merged } });
+        break;
+      }
+      case 'harvest-toggle-tissue': {
+        const m = store.state.modal;
+        if (!m || m.type !== 'endpoint-harvest') break;
+        const t = actionEl.dataset.tissue;
+        const next = m.tissues.includes(t) ? m.tissues.filter((x) => x !== t) : [...m.tissues, t];
+        store.setState({ modal: { ...m, tissues: next } });
+        break;
+      }
+      case 'harvest-submit': {
+        const m = store.state.modal;
+        if (!m || m.type !== 'endpoint-harvest') break;
+        const ok = await store.executeEndpointHarvest(m);
+        if (ok) store.setState({ modal: null });
+        break;
+      }
+
+      // Tab 3: Molecular
+      case 'set-animals-subtab':
+        store.setState({ animalsSubTab: actionEl.dataset.subtab || 'cohorts' });
+        break;
+      case 'open-new-breeding-modal':
+        store.setState({ modal: { type: 'new-breeding' } });
+        break;
+      case 'open-edit-breeding-modal':
+        store.setState({ modal: { type: 'edit-breeding', breedingId: actionEl.dataset.breedingId } });
+        break;
+      case 'open-add-litter-modal':
+        store.setState({ modal: { type: 'add-litter', breedingId: actionEl.dataset.breedingId } });
+        break;
+      case 'open-wean-litter-modal':
+        store.setState({
+          modal: {
+            type: 'wean-litter',
+            breedingId: actionEl.dataset.breedingId,
+            litterId: actionEl.dataset.litterId
+          }
+        });
+        break;
+      case 'open-batch-weight-modal':
+        store.setState({
+          modal: {
+            type: 'batch-weight',
+            cohortId: actionEl.dataset.cohortId,
+            cageId: actionEl.dataset.cageId
+          }
+        });
+        break;
+      case 'animal-delete-weight':
+        await store.deleteAnimalWeight(
+          actionEl.dataset.cohortId,
+          actionEl.dataset.animalId,
+          Number(actionEl.dataset.weightIndex)
+        );
+        break;
+      case 'weight-group-by':
+        store.setState({ weightGroupBy: actionEl.dataset.groupBy === 'genotype' ? 'genotype' : 'group' });
+        break;
+      case 'weight-export-svg': {
+        const cohort = store.state.cohorts.find((c) => c.cohortId === actionEl.dataset.cohortId);
+        if (cohort) triggerWeightChartSvgExport(cohort, store.state.weightGroupBy, store.state.theme === 'dark');
+        break;
+      }
+      case 'weight-export-png': {
+        const cohort = store.state.cohorts.find((c) => c.cohortId === actionEl.dataset.cohortId);
+        if (cohort) {
+          try {
+            await triggerWeightChartPngExport(cohort, store.state.weightGroupBy, store.state.theme === 'dark');
+            store.toast('已导出体重曲线 2× PNG', 'success');
+          } catch (err) {
+            store.toast(`导出 PNG 失败：${err?.message || String(err)}`, 'error');
+          }
+        }
+        break;
+      }
+      case 'weight-export-csv': {
+        const cohort = store.state.cohorts.find((c) => c.cohortId === actionEl.dataset.cohortId);
+        if (cohort) triggerWeightCsvExport(cohort, store.state.weightGroupBy);
+        break;
+      }
+      case 'open-new-project-modal':
+        store.setState({ modal: { type: 'new-project' } });
+        break;
+      case 'open-edit-project-modal':
+        store.setState({ modal: { type: 'edit-project', projectId: actionEl.dataset.projectId } });
+        break;
+      case 'open-new-eln-entry-modal':
+        store.setState({ modal: { type: 'new-eln-entry', projectId: actionEl.dataset.projectId } });
+        break;
+      case 'open-edit-eln-entry-modal':
+        store.setState({
+          modal: {
+            type: 'edit-eln-entry',
+            projectId: actionEl.dataset.projectId,
+            entryId: actionEl.dataset.entryId
+          }
+        });
+        break;
+      case 'open-export-eln-modal':
+        store.setState({
+          modal: {
+            type: 'export-eln-report',
+            scope: actionEl.dataset.scope || 'range',
+            projectId: actionEl.dataset.projectId || store.state.selectedProjectId || ''
+          }
+        });
+        break;
+      case 'eln-quick-export-html':
+        await triggerElnHtmlExport({
+          state: store.state,
+          adapter: store.adapter,
+          scope: 'entry',
+          projectId: actionEl.dataset.projectId,
+          entryId: actionEl.dataset.entryId
+        });
+        store.toast('已导出可打印 HTML/PDF 实验报告', 'success');
+        break;
+      case 'eln-quick-export-md':
+        triggerElnMarkdownExport({
+          state: store.state,
+          scope: 'entry',
+          projectId: actionEl.dataset.projectId,
+          entryId: actionEl.dataset.entryId
+        });
+        store.toast('已导出 Markdown 实验记录', 'success');
+        break;
+      case 'eln-jump-cohort':
+        store.setState({
+          activeTab: 'animals',
+          animalsSubTab: 'cohorts',
+          selectedCohortFilter: actionEl.dataset.cohortId || 'all'
+        });
+        break;
+      case 'eln-jump-breeding':
+        store.setState({ modal: null });
+        store.jumpToBreeding(actionEl.dataset.breedingId);
+        break;
+      case 'eln-jump-assay': {
+        const sub = actionEl.dataset.subtab || 'plate';
+        store.jumpToAssay(actionEl.dataset.assayId, sub);
+        if (sub === 'gel') {
+          store.setState({ gelCategory: actionEl.dataset.gelCategory === 'wb' ? 'wb' : 'agarose' });
+        }
+        break;
+      }
+      case 'eln-jump-schedule':
+        store.setState({ activeTab: 'today', todaySelectedDate: actionEl.dataset.date || null });
+        break;
+      case 'set-biobank-subtab':
+        store.setState({ biobankSubTab: actionEl.dataset.subtab });
+        break;
+      case 'open-new-box-modal':
+        store.setState({ modal: { type: 'new-box', rows: 9, cols: 9 } });
+        break;
+      case 'open-edit-box-modal':
+        store.setState({ modal: { type: 'edit-box', boxId: actionEl.dataset.boxId } });
+        break;
+      case 'box-preset-dims': {
+        const rows = Number(actionEl.dataset.rows);
+        const cols = Number(actionEl.dataset.cols);
+        store.setState({ modal: { ...store.state.modal, rows, cols } });
+        break;
+      }
+      case 'toggle-box-multiselect':
+        store.setState({
+          boxMultiSelectMode: !store.state.boxMultiSelectMode,
+          boxSelectedCoords: []
+        });
+        break;
+      case 'clear-box-selection':
+        store.setState({ boxSelectedCoords: [] });
+        break;
+      case 'batch-mark-slots':
+        await store.batchUpdateSlotStatus(
+          store.state.selectedBoxId,
+          store.state.boxSelectedCoords,
+          actionEl.dataset.status
+        );
+        break;
+      case 'batch-move-slots': {
+        const targetSelect = rootEl.querySelector('#batch-move-target-box');
+        const targetBoxId = targetSelect ? targetSelect.value : store.state.selectedBoxId;
+        await store.batchMoveSlots(
+          store.state.selectedBoxId,
+          store.state.boxSelectedCoords,
+          targetBoxId
+        );
+        break;
+      }
+      case 'toggle-slot-used': {
+        const box = store.state.biobank.find((b) => b.boxId === actionEl.dataset.boxId);
+        const slot = box?.slots?.[actionEl.dataset.coord];
+        if (!slot) break;
+        const nextStatus = slot.status === 'used' ? 'stored' : 'used';
+        await store.batchUpdateSlotStatus(box.boxId, [actionEl.dataset.coord], nextStatus);
+        break;
+      }
+      case 'clear-cryo-slot':
+        await store.batchUpdateSlotStatus(actionEl.dataset.boxId, [actionEl.dataset.coord], 'empty');
+        break;
+      case 'select-recipe': {
+        const rec = store.state.recipes.find((r) => r.recipeId === actionEl.dataset.recipeId);
+        store.setState({
+          selectedRecipeId: actionEl.dataset.recipeId,
+          recipeTargetVolumeMl: rec?.baseVolumeMl || 100
+        });
+        break;
+      }
+      case 'preset-recipe-volume':
+        store.setState({ recipeTargetVolumeMl: Number(actionEl.dataset.volume) });
+        break;
+      case 'open-new-recipe-modal':
+        store.setState({ modal: { type: 'new-recipe' } });
+        break;
+      case 'open-edit-recipe-modal':
+        store.setState({ modal: { type: 'edit-recipe', recipeId: actionEl.dataset.recipeId } });
+        break;
+      case 'open-new-template-modal':
+        store.setState({ modal: { type: 'new-template' } });
+        break;
+      case 'open-edit-template-modal':
+        store.setState({ modal: { type: 'edit-template', templateId: actionEl.dataset.templateId } });
+        break;
+      case 'open-apply-sop-modal':
+        store.setState({ modal: { type: 'apply-sop', templateId: actionEl.dataset.templateId } });
+        break;
+
+      // Dilution Calculator Actions
+      case 'toggle-audit-snapshot': {
+        const id = actionEl.dataset.logId;
+        const cur = store.state.expandedAuditIds;
+        const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
+        store.setState({ expandedAuditIds: next });
+        break;
+      }
+      case 'rollback-audit-log':
+        await store.rollbackAuditLog(actionEl.dataset.logId);
+        break;
+
+      // Settings / Backup & Confirmations
+      case 'export-backup': {
+        const bundle = await store.exportJsonBackup();
+        triggerBlobDownload(`lab-assistant-backup-${toLocalDateString(new Date())}.json`, JSON.stringify(bundle, null, 2), 'application/json');
+        store.toast('已导出完整 JSON 备份文件', 'success');
+        break;
+      }
+      case 'drive-connect':
+        await store.connectGoogleDrive();
+        break;
+      case 'drive-disconnect':
+        store.disconnectGoogleDrive();
+        break;
+      case 'drive-sync-now':
+        await store.syncGoogleDriveNow();
+        break;
+      case 'pick-desktop-data-dir':
+        await store.pickDesktopDataDir();
+        break;
+      case 'refresh-desktop-disk':
+        await store.refreshFromDisk({ quiet: false });
+        break;
+      case 'copy-mcp-config': {
+        const snippet = store.state.mcpConfigSnippet || '';
+        if (!snippet) {
+          store.toast('未获取到 MCP 配置模板', 'info');
+          break;
+        }
+        try {
+          if (navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(snippet);
+            store.toast('已复制桌面 AI 客户端 MCP 配置 JSON', 'success');
+          } else {
+            store.toast('请展开下方代码块手动复制 MCP 配置', 'info');
+          }
+        } catch (_err) {
+          store.toast('剪贴板受限，请展开下方代码块复制', 'info');
+        }
+        break;
+      }
+      case 'request-notif-permission':
+        await store.requestNotificationPermission();
+        break;
+      case 'send-test-notif':
+        await store.sendTestNotification();
+        break;
+      case 'android-pin-widget':
+        await store.requestPinTodayWidget();
+        break;
+      case 'android-open-settings':
+        await store.openAndroidAppSettings();
+        break;
+      case 'open-clear-all-modal':
+        store.setState({ modal: { type: 'confirm-clear-all' } });
+        break;
+      case 'confirm-clear-all-submit':
+        for (const a of store.state.assays) clearGelRuntime(a.assayId);
+        clearWbRuntime();
+        clearCrisprRuntime();
+        clearQpcrDrafts();
+        await store.clearAllData();
+        store.setState({ modal: null });
+        break;
+      case 'confirm-delete':
+        store.setState({
+          modal: {
+            type: 'confirm-delete',
+            entityType: actionEl.dataset.entityType,
+            entityId: actionEl.dataset.entityId,
+            parentId: actionEl.dataset.parentId || '',
+            label: actionEl.dataset.label || '所选记录'
+          }
+        });
+        break;
+      case 'confirm-delete-submit': {
+        const m = store.state.modal;
+        if (!m || m.type !== 'confirm-delete') break;
+        if (m.entityType === 'assays') clearGelRuntime(m.entityId);
+        await store.deleteEntityConfirmed(m);
+        store.setState({ modal: null });
+        break;
+      }
+    default:
+      return false;
+  }
+  return true;
+}

@@ -1504,9 +1504,19 @@ textarea.lab-input {
   height: auto;
 }
 
+/* Persistent mount zones (live inside .lab-app so dark theme variables inherit) */
+#lab-shell-root,
+#lab-modal-root,
+#lab-cmd-root {
+  display: contents;
+}
+
 /* Tables */
 .lab-table-wrap {
+  width: 100%;
+  max-width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 .lab-table {
   width: 100%;
@@ -1531,6 +1541,16 @@ textarea.lab-input {
 .lab-table td.lab-num {
   text-align: right;
   white-space: nowrap;
+}
+.lab-table tr.is-flagged {
+  background: rgba(180, 105, 23, 0.12);
+}
+[data-theme="dark"] .lab-table tr.is-flagged {
+  background: rgba(224, 159, 82, 0.14);
+}
+.lab-table tr.is-excluded {
+  opacity: 0.55;
+  text-decoration: line-through;
 }
 
 /* Tab 4: Search, Tip Callout, SOP, Audit */
@@ -1775,9 +1795,6 @@ textarea.lab-input {
 /* Mobile overflow safeguard & Dilution Calculator */
 .lab-card {
   min-width: 0;
-  max-width: 100%;
-}
-.lab-table-wrap {
   max-width: 100%;
 }
 .lab-select--compact {
@@ -2260,76 +2277,13 @@ textarea.lab-input {
   grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
   gap: 8px;
 }
-.lab-table-wrap {
-  width: 100%;
-  overflow-x: auto;
-}
-
-/* v0.9.0: qPCR, Breeding & Weight Tracker, ELN Notebook */
-.lab-grid-4 {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
-}
-.lab-kpi-row {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-}
-.lab-kpi-card {
-  background: var(--lab-surface);
-  border: 1px solid var(--lab-border);
-  border-radius: 14px;
-  padding: 12px 16px;
-}
-.lab-kpi-label {
-  font-size: 12px;
-  color: var(--lab-text-muted);
-}
-.lab-kpi-value {
-  font-size: 24px;
-  font-weight: 700;
-  margin-top: 2px;
-  color: var(--lab-text);
-}
+/* v1.0.0 / v1.0.0: qPCR, Breeding & Weight Tracker, ELN Notebook */
 .lab-qpcr-textarea {
   width: 100%;
   font-size: 12px;
   line-height: 1.5;
   resize: vertical;
   min-height: 92px;
-}
-.lab-table-scroll {
-  width: 100%;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-}
-.lab-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12.5px;
-}
-.lab-table th,
-.lab-table td {
-  text-align: left;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--lab-border);
-  white-space: nowrap;
-}
-.lab-table th {
-  font-weight: 600;
-  color: var(--lab-text-secondary);
-  background: var(--lab-surface-muted);
-}
-.lab-table tr.is-flagged {
-  background: rgba(180, 105, 23, 0.12);
-}
-[data-theme="dark"] .lab-table tr.is-flagged {
-  background: rgba(224, 159, 82, 0.14);
-}
-.lab-table tr.is-excluded {
-  opacity: 0.55;
-  text-decoration: line-through;
 }
 .lab-litter-card {
   border-left: 3px solid var(--lab-sage);
@@ -2360,11 +2314,5 @@ textarea.lab-input {
   line-height: 1.55;
   white-space: pre-wrap;
   color: var(--lab-text);
-}
-@media (max-width: 780px) {
-  .lab-grid-4,
-  .lab-kpi-row {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 

@@ -7,42 +7,8 @@
  * - Publication-ready 880×440 SVG scatter bar chart & UTF-8 BOM Prism CSV export
  */
 
-function clamp(v, lo, hi) {
-  return Math.min(hi, Math.max(lo, Number(v) || 0));
-}
-
-function roundNum(val, digits = 4) {
-  if (!Number.isFinite(val)) return 0;
-  const f = 10 ** digits;
-  return Math.round(val * f) / f;
-}
-
-function calcMean(values) {
-  if (!values.length) return 0;
-  return values.reduce((acc, v) => acc + v, 0) / values.length;
-}
-
-function calcSampleSd(values, mean = calcMean(values)) {
-  if (values.length < 2) return 0;
-  const variance = values.reduce((acc, v) => acc + (v - mean) ** 2, 0) / (values.length - 1);
-  return Math.sqrt(Math.max(0, variance));
-}
-
-function escXml(str) {
-  return String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-function csvCell(val) {
-  const s = String(val ?? '');
-  if (s.includes(',') || s.includes('"') || s.includes('\n') || s.includes('\r')) {
-    return `"${s.replace(/"/g, '""')}"`;
-  }
-  return s;
-}
+import { renderScatterBarChartSvg } from './charts.js';
+import { calcMean, calcSampleSd, clamp, csvCell, escXml, inferGroupName, roundNum } from './utils.js';
 
 function normalizeWellCoord(raw) {
   const s = String(raw || '').trim().toUpperCase().replace(/\s+/g, '');
@@ -252,10 +218,7 @@ export function parseQpcrTableText(rawText, { columnMap = null } = {}) {
  * Strip trailing replicate suffix (e.g. "Ctrl-1" -> "Ctrl", "KO_2" -> "KO", "WT #3" -> "WT").
  */
 export function inferSampleGroupName(sampleName) {
-  const s = String(sampleName || '').trim();
-  if (!s) return 'Unassigned';
-  const stripped = s.replace(/[\s_\-#]*\d+$/, '').trim();
-  return stripped || s;
+  return inferGroupName(sampleName, 'Unassigned');
 }
 
 // --- Pure JS Student-t two-tailed p-value via Lanczos log-gamma + Lentz incomplete beta ---
@@ -349,9 +312,72 @@ export function computeWelchTTest(valsA, valsB) {
 }
 
 const REF_GENE_RE = /^(gapdh|actb|b-?actin|β-?actin|actin|18s|rpl\w*|tbp|hprt1?|tub\w*|pgk1|ppia)$/i;
+const NTC_SAMPLE_RE = /^(ntc|blank|water|h2o|ddh2o|no[\s_-]*template|neg(?:ative)?[\s_-]*(?:ctrl|control)?|阴性对照|空白对照?|无模板(?:对照)?)(?:[\s_\-#]*\d+)?$/i;
+
+function pToStars(p) {
+  return p < 0.001 ? '***' : p < 0.01 ? '**' : p < 0.05 ? '*' : 'ns';
+}
 
 /**
- * Compute strict Technical Replicates -> Biological Samples -> Group Mean ± SD Livak 2^-ΔΔCt quantification.
+ * Convert standard-curve slope to amplification efficiency percentage:
+ * E% = (10^(-1/slope) - 1) * 100
+ */
+export function efficiencyFromSlope(slope) {
+  const s = Number(slope);
+  if (!Number.isFinite(s) || s >= 0) return null;
+  const pct = (10 ** (-1 / s) - 1) * 100;
+  if (!Number.isFinite(pct)) return null;
+  return {
+    efficiencyPct: roundNum(pct, 1),
+    valid: pct >= 50 && pct <= 130,
+    idealRange: pct >= 90 && pct <= 110
+  };
+}
+
+/**
+ * Auto-detect No-Template Control (NTC) / Blank / H2O sample labels.
+ */
+export function isNtcSampleName(sampleName) {
+  const s = String(sampleName || '').trim();
+  if (!s) return false;
+  return NTC_SAMPLE_RE.test(s);
+}
+
+/**
+ * Step-down Holm-Bonferroni multiple-comparison adjustment.
+ * Returns Map<key, { pRaw, pAdj, adjusted, stars }>.
+ */
+export function applyHolmBonferroni(items = []) {
+  const valid = (Array.isArray(items) ? items : []).filter((it) => it && Number.isFinite(it.pRaw));
+  const out = new Map();
+  const m = valid.length;
+  if (m === 0) return out;
+
+  const sorted = [...valid].sort((a, b) => a.pRaw - b.pRaw);
+  let prevAdj = 0;
+  for (let i = 0; i < m; i += 1) {
+    const rawAdj = (m - i) * sorted[i].pRaw;
+    const adj = clamp(Math.max(prevAdj, rawAdj), 0, 1);
+    prevAdj = adj;
+    const pAdj = roundNum(adj, 5);
+    out.set(sorted[i].key, {
+      pRaw: roundNum(sorted[i].pRaw, 5),
+      pAdj,
+      adjusted: m > 1,
+      stars: pToStars(pAdj)
+    });
+  }
+  return out;
+}
+
+/**
+ * Compute MIQE 2.0-aligned Technical Replicates -> Biological Samples -> Group quantification.
+ * Supports:
+ * - Unified log2-space Pfaffl (2001) / qBase (2007) / Livak (2001) math (E=100% reduces identically to 2^-ΔΔCt)
+ * - Geometric mean ± asymmetric SD bounds [2^(μ-SD), 2^(μ+SD)] with Control GeoMean = exact 1.0000
+ * - Welch's t-test on log2(NRQ) + Holm-Bonferroni step-down correction for multi-group designs
+ * - NTC auto-detection & contamination QC status ('pass' / 'warn' / 'fail')
+ * - Strict multi-reference completeness guard
  */
 export function computeQpcrDdct(plate) {
   const qpcrCfg = plate?.qpcr || {};
@@ -359,11 +385,23 @@ export function computeQpcrDdct(plate) {
   const configuredRefGenes = Array.isArray(qpcrCfg.refGenes) ? qpcrCfg.refGenes.filter(Boolean) : [];
   const sampleGroupsCfg = qpcrCfg.sampleGroups || {};
   const controlGroupCfg = String(qpcrCfg.controlGroup || '').trim();
+  const geneEfficienciesCfg = qpcrCfg.geneEfficiencies && typeof qpcrCfg.geneEfficiencies === 'object' ? qpcrCfg.geneEfficiencies : {};
+  const strictRefComplete = qpcrCfg.strictRefComplete !== false;
+  const chartScale = qpcrCfg.chartScale === 'log2' ? 'log2' : 'fc';
+
+  const getGeneEffPct = (gene) => {
+    const raw = geneEfficienciesCfg[gene];
+    const num = Number(raw);
+    if (raw === undefined || raw === null || raw === '' || !Number.isFinite(num)) return 100;
+    return roundNum(clamp(num, 50, 130), 1);
+  };
+  const getEffBase = (gene) => 1 + getGeneEffPct(gene) / 100;
 
   const wells = Object.values(plate?.wells || {});
   const wellRows = [];
   const geneSet = new Set();
-  const sampleSet = new Set();
+  const bioSampleSet = new Set();
+  const ntcSampleSet = new Set();
   const sampleGroupHint = new Map();
 
   for (const w of wells) {
@@ -375,14 +413,19 @@ export function computeQpcrDdct(plate) {
     if (!gene || (!hasValidCt && !undetermined)) continue;
 
     const sampleName = String(w.sampleName || w.label || w.coord || '').trim();
+    const isNtc = isNtcSampleName(sampleName);
     const explicitGroup = String(sampleGroupsCfg[sampleName] || w.sampleGroup || '').trim();
-    const group = explicitGroup || inferSampleGroupName(sampleName);
-    if (explicitGroup && !sampleGroupHint.has(sampleName)) {
+    const group = isNtc ? 'NTC' : (explicitGroup || inferSampleGroupName(sampleName));
+    if (!isNtc && explicitGroup && !sampleGroupHint.has(sampleName)) {
       sampleGroupHint.set(sampleName, explicitGroup);
     }
 
     geneSet.add(gene);
-    sampleSet.add(sampleName);
+    if (isNtc) {
+      ntcSampleSet.add(sampleName);
+    } else {
+      bioSampleSet.add(sampleName);
+    }
     wellRows.push({
       coord: w.coord,
       sampleName,
@@ -390,17 +433,26 @@ export function computeQpcrDdct(plate) {
       gene,
       ct: hasValidCt ? roundNum(ctNum, 3) : null,
       undetermined,
-      excluded: Boolean(w.excluded)
+      excluded: Boolean(w.excluded),
+      isNtc
     });
   }
 
   wellRows.sort((a, b) => a.gene.localeCompare(b.gene) || a.sampleName.localeCompare(b.sampleName) || a.coord.localeCompare(b.coord));
 
   const allGenes = Array.from(geneSet);
-  const allSamples = Array.from(sampleSet);
+  const allSamples = Array.from(bioSampleSet);
+  const ntcSamples = Array.from(ntcSampleSet);
   const suggestedRefGene = allGenes.find((g) => REF_GENE_RE.test(g.trim())) || '';
   const activeRefGenes = configuredRefGenes.filter((g) => geneSet.has(g));
   const targetGenes = allGenes.filter((g) => !activeRefGenes.includes(g));
+
+  const geneEfficiencies = {};
+  for (const g of allGenes) {
+    geneEfficiencies[g] = getGeneEffPct(g);
+  }
+  const refUsesEff = activeRefGenes.some((rg) => getGeneEffPct(rg) !== 100);
+  const usesEfficiencyCorrection = refUsesEff || targetGenes.some((tg) => getGeneEffPct(tg) !== 100);
 
   // Technical replicate aggregation: (sampleName, gene)
   const techMap = new Map();
@@ -423,6 +475,7 @@ export function computeQpcrDdct(plate) {
       sampleName: list[0].sampleName,
       group: list[0].group,
       gene: list[0].gene,
+      isNtc: list[0].isNtc,
       activeCount: activeCts.length,
       totalCount: list.length,
       meanCt: meanCt !== null ? roundNum(meanCt, 3) : null,
@@ -433,16 +486,58 @@ export function computeQpcrDdct(plate) {
     techStats.push(stat);
     techLookup.set(key, stat);
 
-    // Annotate wellRows for QC table
     for (const r of list) {
       r.techSd = stat.sd;
       r.techMeanCt = stat.meanCt;
       r.highSd = highSd;
-      r.flagged = highSd || r.undetermined;
+      r.flagged = r.isNtc ? (!r.undetermined && r.ct !== null && !r.excluded) : (highSd || r.undetermined);
     }
   }
 
-  // Group options inferred from active samples
+  // Per-gene NTC contamination QC
+  const ntcQc = [];
+  let totalNtcWells = 0;
+  for (const gene of allGenes) {
+    const ntcWells = wellRows.filter((r) => r.gene === gene && r.isNtc && !r.excluded);
+    if (ntcWells.length === 0) continue;
+    totalNtcWells += ntcWells.length;
+    const ampCts = ntcWells.filter((r) => !r.undetermined && r.ct !== null).map((r) => r.ct);
+    const sampleCts = wellRows.filter((r) => r.gene === gene && !r.isNtc && !r.excluded && !r.undetermined && r.ct !== null).map((r) => r.ct);
+    const minNtcCt = ampCts.length > 0 ? Math.min(...ampCts) : null;
+    const maxSampleCt = sampleCts.length > 0 ? Math.max(...sampleCts) : null;
+    const deltaCt = minNtcCt !== null && maxSampleCt !== null ? roundNum(minNtcCt - maxSampleCt, 2) : null;
+
+    let status = 'pass';
+    if (ampCts.length > 0) {
+      if (minNtcCt < 35 || (deltaCt !== null && deltaCt < 5)) {
+        status = 'fail';
+      } else {
+        status = 'warn';
+      }
+    }
+    ntcQc.push({
+      gene,
+      ntcWellCount: ntcWells.length,
+      amplifiedCount: ampCts.length,
+      minNtcCt: minNtcCt !== null ? roundNum(minNtcCt, 2) : null,
+      maxSampleCt: maxSampleCt !== null ? roundNum(maxSampleCt, 2) : null,
+      deltaCt,
+      status
+    });
+  }
+  const failCount = ntcQc.filter((q) => q.status === 'fail').length;
+  const warnCount = ntcQc.filter((q) => q.status === 'warn').length;
+  const passCount = ntcQc.filter((q) => q.status === 'pass').length;
+  const ntcSummary = {
+    totalNtcWells,
+    genes: ntcQc,
+    failCount,
+    warnCount,
+    passCount,
+    status: failCount > 0 ? 'fail' : warnCount > 0 ? 'warn' : totalNtcWells > 0 ? 'pass' : 'none'
+  };
+
+  // Biological groups (NTC strictly excluded)
   const groupSet = new Set();
   for (const s of allSamples) {
     const g = String(sampleGroupsCfg[s] || sampleGroupHint.get(s) || inferSampleGroupName(s)).trim();
@@ -453,28 +548,54 @@ export function computeQpcrDdct(plate) {
     ? controlGroupCfg
     : allGroups.find((g) => /^(ctrl|control|wt|nc|mock|vehicle|对照)/i.test(g)) || allGroups[0] || '';
 
-  // Per-sample reference Ct (arithmetic mean of selected ref genes)
+  // Per-sample reference normalization factor in log2 space (geometric mean of ref RQs)
+  const incompleteRefSamples = [];
+  const refLog2NfBySample = new Map();
   const refCtBySample = new Map();
+  const partialRefSamples = new Set();
+
   for (const s of allSamples) {
-    const rCts = [];
+    const presentRefs = [];
+    const missingRefs = [];
+    const presentCts = [];
+    const log2RefRqs = [];
     for (const rg of activeRefGenes) {
       const st = techLookup.get(`${s}\u0000${rg}`);
-      if (st && st.meanCt !== null) rCts.push(st.meanCt);
+      if (st && st.meanCt !== null) {
+        presentRefs.push(rg);
+        presentCts.push(st.meanCt);
+        log2RefRqs.push(-st.meanCt * Math.log2(getEffBase(rg)));
+      } else {
+        missingRefs.push(rg);
+      }
     }
-    if (rCts.length > 0) {
-      refCtBySample.set(s, calcMean(rCts));
+    if (activeRefGenes.length >= 2 && missingRefs.length > 0 && presentRefs.length > 0) {
+      incompleteRefSamples.push({ sampleName: s, presentRefs, missingRefs });
+      if (strictRefComplete) continue;
+      partialRefSamples.add(s);
+    }
+    if (presentCts.length > 0) {
+      refCtBySample.set(s, calcMean(presentCts));
+      refLog2NfBySample.set(s, calcMean(log2RefRqs));
     }
   }
 
-  // Biological sample ΔΔCt & Group summaries per target gene
+  // Biological sample Pfaffl/qBase/Livak quantification & log2-scale Welch + Holm-Bonferroni
   const targets = targetGenes.map((gene) => {
+    const effPct = getGeneEffPct(gene);
+    const log2Base = Math.log2(getEffBase(gene));
+    const targetUsesEff = refUsesEff || effPct !== 100;
+
     const sampleRows = [];
     for (const s of allSamples) {
       const tStat = techLookup.get(`${s}\u0000${gene}`);
       const refCt = refCtBySample.get(s);
-      if (!tStat || tStat.meanCt === null || refCt === undefined) continue;
+      const log2Nf = refLog2NfBySample.get(s);
+      if (!tStat || tStat.meanCt === null || refCt === undefined || log2Nf === undefined) continue;
       const group = String(sampleGroupsCfg[s] || sampleGroupHint.get(s) || inferSampleGroupName(s)).trim();
       const deltaCt = tStat.meanCt - refCt;
+      const log2Rq = -tStat.meanCt * log2Base;
+      const log2Nrq = log2Rq - log2Nf;
       sampleRows.push({
         sampleName: s,
         group,
@@ -482,23 +603,31 @@ export function computeQpcrDdct(plate) {
         targetSd: tStat.sd,
         refCt: roundNum(refCt, 3),
         deltaCt,
+        log2Nrq,
         deltaDeltaCt: null,
+        log2Fc: null,
         foldChange: null,
+        partialRef: partialRefSamples.has(s),
         techFlagged: tStat.highSd || tStat.hasUndetermined
       });
     }
 
+    const ctrlLog2Nrqs = sampleRows.filter((r) => r.group === controlGroup).map((r) => r.log2Nrq);
     const ctrlDeltas = sampleRows.filter((r) => r.group === controlGroup).map((r) => r.deltaCt);
-    const isNormalized = ctrlDeltas.length > 0;
+    const isNormalized = ctrlLog2Nrqs.length > 0;
+    const ctrlMeanLog2Nrq = isNormalized ? calcMean(ctrlLog2Nrqs) : 0;
     const ctrlMeanDeltaCt = isNormalized ? calcMean(ctrlDeltas) : 0;
 
     const finalRows = sampleRows.map((r) => {
-      const ddct = isNormalized ? r.deltaCt - ctrlMeanDeltaCt : r.deltaCt;
-      const fc = isNormalized ? 2 ** (-ddct) : 2 ** (-r.deltaCt);
+      const log2Fc = isNormalized ? r.log2Nrq - ctrlMeanLog2Nrq : r.log2Nrq;
+      const ddct = isNormalized ? -log2Fc : -r.log2Nrq;
+      const fc = 2 ** log2Fc;
       return {
         ...r,
         deltaCt: roundNum(r.deltaCt, 3),
+        log2Nrq: roundNum(r.log2Nrq, 4),
         deltaDeltaCt: roundNum(ddct, 3),
+        log2Fc: roundNum(log2Fc, 4),
         foldChange: roundNum(fc, 4)
       };
     });
@@ -508,29 +637,80 @@ export function computeQpcrDdct(plate) {
     for (const r of finalRows) {
       if (!buckets.has(r.group)) {
         groupOrder.push(r.group);
-        buckets.set(r.group, []);
+        buckets.set(r.group, { fc: [], log2Fc: [], log2Nrq: [] });
       }
-      buckets.get(r.group).push(r.foldChange);
+      const b = buckets.get(r.group);
+      b.fc.push(r.foldChange);
+      b.log2Fc.push(r.log2Fc);
+      b.log2Nrq.push(r.log2Nrq);
     }
 
-    const ctrlVals = buckets.get(controlGroup) || [];
+    // Raw Welch t-test on log2(NRQ) scale (Yuan et al. 2006; Taylor et al. 2019)
+    const rawTests = new Map();
+    const holmInputs = [];
+    const ctrlBucketNrqs = buckets.get(controlGroup)?.log2Nrq || [];
+    for (const gName of groupOrder) {
+      if (!isNormalized || gName === controlGroup) continue;
+      const gNrqs = buckets.get(gName)?.log2Nrq || [];
+      const tRes = computeWelchTTest(gNrqs, ctrlBucketNrqs);
+      if (tRes) {
+        rawTests.set(gName, tRes);
+        holmInputs.push({ key: gName, pRaw: tRes.p });
+      }
+    }
+    const holmMap = applyHolmBonferroni(holmInputs);
+    const multipleComparisonAdjusted = holmInputs.length > 1;
+
     const groups = groupOrder.map((gName) => {
-      const values = buckets.get(gName) || [];
-      const mean = calcMean(values);
-      const sd = calcSampleSd(values, mean);
-      const welch = gName !== controlGroup && isNormalized ? computeWelchTTest(values, ctrlVals) : null;
+      const b = buckets.get(gName) || { fc: [], log2Fc: [], log2Nrq: [] };
+      const log2MeanRaw = calcMean(b.log2Fc);
+      const log2SdRaw = calcSampleSd(b.log2Fc, log2MeanRaw);
+      const geoMeanRaw = 2 ** log2MeanRaw;
+      const fcLowerRaw = 2 ** (log2MeanRaw - log2SdRaw);
+      const fcUpperRaw = 2 ** (log2MeanRaw + log2SdRaw);
+      const arithmeticMeanRaw = calcMean(b.fc);
+      const arithmeticSdRaw = calcSampleSd(b.fc, arithmeticMeanRaw);
+
+      const tRes = rawTests.get(gName);
+      const hRes = holmMap.get(gName);
+      const welch = tRes && hRes
+        ? {
+            t: tRes.t,
+            df: tRes.df,
+            p: hRes.pAdj,
+            pRaw: hRes.pRaw,
+            pAdj: hRes.pAdj,
+            adjusted: hRes.adjusted,
+            stars: hRes.stars,
+            scale: 'log2',
+            method: hRes.adjusted ? 'Welch (log2, Holm)' : 'Welch (log2)'
+          }
+        : null;
+
       return {
         group: gName,
-        n: values.length,
-        values: values.map((v) => roundNum(v, 4)),
-        mean: roundNum(mean, 4),
-        sd: roundNum(sd, 4),
+        n: b.fc.length,
+        values: b.fc.map((v) => roundNum(v, 4)),
+        log2Values: b.log2Fc.map((v) => roundNum(v, 4)),
+        geoMean: roundNum(geoMeanRaw, 4),
+        fcLower: roundNum(fcLowerRaw, 4),
+        fcUpper: roundNum(fcUpperRaw, 4),
+        log2Mean: roundNum(log2MeanRaw, 4),
+        log2Sd: roundNum(log2SdRaw, 4),
+        arithmeticMean: roundNum(arithmeticMeanRaw, 4),
+        arithmeticSd: roundNum(arithmeticSdRaw, 4),
+        // Backward-compatible summary fields
+        mean: roundNum(geoMeanRaw, 4),
+        sd: roundNum(arithmeticSdRaw, 4),
         welch
       };
     });
 
     return {
       gene,
+      efficiencyPct: effPct,
+      usesEfficiencyCorrection: targetUsesEff,
+      multipleComparisonAdjusted,
       isNormalized,
       controlGroup: isNormalized ? controlGroup : '',
       controlMeanDeltaCt: roundNum(ctrlMeanDeltaCt, 3),
@@ -541,8 +721,13 @@ export function computeQpcrDdct(plate) {
 
   return {
     sdThreshold,
+    chartScale,
+    strictRefComplete,
+    geneEfficiencies,
+    usesEfficiencyCorrection,
     allGenes,
     allSamples,
+    ntcSamples,
     allGroups,
     refGenes: activeRefGenes,
     suggestedRefGene,
@@ -550,179 +735,142 @@ export function computeQpcrDdct(plate) {
     controlGroup,
     wellRows,
     techStats,
-    flaggedCount: wellRows.filter((r) => r.flagged && !r.excluded).length,
+    flaggedCount: wellRows.filter((r) => !r.isNtc && r.flagged && !r.excluded).length,
+    incompleteRefSamples,
+    ntcQc,
+    ntcSummary,
     targets
   };
 }
 
 /**
- * Render an 880×440 publication-grade qPCR 2^-ΔΔCt bar chart SVG with Mean ± SD,
- * individual biological replicate scatter dots, Ctrl = 1.0 guide, and exploratory Welch markers.
+ * Render an 880×440 publication-grade qPCR bar chart SVG.
+ * Supports dual scales:
+ * - 'fc'   : Geometric mean with asymmetric 2^(μ±SD) error bounds (Control = 1.0)
+ * - 'log2' : log2(FC) Mean ± SD on symmetric axis supporting downregulation (Control = 0.0)
  */
-export function renderQpcrChartSvg(result, { gene = null, dark = false } = {}) {
-  const width = 880;
-  const height = 440;
-  const pal = dark
-    ? {
-        bg: '#171B19',
-        axis: '#64746C',
-        grid: 'rgba(220, 232, 226, 0.1)',
-        text: '#E9EFEA',
-        muted: '#94A39B',
-        bar: '#67A989',
-        barStroke: '#82BF9F',
-        dot: '#E9EFEA',
-        dotStroke: '#171B19',
-        refLine: '#E09F52',
-        sig: '#82BF9F'
-      }
-    : {
-        bg: '#FFFFFF',
-        axis: '#47504A',
-        grid: 'rgba(24, 30, 26, 0.08)',
-        text: '#181B19',
-        muted: '#6C7570',
-        bar: '#386650',
-        barStroke: '#2B513F',
-        dot: '#181B19',
-        dotStroke: '#FFFFFF',
-        refLine: '#B46917',
-        sig: '#2B513F'
-      };
-
+export function renderQpcrChartSvg(result, { gene = null, dark = false, scale = null } = {}) {
   const targets = result?.targets || [];
   const target = (gene ? targets.find((t) => t.gene === gene) : null) || targets[0] || null;
-  const parts = [];
-  const add = (s) => parts.push(s);
-
-  add(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`);
-  add(
-    '<style>' +
-      'text{font-family:"PingFang SC","Noto Sans SC",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;}' +
-      '.mono{font-family:"JetBrains Mono","SFMono-Regular",ui-monospace,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums;}' +
-      '</style>'
-  );
-  add(`<rect x="0" y="0" width="${width}" height="${height}" rx="16" fill="${pal.bg}"/>`);
 
   if (!target || !target.groups.length) {
-    add(`<text x="${width / 2}" y="${height / 2 - 6}" text-anchor="middle" font-size="14" font-weight="600" fill="${pal.muted}">尚无 qPCR ΔΔCt 定量结果</text>`);
-    add(`<text x="${width / 2}" y="${height / 2 + 18}" text-anchor="middle" font-size="12" fill="${pal.muted}">请导入 Ct 表格并至少勾选 1 个内参基因</text>`);
-    add('</svg>');
-    return parts.join('');
-  }
-
-  const refLabel = (result.refGenes || []).join(' + ') || 'Ref';
-  add(`<text x="34" y="34" font-size="16" font-weight="700" fill="${pal.text}">${escXml(target.gene)} 相对表达量 (2^-ΔΔCt)</text>`);
-  add(`<text x="34" y="54" font-size="11.5" fill="${pal.muted}">内参：${escXml(refLabel)} · ${target.isNormalized ? `对照组 ${escXml(target.controlGroup)} = 1.0` : '未找到对照组（显示 2^-ΔCt）'} · Mean ± SD（含生物样本散点）</text>`);
-
-  const plotX = 88;
-  const plotY = 86;
-  const plotW = 752;
-  const plotH = 264;
-  const plotBottom = plotY + plotH;
-
-  let maxDataVal = target.isNormalized ? 1.2 : 0;
-  for (const g of target.groups) {
-    maxDataVal = Math.max(maxDataVal, g.mean + g.sd, ...(g.values || []));
-  }
-  const yMax = maxDataVal > 0 ? maxDataVal * 1.24 : 1;
-  const yToPx = (v) => plotBottom - (clamp(v, 0, yMax) / yMax) * plotH;
-
-  for (let i = 0; i <= 5; i += 1) {
-    const val = (yMax * i) / 5;
-    const py = yToPx(val);
-    add(`<line x1="${plotX}" y1="${py.toFixed(1)}" x2="${plotX + plotW}" y2="${py.toFixed(1)}" stroke="${pal.grid}" stroke-width="1"/>`);
-    const fmt = yMax >= 100 ? Math.round(val).toString() : val.toFixed(2);
-    add(`<text class="mono" x="${plotX - 10}" y="${(py + 3.5).toFixed(1)}" text-anchor="end" font-size="10.5" fill="${pal.muted}">${fmt}</text>`);
-  }
-
-  if (target.isNormalized) {
-    const refY = yToPx(1.0);
-    add(`<line x1="${plotX}" y1="${refY.toFixed(1)}" x2="${plotX + plotW}" y2="${refY.toFixed(1)}" stroke="${pal.refLine}" stroke-width="1.4" stroke-dasharray="5 4"/>`);
-    add(`<text class="mono" x="${plotX + plotW - 4}" y="${(refY - 6).toFixed(1)}" text-anchor="end" font-size="10" font-weight="600" fill="${pal.refLine}">Ctrl = 1.0</text>`);
-  }
-
-  add(`<line x1="${plotX}" y1="${plotY}" x2="${plotX}" y2="${plotBottom}" stroke="${pal.axis}" stroke-width="1.3"/>`);
-  add(`<line x1="${plotX}" y1="${plotBottom}" x2="${plotX + plotW}" y2="${plotBottom}" stroke="${pal.axis}" stroke-width="1.3"/>`);
-
-  const nGroups = target.groups.length;
-  const slotW = plotW / Math.max(1, nGroups);
-  const barW = Math.min(72, slotW * 0.52);
-
-  target.groups.forEach((g, idx) => {
-    const cx = plotX + idx * slotW + slotW / 2;
-    const barTop = yToPx(g.mean);
-    const barH = Math.max(1, plotBottom - barTop);
-    add(`<rect x="${(cx - barW / 2).toFixed(1)}" y="${barTop.toFixed(1)}" width="${barW.toFixed(1)}" height="${barH.toFixed(1)}" rx="6" fill="${pal.bar}" fill-opacity="0.72" stroke="${pal.barStroke}" stroke-width="1.2"/>`);
-
-    if (g.sd > 0) {
-      const errTop = yToPx(g.mean + g.sd);
-      const errBot = yToPx(Math.max(0, g.mean - g.sd));
-      const capW = Math.min(18, barW * 0.34);
-      add(`<line x1="${cx.toFixed(1)}" y1="${errTop.toFixed(1)}" x2="${cx.toFixed(1)}" y2="${errBot.toFixed(1)}" stroke="${pal.text}" stroke-width="1.5"/>`);
-      add(`<line x1="${(cx - capW / 2).toFixed(1)}" y1="${errTop.toFixed(1)}" x2="${(cx + capW / 2).toFixed(1)}" y2="${errTop.toFixed(1)}" stroke="${pal.text}" stroke-width="1.5"/>`);
-      add(`<line x1="${(cx - capW / 2).toFixed(1)}" y1="${errBot.toFixed(1)}" x2="${(cx + capW / 2).toFixed(1)}" y2="${errBot.toFixed(1)}" stroke="${pal.text}" stroke-width="1.5"/>`);
-    }
-
-    const dotCount = g.values.length;
-    g.values.forEach((v, di) => {
-      const jitterSpread = Math.min(barW * 0.55, 28);
-      const offset = dotCount <= 1 ? 0 : (di / (dotCount - 1) - 0.5) * jitterSpread;
-      add(`<circle cx="${(cx + offset).toFixed(1)}" cy="${yToPx(v).toFixed(1)}" r="4" fill="${pal.dot}" stroke="${pal.dotStroke}" stroke-width="1.3"/>`);
+    return renderScatterBarChartSvg({
+      width: 880,
+      height: 440,
+      dark,
+      emptyTitle: '尚无 qPCR ΔΔCt 定量结果',
+      emptySubtitle: '请导入 Ct 表格并至少勾选 1 个内参基因'
     });
+  }
 
-    const labelVal = yMax >= 100 ? Math.round(g.mean).toString() : g.mean.toFixed(2);
-    const valY = Math.max(plotY + 14, yToPx(g.mean + g.sd) - 8);
-    add(`<text class="mono" x="${cx.toFixed(1)}" y="${valY.toFixed(1)}" text-anchor="middle" font-size="10.5" font-weight="600" fill="${pal.text}">${labelVal}</text>`);
+  const activeScale = scale === 'log2' || scale === 'fc' ? scale : (result?.chartScale === 'log2' ? 'log2' : 'fc');
+  const refLabel = (result.refGenes || []).join(' + ') || 'Ref';
+  const holmNote = target.multipleComparisonAdjusted ? '并经 Holm-Bonferroni 多重比较校正' : '';
+  const footerNote = `注：技术复孔先合并至生物样本；探索性 Welch t 检验基于 log2(NRQ) 对数标度${holmNote}（* p<0.05, ** p<0.01, *** p<0.001）。`;
 
-    if (g.welch) {
-      add(`<text class="mono" x="${cx.toFixed(1)}" y="${Math.max(plotY, valY - 14).toFixed(1)}" text-anchor="middle" font-size="11" font-weight="700" fill="${pal.sig}">${escXml(g.welch.stars)}</text>`);
-    }
+  if (activeScale === 'log2') {
+    return renderScatterBarChartSvg({
+      width: 880,
+      height: 440,
+      dark,
+      title: `${target.gene} 相对表达量 log2(FC)${target.usesEfficiencyCorrection ? ' (效率校正)' : ''}`,
+      subtitle: `内参：${refLabel} · ${target.isNormalized ? `对照组 ${target.controlGroup} = 0.0` : '未找到对照组'} · Mean ± SD（对数对称标度）`,
+      footerNote,
+      plot: { x: 88, y: 86, w: 752, h: 264 },
+      allowNegative: true,
+      yPadRatio: 1.28,
+      refLine: target.isNormalized ? { value: 0, label: 'Ctrl = 0.0' } : null,
+      groups: target.groups.map((g) => ({
+        group: g.group,
+        n: g.n,
+        value: g.log2Mean,
+        errLow: g.log2Mean - g.log2Sd,
+        errHigh: g.log2Mean + g.log2Sd,
+        values: g.log2Values || [],
+        badgeText: g.welch?.stars || ''
+      }))
+    });
+  }
 
-    add(`<text x="${cx.toFixed(1)}" y="${(plotBottom + 20).toFixed(1)}" text-anchor="middle" font-size="12" font-weight="600" fill="${pal.text}">${escXml(g.group)}</text>`);
-    add(`<text class="mono" x="${cx.toFixed(1)}" y="${(plotBottom + 36).toFixed(1)}" text-anchor="middle" font-size="10" fill="${pal.muted}">n=${g.n}</text>`);
+  const methodTag = target.usesEfficiencyCorrection ? 'Pfaffl / qBase 效率校正' : '2^-ΔΔCt';
+  return renderScatterBarChartSvg({
+    width: 880,
+    height: 440,
+    dark,
+    title: `${target.gene} 相对表达量 (${methodTag})`,
+    subtitle: `内参：${refLabel} · ${target.isNormalized ? `对照组 ${target.controlGroup} = 1.0` : '未找到对照组'} · 几何均值 + 不对称误差棒 (2^(μ±SD))`,
+    footerNote,
+    plot: { x: 88, y: 86, w: 752, h: 264 },
+    allowNegative: false,
+    minYMax: target.isNormalized ? 1.2 : 0,
+    yPadRatio: 1.24,
+    refLine: target.isNormalized ? { value: 1.0, label: 'Ctrl = 1.0' } : null,
+    groups: target.groups.map((g) => ({
+      group: g.group,
+      n: g.n,
+      value: g.geoMean,
+      errLow: g.fcLower,
+      errHigh: g.fcUpper,
+      values: g.values || [],
+      badgeText: g.welch?.stars || ''
+    }))
   });
-
-  add(`<text x="34" y="${height - 16}" font-size="10" fill="${pal.muted}">注：技术复孔先取均值合并至生物样本再做组间汇总；探索性 Welch t 检验仅供参考（* p&lt;0.05, ** p&lt;0.01, *** p&lt;0.001）。</text>`);
-  add('</svg>');
-  return parts.join('');
 }
 
 /**
- * Format UTF-8 BOM CSV ready for Excel / GraphPad Prism.
+ * Format UTF-8 BOM CSV with MIQE 2.0 summary ready for Excel / GraphPad Prism.
  */
 export function formatQpcrCsv(result, plateName = 'qPCR') {
   const lines = [];
+  const effEntries = Object.entries(result?.geneEfficiencies || {})
+    .map(([g, e]) => `${g}=${e}%`)
+    .join('; ');
+  lines.push(['[MIQE 2.0 Summary]', plateName].map(csvCell).join(','));
+  lines.push(['Method', result?.usesEfficiencyCorrection ? 'Pfaffl/qBase Efficiency-Corrected (log2 space)' : 'Livak 2^-ddCt (E=100%)'].map(csvCell).join(','));
+  lines.push(['Reference_Genes', (result?.refGenes || []).join(';')].map(csvCell).join(','));
+  lines.push(['Control_Group', result?.controlGroup || ''].map(csvCell).join(','));
+  lines.push(['Strict_Ref_Complete', result?.strictRefComplete !== false ? 'Yes' : 'No'].map(csvCell).join(','));
+  lines.push(['NTC_Status', result?.ntcSummary?.status || 'none'].map(csvCell).join(','));
+  lines.push(['Gene_Efficiencies', effEntries].map(csvCell).join(','));
+
+  lines.push('');
   lines.push(['[Well Details]', plateName].map(csvCell).join(','));
-  lines.push(['Well', 'Sample', 'Group', 'Gene', 'Ct', 'Undetermined', 'Excluded', 'Tech_Mean_Ct', 'Tech_SD', 'QC_Flag'].join(','));
+  lines.push(['Well', 'Sample', 'Group', 'Gene', 'Ct', 'Is_NTC', 'Undetermined', 'Excluded', 'Tech_Mean_Ct', 'Tech_SD', 'QC_Flag'].join(','));
   for (const r of result?.wellRows || []) {
+    const qcFlag = r.isNtc
+      ? (r.undetermined ? 'NTC_OK' : 'NTC_AMPLIFIED')
+      : (r.flagged ? (r.undetermined ? 'Undetermined' : 'High SD') : 'OK');
     lines.push([
       r.coord,
       r.sampleName,
       r.group,
       r.gene,
       r.ct ?? '',
+      r.isNtc ? 'Yes' : 'No',
       r.undetermined ? 'Yes' : 'No',
       r.excluded ? 'Yes' : 'No',
       r.techMeanCt ?? '',
       r.techSd ?? '',
-      r.flagged ? (r.undetermined ? 'Undetermined' : 'High SD') : 'OK'
+      qcFlag
     ].map(csvCell).join(','));
   }
 
   lines.push('');
   lines.push('[Sample ΔΔCt]');
-  lines.push(['Gene', 'Sample', 'Group', 'Target_Ct', 'Ref_Ct', 'Delta_Ct', 'Delta_Delta_Ct', 'Fold_Change_2^-ddCt'].join(','));
+  lines.push(['Gene', 'Gene_Eff_%', 'Sample', 'Group', 'Target_Ct', 'Ref_Ct', 'Delta_Ct', 'Log2_NRQ', 'Delta_Delta_Ct', 'Log2_FC', 'Fold_Change'].join(','));
   for (const t of result?.targets || []) {
     for (const sr of t.sampleRows || []) {
       lines.push([
         t.gene,
+        t.efficiencyPct,
         sr.sampleName,
         sr.group,
         sr.targetCt,
         sr.refCt,
         sr.deltaCt,
+        sr.log2Nrq,
         sr.deltaDeltaCt,
+        sr.log2Fc,
         sr.foldChange
       ].map(csvCell).join(','));
     }
@@ -730,19 +878,43 @@ export function formatQpcrCsv(result, plateName = 'qPCR') {
 
   lines.push('');
   lines.push('[Group Summary]');
-  lines.push(['Gene', 'Group', 'n', 'Mean', 'SD', 'Welch_t', 'Welch_p_Exploratory', 'Stars', 'Individual_Values'].join(','));
+  lines.push([
+    'Gene',
+    'Group',
+    'n',
+    'GeoMean_FC',
+    'FC_Lower_SD',
+    'FC_Upper_SD',
+    'Log2_Mean',
+    'Log2_SD',
+    'Arith_Mean',
+    'Arith_SD',
+    'Welch_t_Log2',
+    'Welch_p_Raw',
+    'Welch_p_Adj_Holm',
+    'Stars',
+    'Individual_FC_Values',
+    'Individual_Log2FC_Values'
+  ].join(','));
   for (const t of result?.targets || []) {
     for (const g of t.groups || []) {
       lines.push([
         t.gene,
         g.group,
         g.n,
-        g.mean,
-        g.sd,
+        g.geoMean,
+        g.fcLower,
+        g.fcUpper,
+        g.log2Mean,
+        g.log2Sd,
+        g.arithmeticMean,
+        g.arithmeticSd,
         g.welch?.t ?? '',
-        g.welch?.p ?? '',
+        g.welch?.pRaw ?? '',
+        g.welch?.pAdj ?? '',
         g.welch?.stars ?? '',
-        (g.values || []).join(';')
+        (g.values || []).join(';'),
+        (g.log2Values || []).join(';')
       ].map(csvCell).join(','));
     }
   }

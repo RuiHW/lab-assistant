@@ -1,15 +1,8 @@
+import { csvCell } from '../../shared/src/utils.js';
 import { computeNetEditing } from './batch.js';
 
-function escapeCsvCell(val) {
-  const s = String(val ?? '');
-  if (/[",\r\n]/.test(s)) {
-    return `"${s.replace(/"/g, '""')}"`;
-  }
-  return s;
-}
-
 function toCsvLine(cells) {
-  return cells.map(escapeCsvCell).join(',');
+  return cells.map(csvCell).join(',');
 }
 
 export function formatReferenceFasta(refSeq) {

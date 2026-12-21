@@ -1,9 +1,7 @@
 import { findEmptyCoords } from './grid.js';
+import { csvCell, roundNum } from './utils.js';
 
-function roundSmart(val, digits = 2) {
-  const factor = 10 ** digits;
-  return Math.round(val * factor) / factor;
-}
+const roundSmart = roundNum;
 
 export function toLocalDateString(date = new Date()) {
   const y = date.getFullYear();
@@ -777,13 +775,7 @@ export function parseDilutionPasteText(rawText, defaultStockUnit = 'ng/µL') {
   return parsed;
 }
 
-function escapeCsvCell(val) {
-  const s = String(val ?? '');
-  if (/[",\r\n]/.test(s)) {
-    return `"${s.replace(/"/g, '""')}"`;
-  }
-  return s;
-}
+const escapeCsvCell = csvCell;
 
 function dilutionStatusLabel(status) {
   if (status === 'ok') return '正常';

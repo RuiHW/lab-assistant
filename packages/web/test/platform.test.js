@@ -10,6 +10,7 @@ import {
   patchAppBuildGradle
 } from '../../../apps/mobile/scripts/configure-android.mjs';
 import { prepareWebDist } from '../../../scripts/prepare-web-dist.mjs';
+import { LabStore } from '../src/state/store.js';
 import {
   buildTodayWidgetSnapshot,
   syncAndroidTodayWidget
@@ -315,7 +316,7 @@ test('prepareWebDist & configureAndroidProject bundle dist/web and patch Android
       assert.equal(bundleJs.includes(forbidden), false, `Bundle must not include forbidden string: ${forbidden}`);
     }
 
-    assert.equal(computeAndroidVersionCode('0.9.0'), 900);
+    assert.equal(computeAndroidVersionCode('1.0.0'), 10000);
     assert.equal(computeAndroidVersionCode('1.2.3'), 10203);
 
     const mobileDir = path.join(tmpDir, 'mobile');
@@ -346,13 +347,13 @@ test('prepareWebDist & configureAndroidProject bundle dist/web and patch Android
     await configureAndroidProject(mobileDir, {
       reversedClientId: 'com.googleusercontent.apps.999-test',
       repoRoot,
-      versionName: '0.9.0'
+      versionName: '1.0.0'
     });
     // Run twice to ensure idempotency
     await configureAndroidProject(mobileDir, {
       reversedClientId: 'com.googleusercontent.apps.999-test',
       repoRoot,
-      versionName: '0.9.0'
+      versionName: '1.0.0'
     });
 
     const patchedManifest = await fs.readFile(path.join(manifestDir, 'AndroidManifest.xml'), 'utf8');
@@ -373,8 +374,8 @@ test('prepareWebDist & configureAndroidProject bundle dist/web and patch Android
 
     const patchedGradle = await fs.readFile(path.join(mobileDir, 'android/app/build.gradle'), 'utf8');
     assert.match(patchedGradle, /ANDROID_KEYSTORE_PATH/);
-    assert.match(patchedGradle, /versionCode 900/);
-    assert.match(patchedGradle, /versionName "0\.9\.0"/);
+    assert.match(patchedGradle, /versionCode 10000/);
+    assert.match(patchedGradle, /versionName "1\.0\.0"/);
 
     const directGradle = patchAppBuildGradle(
       'android { defaultConfig { versionCode 2\n versionName "0.2" } buildTypes { release { minifyEnabled false } } }',
@@ -716,5 +717,20 @@ test('buildTodayWidgetSnapshot includes active un-weaned breeding P14/P21 milest
   assert.equal(snap.cages.length, 2);
   assert.match(snap.cages[0].checkPurpose, /P14 剪尾/);
   assert.match(snap.cages[1].checkPurpose, /P21 离乳/);
+});
+
+test('LabStore emits scoped channels for toast, modal, cmd, and general state updates', () => {
+  const store = new LabStore();
+  const seen = [];
+  store.subscribe((_state, channel) => {
+    seen.push(channel);
+  });
+
+  store.toast('Non-destructive toast', 'info');
+  store.setState({ modal: { type: 'settings' } });
+  store.setState({ commandPaletteOpen: true, commandQuery: 'abc' });
+  store.setState({ activeTab: 'molecular' });
+
+  assert.deepEqual(seen, ['toast', 'modal', 'cmd', 'all']);
 });
 

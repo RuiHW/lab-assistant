@@ -5,14 +5,14 @@ import {
   toLocalDateString
 } from '../../../shared/src/index.js';
 import { escapeHtml } from '../utils/dom.js';
+import { rasterizeSvgToPngBlob, toSafeFilename, triggerBlobDownload } from '../utils/export.js';
 import { renderModalShell } from './Modal.js';
-import { rasterizeSvgToPngBlob, triggerBlobDownload } from './CrisprQcWorkbench.js';
 
 export function triggerWeightChartSvgExport(cohort, groupBy = 'group', dark = false) {
   const series = computeWeightSeries(cohort, { groupBy, dark });
   const svg = renderWeightChartSvg(series, { title: `${cohort?.name || 'Cohort'} 体重曲线`, dark });
   const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
-  const safeName = String(cohort?.name || 'cohort').replace(/[^A-Za-z0-9\u4e00-\u9fa5_-]+/g, '_');
+  const safeName = toSafeFilename(cohort?.name, 'cohort');
   triggerBlobDownload(`${safeName}_weight_${groupBy}.svg`, blob, 'image/svg+xml;charset=utf-8');
 }
 
@@ -20,7 +20,7 @@ export async function triggerWeightChartPngExport(cohort, groupBy = 'group', dar
   const series = computeWeightSeries(cohort, { groupBy, dark });
   const svg = renderWeightChartSvg(series, { title: `${cohort?.name || 'Cohort'} 体重曲线`, dark });
   const blob = await rasterizeSvgToPngBlob(svg, 1760, 840);
-  const safeName = String(cohort?.name || 'cohort').replace(/[^A-Za-z0-9\u4e00-\u9fa5_-]+/g, '_');
+  const safeName = toSafeFilename(cohort?.name, 'cohort');
   triggerBlobDownload(`${safeName}_weight_${groupBy}_2x.png`, blob, 'image/png');
 }
 
@@ -28,7 +28,7 @@ export function triggerWeightCsvExport(cohort, groupBy = 'group') {
   const series = computeWeightSeries(cohort, { groupBy, dark: false });
   const csv = formatWeightCsv(series, cohort?.name || 'Cohort');
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-  const safeName = String(cohort?.name || 'cohort').replace(/[^A-Za-z0-9\u4e00-\u9fa5_-]+/g, '_');
+  const safeName = toSafeFilename(cohort?.name, 'cohort');
   triggerBlobDownload(`${safeName}_weights.csv`, blob, 'text/csv;charset=utf-8');
 }
 
@@ -80,7 +80,7 @@ export function renderWeightTracker(state) {
           series.rows.length === 0
             ? `<div class="lab-empty-inline">当前批次暂无体重记录。请前往「实验批次与笼位」点击任意笼位上的「称重」按钮批量录入体重 (g)。</div>`
             : `
-              <div class="lab-table-scroll">
+              <div class="lab-table-wrap">
                 <table class="lab-table">
                   <thead>
                     <tr>

@@ -24,10 +24,22 @@ import {
   validateBreeding,
   validateProject,
   parseQpcrTableText,
+  efficiencyFromSlope,
+  isNtcSampleName,
+  applyHolmBonferroni,
   computeQpcrDdct,
   computeWelchTTest,
   renderQpcrChartSvg,
   formatQpcrCsv,
+  clamp,
+  roundNum,
+  calcMean,
+  calcSampleSd,
+  escXml,
+  csvCell,
+  deepClone,
+  inferGroupName,
+  renderScatterBarChartSvg,
   computeLitterMilestones,
   computeLitterGenotypeStats,
   planLitterWeaning,
@@ -617,4 +629,206 @@ test('breeding milestones, weaning planner, Mendelian stats, weight curve, and z
   assert.match(md, /# TargetA Project/);
   assert.match(md, /Het: 2 \(50%\)/);
 });
+
+test('shared utils and scatter-bar SVG renderer (symmetric, asymmetric, negative)', () => {
+  assert.equal(clamp(15, 0, 10), 10);
+  assert.equal(clamp(-3, 0, 10), 0);
+  assert.equal(roundNum(1.23456, 3), 1.235);
+  assert.equal(calcMean([2, 4, 6]), 4);
+  assert.ok(Math.abs(calcSampleSd([2, 4, 6]) - 2) < 1e-9);
+  assert.equal(escXml('<a & "b">'), '&lt;a &amp; &quot;b&quot;&gt;');
+  assert.equal(csvCell('a, "b"'), '"a, ""b"""');
+  const orig = { nested: { v: 1 } };
+  const copied = deepClone(orig);
+  copied.nested.v = 2;
+  assert.equal(orig.nested.v, 1);
+  assert.equal(inferGroupName('Ctrl-1'), 'Ctrl');
+  assert.equal(inferGroupName('WT(2)'), 'WT');
+  assert.equal(inferGroupName('KO #3'), 'KO');
+
+  const symSvg = renderScatterBarChartSvg({
+    title: 'Sym Test',
+    groups: [{ group: 'Ctrl', n: 2, value: 1.0, errLow: 0.8, errHigh: 1.2, values: [0.9, 1.1] }]
+  });
+  assert.match(symSvg, /Sym Test/);
+  assert.match(symSvg, /<circle /);
+
+  const asymSvg = renderScatterBarChartSvg({
+    title: 'Asym Neg Test',
+    allowNegative: true,
+    refLine: { value: 0, label: 'Zero' },
+    groups: [
+      { group: 'Up', n: 2, value: 1.5, errLow: 1.2, errHigh: 1.8, values: [1.3, 1.7], badgeText: '*' },
+      { group: 'Down', n: 2, value: -1.8, errLow: -2.1, errHigh: -1.5, values: [-2.0, -1.6], badgeText: '**' }
+    ]
+  });
+  assert.match(asymSvg, /Zero/);
+  assert.match(asymSvg, /#B85D43/); // negative bar fill
+  assert.match(asymSvg, /\*\*/);
+});
+
+test('MIQE 2.0 qPCR: efficiencyFromSlope, Pfaffl vs Livak, log2 Welch + Holm, NTC QC, strict multi-ref, dual-scale SVG, CSV, and reagent efficiency', () => {
+  // 1. Standard-curve slope -> E%
+  const e100 = efficiencyFromSlope(-3.321928);
+  assert.equal(e100.efficiencyPct, 100);
+  assert.equal(e100.valid, true);
+  assert.equal(e100.idealRange, true);
+
+  const e90 = efficiencyFromSlope(-3.58);
+  assert.ok(e90.efficiencyPct >= 90 && e90.efficiencyPct <= 90.5);
+  assert.equal(e90.idealRange, true);
+
+  const eInvalid = efficiencyFromSlope(-2.0);
+  assert.equal(eInvalid.valid, false);
+  assert.equal(efficiencyFromSlope(3.3), null);
+
+  // 2. NTC name detection
+  assert.equal(isNtcSampleName('NTC'), true);
+  assert.equal(isNtcSampleName('Blank-1'), true);
+  assert.equal(isNtcSampleName('H2O'), true);
+  assert.equal(isNtcSampleName('阴性对照'), true);
+  assert.equal(isNtcSampleName('Ctrl-1'), false);
+  assert.equal(isNtcSampleName('WT-2'), false);
+
+  // 3. Direct Holm-Bonferroni step-down check
+  const holm = applyHolmBonferroni([
+    { key: 'b', pRaw: 0.04 },
+    { key: 'a', pRaw: 0.01 }
+  ]);
+  assert.equal(holm.get('a').pAdj, 0.02);
+  assert.equal(holm.get('b').pAdj, 0.04);
+  assert.equal(holm.get('a').adjusted, true);
+
+  // 4. Reagent primerEfficiency validation
+  const okReagent = validateReagent({
+    reagentId: 'r-p1',
+    name: 'Il6-F',
+    category: 'primer_sgrna',
+    primerEfficiency: 98.54
+  });
+  assert.equal(okReagent.ok, true);
+  assert.equal(okReagent.data.primerEfficiency, 98.5);
+  const blankReagent = validateReagent({
+    reagentId: 'r-p2',
+    name: 'Actb-F',
+    category: 'primer_sgrna'
+  });
+  assert.equal(blankReagent.ok, true);
+  assert.equal(blankReagent.data.primerEfficiency, null);
+  assert.equal(validateReagent({ reagentId: 'r-p3', name: 'Bad', category: 'primer_sgrna', primerEfficiency: 40 }).ok, false);
+  assert.equal(validateReagent({ reagentId: 'r-p4', name: 'Bad', category: 'primer_sgrna', primerEfficiency: 150 }).ok, false);
+
+  // 5. 3-group + NTC + downregulated group plate
+  const mkWell = (coord, sampleName, gene, ct, undetermined = false) => ({
+    coord, sampleName, gene, ct, undetermined, excluded: false, checked: false
+  });
+  const basePlate = {
+    assayId: 'qpcr-miqe-1',
+    name: 'MIQE Plate',
+    type: 'plate_96',
+    rows: 8,
+    cols: 12,
+    groups: [],
+    masterMix: { reactionVolumeUl: 20, overagePercent: 10, reagents: [] },
+    qpcr: { refGenes: ['Gapdh'], controlGroup: 'Ctrl', sdThreshold: 0.5 },
+    wells: {
+      A1: mkWell('A1', 'Ctrl-1', 'Gapdh', 18.0),
+      A2: mkWell('A2', 'Ctrl-1', 'Il6', 24.0),
+      A3: mkWell('A3', 'Ctrl-2', 'Gapdh', 18.0),
+      A4: mkWell('A4', 'Ctrl-2', 'Il6', 24.2),
+      A5: mkWell('A5', 'Ctrl-3', 'Gapdh', 18.1),
+      A6: mkWell('A6', 'Ctrl-3', 'Il6', 24.1),
+      B1: mkWell('B1', 'DrugA-1', 'Gapdh', 18.0),
+      B2: mkWell('B2', 'DrugA-1', 'Il6', 22.0),
+      B3: mkWell('B3', 'DrugA-2', 'Gapdh', 18.1),
+      B4: mkWell('B4', 'DrugA-2', 'Il6', 22.2),
+      B5: mkWell('B5', 'DrugA-3', 'Gapdh', 18.0),
+      B6: mkWell('B6', 'DrugA-3', 'Il6', 22.1),
+      C1: mkWell('C1', 'DrugB-1', 'Gapdh', 18.0),
+      C2: mkWell('C2', 'DrugB-1', 'Il6', 26.0),
+      C3: mkWell('C3', 'DrugB-2', 'Gapdh', 18.0),
+      C4: mkWell('C4', 'DrugB-2', 'Il6', 25.9),
+      C5: mkWell('C5', 'DrugB-3', 'Gapdh', 18.1),
+      C6: mkWell('C6', 'DrugB-3', 'Il6', 26.1),
+      D1: mkWell('D1', 'NTC', 'Il6', null, true)
+    }
+  };
+
+  // Livak identity at E=100% + NTC pass
+  const livakRes = computeQpcrDdct(validateAssay(basePlate).data);
+  assert.equal(livakRes.usesEfficiencyCorrection, false);
+  assert.equal(livakRes.ntcSummary.status, 'pass');
+  assert.ok(!livakRes.allGroups.includes('NTC'));
+  const il6Livak = livakRes.targets.find((t) => t.gene === 'Il6');
+  assert.equal(il6Livak.multipleComparisonAdjusted, true);
+  assert.equal(il6Livak.groups.find((g) => g.group === 'Ctrl').geoMean, 1);
+  const drugA = il6Livak.groups.find((g) => g.group === 'DrugA');
+  const drugB = il6Livak.groups.find((g) => g.group === 'DrugB');
+  assert.ok(drugA.geoMean > 3.7 && drugA.geoMean < 4.2);
+  assert.ok(drugB.geoMean > 0.22 && drugB.geoMean < 0.30);
+  assert.equal(drugA.welch.scale, 'log2');
+  assert.equal(drugA.welch.adjusted, true);
+  assert.ok(drugA.welch.pAdj >= drugA.welch.pRaw);
+  assert.ok(drugB.log2Mean < -1.5);
+
+  // NTC warn & fail
+  const warnPlate = structuredClone(basePlate);
+  warnPlate.wells.D1 = mkWell('D1', 'NTC', 'Il6', 37.5, false); // >= 35 and 37.5-26.1 = 11.4 >= 5
+  assert.equal(computeQpcrDdct(validateAssay(warnPlate).data).ntcSummary.status, 'warn');
+
+  const failPlate = structuredClone(basePlate);
+  failPlate.wells.D1 = mkWell('D1', 'NTC', 'Il6', 31.0, false); // < 35 and deltaCt 4.9 < 5
+  assert.equal(computeQpcrDdct(validateAssay(failPlate).data).ntcSummary.status, 'fail');
+
+  // Pfaffl efficiency shift at Il6 E=90%
+  const pfafflPlate = structuredClone(basePlate);
+  pfafflPlate.qpcr.geneEfficiencies = { Il6: 90 };
+  const pfafflRes = computeQpcrDdct(validateAssay(pfafflPlate).data);
+  assert.equal(pfafflRes.usesEfficiencyCorrection, true);
+  const pfafflA = pfafflRes.targets.find((t) => t.gene === 'Il6').groups.find((g) => g.group === 'DrugA');
+  assert.ok(Math.abs(pfafflA.geoMean - 1.9 ** 2) < 0.25); // ~3.61 vs 4.00 at 100%
+
+  // Strict multi-ref completeness guard
+  const multiRefPlate = structuredClone(basePlate);
+  multiRefPlate.qpcr.refGenes = ['Gapdh', 'Actb'];
+  multiRefPlate.wells.A7 = mkWell('A7', 'Ctrl-1', 'Actb', 19.0);
+  multiRefPlate.wells.A8 = mkWell('A8', 'Ctrl-2', 'Actb', 19.0);
+  multiRefPlate.wells.A9 = mkWell('A9', 'Ctrl-3', 'Actb', 19.1);
+  multiRefPlate.wells.B7 = mkWell('B7', 'DrugA-1', 'Actb', 19.0);
+  multiRefPlate.wells.B8 = mkWell('B8', 'DrugA-2', 'Actb', 19.1);
+  multiRefPlate.wells.C7 = mkWell('C7', 'DrugB-1', 'Actb', 19.0);
+  multiRefPlate.wells.C8 = mkWell('C8', 'DrugB-2', 'Actb', 19.1);
+  multiRefPlate.wells.C9 = mkWell('C9', 'DrugB-3', 'Actb', 19.0);
+  // DrugA-3 intentionally missing Actb!
+  const strictRes = computeQpcrDdct(validateAssay(multiRefPlate).data);
+  assert.equal(strictRes.incompleteRefSamples.length, 1);
+  assert.equal(strictRes.incompleteRefSamples[0].sampleName, 'DrugA-3');
+  assert.ok(!strictRes.targets.find((t) => t.gene === 'Il6').sampleRows.some((r) => r.sampleName === 'DrugA-3'));
+
+  multiRefPlate.qpcr.strictRefComplete = false;
+  const lenientRes = computeQpcrDdct(validateAssay(multiRefPlate).data);
+  const da3 = lenientRes.targets.find((t) => t.gene === 'Il6').sampleRows.find((r) => r.sampleName === 'DrugA-3');
+  assert.ok(da3);
+  assert.equal(da3.partialRef, true);
+
+  // Dual-scale SVG & MIQE 2.0 CSV
+  const fcSvg = renderQpcrChartSvg(livakRes, { gene: 'Il6', scale: 'fc' });
+  assert.match(fcSvg, /Ctrl = 1\.0/);
+  assert.match(fcSvg, /几何均值/);
+  assert.match(fcSvg, /探索性 Welch t 检验/);
+  assert.match(fcSvg, /Holm-Bonferroni/);
+
+  const log2Svg = renderQpcrChartSvg(livakRes, { gene: 'Il6', scale: 'log2' });
+  assert.match(log2Svg, /log2\(FC\)/);
+  assert.match(log2Svg, /Ctrl = 0\.0/);
+  assert.match(log2Svg, /#B85D43/); // DrugB downregulated negative bar
+
+  const csv = formatQpcrCsv(livakRes, 'MIQE Plate');
+  assert.match(csv, /\[MIQE 2\.0 Summary\]/);
+  assert.match(csv, /GeoMean_FC/);
+  assert.match(csv, /Log2_Mean/);
+  assert.match(csv, /Welch_p_Adj_Holm/);
+  assert.match(csv, /Is_NTC/);
+});
+
 

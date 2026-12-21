@@ -1,37 +1,5 @@
 import { addDaysToDateString, diffDaysBetweenDates, toLocalDateString } from './calculations.js';
-
-function roundNum(val, digits = 2) {
-  if (!Number.isFinite(val)) return 0;
-  const f = 10 ** digits;
-  return Math.round(val * f) / f;
-}
-
-function calcMean(values) {
-  if (!values.length) return 0;
-  return values.reduce((acc, v) => acc + v, 0) / values.length;
-}
-
-function calcSampleSd(values, mean = calcMean(values)) {
-  if (values.length < 2) return 0;
-  const variance = values.reduce((acc, v) => acc + (v - mean) ** 2, 0) / (values.length - 1);
-  return Math.sqrt(Math.max(0, variance));
-}
-
-function escXml(str) {
-  return String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-function csvCell(val) {
-  const s = String(val ?? '');
-  if (s.includes(',') || s.includes('"') || s.includes('\n') || s.includes('\r')) {
-    return `"${s.replace(/"/g, '""')}"`;
-  }
-  return s;
-}
+import { calcMean, calcSampleSd, csvCell, escXml, roundNum } from './utils.js';
 
 /**
  * Compute postnatal age and P14 tail-snip / P21 weaning milestone states for a litter.

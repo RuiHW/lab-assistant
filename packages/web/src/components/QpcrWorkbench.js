@@ -5,8 +5,8 @@ import {
   renderQpcrChartSvg
 } from '../../../shared/src/index.js';
 import { escapeHtml } from '../utils/dom.js';
+import { rasterizeSvgToPngBlob, toSafeFilename, triggerBlobDownload } from '../utils/export.js';
 import { iconHtml } from './Icons.js';
-import { rasterizeSvgToPngBlob, triggerBlobDownload } from './CrisprQcWorkbench.js';
 
 // Transient per-plate import draft (text + custom column overrides) so re-renders never lose pasted data
 const qpcrImportDrafts = new Map();
@@ -33,30 +33,32 @@ export function clearQpcrDrafts() {
   qpcrImportDrafts.clear();
 }
 
-export function triggerQpcrChartSvgExport(plate, gene = null, dark = false) {
+export function triggerQpcrChartSvgExport(plate, gene = null, dark = false, scale = null) {
   const result = computeQpcrDdct(plate);
-  const svg = renderQpcrChartSvg(result, { gene, dark });
+  const activeScale = scale === 'log2' || scale === 'fc' ? scale : result.chartScale;
+  const svg = renderQpcrChartSvg(result, { gene, dark, scale: activeScale });
   const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
-  const safeName = String(plate?.name || 'qpcr').replace(/[^A-Za-z0-9\u4e00-\u9fa5_-]+/g, '_');
-  const safeGene = String(gene || result.targets[0]?.gene || 'target').replace(/[^A-Za-z0-9_-]+/g, '_');
-  triggerBlobDownload(`${safeName}_${safeGene}_ddct.svg`, blob, 'image/svg+xml;charset=utf-8');
+  const safeName = toSafeFilename(plate?.name, 'qpcr');
+  const safeGene = toSafeFilename(gene || result.targets[0]?.gene, 'target');
+  triggerBlobDownload(`${safeName}_${safeGene}_${activeScale}.svg`, blob, 'image/svg+xml;charset=utf-8');
 }
 
-export async function triggerQpcrChartPngExport(plate, gene = null, dark = false) {
+export async function triggerQpcrChartPngExport(plate, gene = null, dark = false, scale = null) {
   const result = computeQpcrDdct(plate);
-  const svg = renderQpcrChartSvg(result, { gene, dark });
-  const blob = await rasterizeSvgToPngBlob(svg, 1760, 880);
-  const safeName = String(plate?.name || 'qpcr').replace(/[^A-Za-z0-9\u4e00-\u9fa5_-]+/g, '_');
-  const safeGene = String(gene || result.targets[0]?.gene || 'target').replace(/[^A-Za-z0-9_-]+/g, '_');
-  triggerBlobDownload(`${safeName}_${safeGene}_ddct_2x.png`, blob, 'image/png');
+  const activeScale = scale === 'log2' || scale === 'fc' ? scale : result.chartScale;
+  const svg = renderQpcrChartSvg(result, { gene, dark, scale: activeScale });
+  const blob = await rasterizeSvgToPngBlob(svg, 1760, 880, dark ? '#171B19' : '#FFFFFF');
+  const safeName = toSafeFilename(plate?.name, 'qpcr');
+  const safeGene = toSafeFilename(gene || result.targets[0]?.gene, 'target');
+  triggerBlobDownload(`${safeName}_${safeGene}_${activeScale}_2x.png`, blob, 'image/png');
 }
 
 export function triggerQpcrCsvExport(plate) {
   const result = computeQpcrDdct(plate);
   const csv = formatQpcrCsv(result, plate?.name || 'qPCR');
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-  const safeName = String(plate?.name || 'qpcr').replace(/[^A-Za-z0-9\u4e00-\u9fa5_-]+/g, '_');
-  triggerBlobDownload(`${safeName}_qpcr_ddct.csv`, blob, 'text/csv;charset=utf-8');
+  const safeName = toSafeFilename(plate?.name, 'qpcr');
+  triggerBlobDownload(`${safeName}_qpcr_miqe.csv`, blob, 'text/csv;charset=utf-8');
 }
 
 function renderColumnSelect(assayId, field, label, headers, selectedIdx) {
@@ -165,7 +167,10 @@ export function renderQpcrWorkbench(state, plate) {
                 ? `<select class="lab-select lab-input--sm" style="min-width: 170px;" data-action="qpcr-pick-primer" data-assay-id="${escapeHtml(plate.assayId)}">
                     <option value="">选择引物快速填充…</option>
                     ${primers
-                      .map((p) => `<option value="${escapeHtml(p.targetProtein || p.name)}">${escapeHtml(p.name)}${p.targetProtein ? ` (${escapeHtml(p.targetProtein)})` : ''}</option>`)
+                      .map((p) => {
+                        const effText = p.primerEfficiency ? ` · E=${p.primerEfficiency}%` : '';
+                        return `<option value="${escapeHtml(p.targetProtein || p.name)}" data-efficiency="${p.primerEfficiency ?? ''}">${escapeHtml(p.name)}${p.targetProtein ? ` (${escapeHtml(p.targetProtein)})` : ''}${escapeHtml(effText)}</option>`;
+                      })
                       .join('')}
                   </select>`
                 : `<span class="lab-text-xs lab-text-muted">提示：在「样本库 → 抗体与试剂库」录入引物后可在此快速带入</span>`
@@ -187,18 +192,60 @@ export function renderQpcrWorkbench(state, plate) {
             <section class="lab-card lab-stack-md">
               <div class="lab-row-between lab-wrap">
                 <div>
-                  <h2 class="lab-title-md">ΔΔCt 计算口径与内参设置</h2>
-                  <p class="lab-help-text">严格遵循「技术复孔均值 → 生物样本 ΔCt → 分组 Mean ± SD (2^-ΔΔCt)」，支持单/多内参均值。</p>
+                  <h2 class="lab-title-md">MIQE 2.0 定量口径与内参设置</h2>
+                  <p class="lab-help-text">严格遵循「技术复孔均值 → 生物样本 log2(NRQ) → 几何均值 / 对数标度」；默认 E=100% 等价 Livak 2^-ΔΔCt，可按基因设置扩增效率切换 Pfaffl / qBase 校正。</p>
                 </div>
                 <div class="lab-btn-row-tight lab-wrap">
+                  ${result.usesEfficiencyCorrection ? `<span class="lab-badge lab-badge--info">Pfaffl / qBase 效率校正</span>` : ''}
                   ${result.flaggedCount > 0 ? `<span class="lab-badge lab-badge--amber">待核查异常孔 ${result.flaggedCount} 个</span>` : `<span class="lab-badge lab-badge--sage">技术复孔质控良好</span>`}
-                  <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="qpcr-export-csv" data-assay-id="${escapeHtml(plate.assayId)}">导出 Prism CSV</button>
+                  <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="qpcr-export-csv" data-assay-id="${escapeHtml(plate.assayId)}">导出 MIQE CSV</button>
                 </div>
               </div>
 
+              ${
+                result.ntcSummary.totalNtcWells > 0
+                  ? (() => {
+                      const ns = result.ntcSummary;
+                      const badgeCls = ns.status === 'fail' ? 'danger' : ns.status === 'warn' ? 'amber' : 'sage';
+                      const label = ns.status === 'fail' ? 'NTC 检出污染风险' : ns.status === 'warn' ? 'NTC 晚期微弱扩增提醒' : 'NTC 无模板污染';
+                      const detail = ns.status === 'pass'
+                        ? `已自动识别并从生物分组中隔离 ${ns.totalNtcWells} 个 NTC/空白对照孔，全部为 Undetermined。`
+                        : ns.genes
+                            .filter((q) => q.status !== 'pass')
+                            .map((q) => `${q.gene}: min NTC Ct=${q.minNtcCt}${q.deltaCt !== null ? ` (ΔCt=${q.deltaCt})` : ''}`)
+                            .join('；');
+                      return `
+                        <div class="lab-inset-box lab-row-between lab-wrap" data-qpcr-ntc-banner="${escapeHtml(ns.status)}">
+                          <div class="lab-row-inline lab-wrap">
+                            <span class="lab-badge lab-badge--${badgeCls}">${label}</span>
+                            <span class="lab-text-xs">${escapeHtml(detail)}</span>
+                          </div>
+                          <span class="lab-text-xs lab-text-muted">NTC 孔不进入分组统计与柱状图</span>
+                        </div>
+                      `;
+                    })()
+                  : ''
+              }
+
+              ${
+                result.incompleteRefSamples.length > 0
+                  ? `
+                    <div class="lab-inset-box lab-row-between lab-wrap" data-qpcr-incomplete-ref-banner>
+                      <div class="lab-row-inline lab-wrap">
+                        <span class="lab-badge lab-badge--amber">多内参缺失提醒</span>
+                        <span class="lab-text-xs">
+                          ${result.incompleteRefSamples.map((s) => `${escapeHtml(s.sampleName)} 缺 ${escapeHtml(s.missingRefs.join('/'))}`).join('；')}
+                          （当前${result.strictRefComplete ? '已严格剔除' : '按现有内参降级计算并标 partialRef'}）
+                        </span>
+                      </div>
+                    </div>
+                  `
+                  : ''
+              }
+
               <div class="lab-grid-3">
                 <div class="lab-field">
-                  <span class="lab-label-sm">内参基因（可多选取均值）</span>
+                  <span class="lab-label-sm">内参基因（可多选取几何均值）</span>
                   <div class="lab-pill-group">
                     ${result.allGenes
                       .map((g) => {
@@ -219,10 +266,25 @@ export function renderQpcrWorkbench(state, plate) {
                       .join('')}
                   </div>
                   ${!result.refGenes.length && result.suggestedRefGene ? `<span class="lab-text-xs lab-text-muted">建议勾选内参：<strong>${escapeHtml(result.suggestedRefGene)}</strong></span>` : ''}
+                  ${
+                    result.refGenes.length >= 2
+                      ? `
+                        <label class="lab-row-inline" style="cursor: pointer; margin-top: 4px;">
+                          <input
+                            type="checkbox"
+                            data-action="qpcr-strict-ref-toggle"
+                            data-assay-id="${escapeHtml(plate.assayId)}"
+                            ${result.strictRefComplete ? 'checked' : ''}
+                          />
+                          <span class="lab-text-xs">严格要求所有多内参齐全（缺任一内参则剔除样本）</span>
+                        </label>
+                      `
+                      : ''
+                  }
                 </div>
 
                 <label class="lab-field">
-                  <span class="lab-label-sm">对照组（归一化 = 1.0）</span>
+                  <span class="lab-label-sm">对照组（线性=1.0 / log2=0.0）</span>
                   <select class="lab-select lab-input--sm" data-action="qpcr-control-group" data-assay-id="${escapeHtml(plate.assayId)}">
                     ${result.allGroups
                       .map((g) => `<option value="${escapeHtml(g)}" ${g === result.controlGroup ? 'selected' : ''}>${escapeHtml(g)}</option>`)
@@ -244,35 +306,104 @@ export function renderQpcrWorkbench(state, plate) {
                   />
                 </label>
               </div>
+
+              <!-- Optional Per-Gene Amplification Efficiency E% Panel (Pfaffl / qBase) -->
+              <details class="lab-inset-box" ${result.usesEfficiencyCorrection ? 'open' : ''}>
+                <summary class="lab-label-sm" style="cursor: pointer;">
+                  引物扩增效率 E% 校正（Pfaffl 2001 / qBase 2007，可选；默认 100% 等价 Livak）
+                </summary>
+                <div class="lab-stack-sm" style="margin-top: 10px;">
+                  <div class="lab-grid-4">
+                    ${result.allGenes
+                      .map(
+                        (g) => `
+                          <label class="lab-field">
+                            <span class="lab-text-xs lab-text-muted">${escapeHtml(g)} 效率 (%)</span>
+                            <input
+                              type="number"
+                              class="lab-input lab-input--sm lab-mono"
+                              min="50"
+                              max="130"
+                              step="0.1"
+                              value="${result.geneEfficiencies[g] ?? 100}"
+                              data-action="qpcr-gene-eff"
+                              data-assay-id="${escapeHtml(plate.assayId)}"
+                              data-gene="${escapeHtml(g)}"
+                            />
+                          </label>
+                        `
+                      )
+                      .join('')}
+                  </div>
+                  <div class="lab-row-between lab-wrap">
+                    <div class="lab-row-inline lab-wrap">
+                      <span class="lab-text-xs lab-text-muted">标曲斜率 Slope → E%：</span>
+                      <select class="lab-select lab-input--sm lab-select--compact" data-qpcr-slope-gene="${escapeHtml(plate.assayId)}">
+                        ${result.allGenes
+                          .map((g) => `<option value="${escapeHtml(g)}">${escapeHtml(g)}</option>`)
+                          .join('')}
+                      </select>
+                      <input
+                        type="number"
+                        step="0.01"
+                        class="lab-input lab-input--sm lab-mono"
+                        style="width: 96px;"
+                        placeholder="-3.32"
+                        data-qpcr-slope-input="${escapeHtml(plate.assayId)}"
+                      />
+                      <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="qpcr-apply-slope" data-assay-id="${escapeHtml(plate.assayId)}">换算并应用</button>
+                    </div>
+                    <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="qpcr-reset-eff" data-assay-id="${escapeHtml(plate.assayId)}">重置全部为 100%</button>
+                  </div>
+                </div>
+              </details>
             </section>
 
             <!-- 3. Publication Chart & Group Summary -->
             <section class="lab-card lab-stack-md">
               <div class="lab-row-between lab-wrap">
-                <div class="lab-pill-group">
-                  ${
-                    result.targets.length > 0
-                      ? result.targets
-                          .map(
-                            (t) => `
-                              <button
-                                type="button"
-                                class="lab-pill ${t.gene === activeTargetGene ? 'is-active' : ''}"
-                                data-action="qpcr-select-gene"
-                                data-gene="${escapeHtml(t.gene)}"
-                              >${escapeHtml(t.gene)}</button>
-                            `
-                          )
-                          .join('')
-                      : `<span class="lab-text-xs lab-text-muted">请至少勾选 1 个内参基因以计算目的基因 2^-ΔΔCt</span>`
-                  }
+                <div class="lab-row-inline lab-wrap">
+                  <div class="lab-pill-group">
+                    ${
+                      result.targets.length > 0
+                        ? result.targets
+                            .map(
+                              (t) => `
+                                <button
+                                  type="button"
+                                  class="lab-pill ${t.gene === activeTargetGene ? 'is-active' : ''}"
+                                  data-action="qpcr-select-gene"
+                                  data-gene="${escapeHtml(t.gene)}"
+                                >${escapeHtml(t.gene)}</button>
+                              `
+                            )
+                            .join('')
+                        : `<span class="lab-text-xs lab-text-muted">请至少勾选 1 个内参基因以计算目的基因定量</span>`
+                    }
+                  </div>
+                  <div class="lab-pill-group" role="group" aria-label="图表标度切换">
+                    <button
+                      type="button"
+                      class="lab-pill ${result.chartScale !== 'log2' ? 'is-active' : ''}"
+                      data-action="qpcr-chart-scale"
+                      data-assay-id="${escapeHtml(plate.assayId)}"
+                      data-scale="fc"
+                    >线性倍数 (2^-ΔΔCt)</button>
+                    <button
+                      type="button"
+                      class="lab-pill ${result.chartScale === 'log2' ? 'is-active' : ''}"
+                      data-action="qpcr-chart-scale"
+                      data-assay-id="${escapeHtml(plate.assayId)}"
+                      data-scale="log2"
+                    >log2(FC)</button>
+                  </div>
                 </div>
                 ${
                   activeTarget
                     ? `
                       <div class="lab-btn-row-tight">
-                        <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="qpcr-export-svg" data-assay-id="${escapeHtml(plate.assayId)}" data-gene="${escapeHtml(activeTarget.gene)}">导出 SVG</button>
-                        <button type="button" class="lab-btn lab-btn--primary lab-btn--sm" data-action="qpcr-export-png" data-assay-id="${escapeHtml(plate.assayId)}" data-gene="${escapeHtml(activeTarget.gene)}">导出 2× PNG</button>
+                        <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="qpcr-export-svg" data-assay-id="${escapeHtml(plate.assayId)}" data-gene="${escapeHtml(activeTarget.gene)}" data-scale="${escapeHtml(result.chartScale)}">导出 SVG</button>
+                        <button type="button" class="lab-btn lab-btn--primary lab-btn--sm" data-action="qpcr-export-png" data-assay-id="${escapeHtml(plate.assayId)}" data-gene="${escapeHtml(activeTarget.gene)}" data-scale="${escapeHtml(result.chartScale)}">导出 2× PNG</button>
                       </div>
                     `
                     : ''
@@ -280,38 +411,45 @@ export function renderQpcrWorkbench(state, plate) {
               </div>
 
               <div class="lab-wb-chart-wrap lab-qpcr-chart-wrap">
-                ${renderQpcrChartSvg(result, { gene: activeTargetGene, dark })}
+                ${renderQpcrChartSvg(result, { gene: activeTargetGene, dark, scale: result.chartScale })}
               </div>
 
               ${
                 activeTarget
                   ? `
-                    <div class="lab-table-scroll">
+                    <div class="lab-table-wrap">
                       <table class="lab-table">
                         <thead>
                           <tr>
                             <th>分组</th>
                             <th>生物样本数 n</th>
-                            <th>Mean ± SD (2^-ΔΔCt)</th>
-                            <th>探索性 Welch t / p (vs ${escapeHtml(activeTarget.controlGroup || '-')})</th>
-                            <th>个体样本值</th>
+                            <th>几何均值 [下限–上限]</th>
+                            <th>log2(FC) Mean ± SD</th>
+                            <th>Welch (log2${activeTarget.multipleComparisonAdjusted ? ', Holm校正' : ''}) vs ${escapeHtml(activeTarget.controlGroup || '-')}</th>
+                            <th>个体样本值 (${result.chartScale === 'log2' ? 'log2' : 'FC'})</th>
                           </tr>
                         </thead>
                         <tbody>
                           ${activeTarget.groups
-                            .map(
-                              (g) => `
+                            .map((g) => {
+                              const indiv = result.chartScale === 'log2' ? g.log2Values : g.values;
+                              return `
                                 <tr>
                                   <td><strong>${escapeHtml(g.group)}</strong></td>
                                   <td class="lab-mono">${g.n}</td>
-                                  <td class="lab-mono">${g.mean.toFixed(3)} ± ${g.sd.toFixed(3)}</td>
+                                  <td class="lab-mono">${g.geoMean.toFixed(3)} <span class="lab-text-xs lab-text-muted">[${g.fcLower.toFixed(2)}–${g.fcUpper.toFixed(2)}]</span></td>
+                                  <td class="lab-mono">${g.log2Mean.toFixed(3)} ± ${g.log2Sd.toFixed(3)}</td>
                                   <td class="lab-mono">
-                                    ${g.welch ? `t=${g.welch.t.toFixed(2)}, p=${g.welch.p} <span class="lab-badge lab-badge--sage">${escapeHtml(g.welch.stars)}</span>` : '<span class="lab-text-muted">-</span>'}
+                                    ${
+                                      g.welch
+                                        ? `t=${g.welch.t.toFixed(2)}, ${g.welch.adjusted ? `p<sub>adj</sub>=${g.welch.pAdj} <span class="lab-text-xs lab-text-muted">(raw ${g.welch.pRaw})</span>` : `p=${g.welch.p}`} <span class="lab-badge lab-badge--sage">${escapeHtml(g.welch.stars)}</span>`
+                                        : '<span class="lab-text-muted">-</span>'
+                                    }
                                   </td>
-                                  <td class="lab-mono lab-text-xs">${g.values.map((v) => v.toFixed(2)).join(', ')}</td>
+                                  <td class="lab-mono lab-text-xs">${(indiv || []).map((v) => v.toFixed(2)).join(', ')}</td>
                                 </tr>
-                              `
-                            )
+                              `;
+                            })
                             .join('')}
                         </tbody>
                       </table>
@@ -325,9 +463,9 @@ export function renderQpcrWorkbench(state, plate) {
             <section class="lab-card lab-stack-sm">
               <div class="lab-row-between lab-wrap">
                 <h3 class="lab-title-md">技术复孔质控明细 (${result.wellRows.length} 孔)</h3>
-                <span class="lab-text-xs lab-text-muted">SD &gt; ${result.sdThreshold} 或 Undetermined 已自动标黄，可勾选剔除离群孔</span>
+                <span class="lab-text-xs lab-text-muted">SD &gt; ${result.sdThreshold} 或 Undetermined 已自动标黄；NTC 孔独立质控不进入生物分组</span>
               </div>
-              <div class="lab-table-scroll">
+              <div class="lab-table-wrap">
                 <table class="lab-table">
                   <thead>
                     <tr>
@@ -362,17 +500,24 @@ export function renderQpcrWorkbench(state, plate) {
                               />
                             </td>
                             <td class="lab-mono">${escapeHtml(r.coord)}</td>
-                            <td>${escapeHtml(r.sampleName)}</td>
                             <td>
-                              <input
-                                type="text"
-                                class="lab-input lab-input--sm"
-                                style="max-width: 110px;"
-                                value="${escapeHtml(r.group)}"
-                                data-action="qpcr-sample-group"
-                                data-assay-id="${escapeHtml(plate.assayId)}"
-                                data-sample="${escapeHtml(r.sampleName)}"
-                              />
+                              ${escapeHtml(r.sampleName)}
+                              ${r.isNtc ? '<span class="lab-badge lab-badge--info" style="margin-left: 4px;">NTC</span>' : ''}
+                            </td>
+                            <td>
+                              ${
+                                r.isNtc
+                                  ? '<span class="lab-text-xs lab-text-muted">NTC</span>'
+                                  : `<input
+                                      type="text"
+                                      class="lab-input lab-input--sm"
+                                      style="max-width: 110px;"
+                                      value="${escapeHtml(r.group)}"
+                                      data-action="qpcr-sample-group"
+                                      data-assay-id="${escapeHtml(plate.assayId)}"
+                                      data-sample="${escapeHtml(r.sampleName)}"
+                                    />`
+                              }
                             </td>
                             <td>${escapeHtml(r.gene)}</td>
                             <td class="lab-mono">${r.undetermined ? 'Undetermined' : r.ct?.toFixed(3) ?? '-'}</td>
@@ -381,11 +526,15 @@ export function renderQpcrWorkbench(state, plate) {
                               ${
                                 r.excluded
                                   ? '<span class="lab-badge lab-badge--neutral">已剔除</span>'
-                                  : r.undetermined
-                                    ? '<span class="lab-badge lab-badge--danger">未检出</span>'
-                                    : r.highSd
-                                      ? '<span class="lab-badge lab-badge--amber">SD 偏高</span>'
-                                      : '<span class="lab-badge lab-badge--sage">正常</span>'
+                                  : r.isNtc
+                                    ? r.undetermined
+                                      ? '<span class="lab-badge lab-badge--sage">NTC 正常</span>'
+                                      : '<span class="lab-badge lab-badge--danger">NTC 污染</span>'
+                                    : r.undetermined
+                                      ? '<span class="lab-badge lab-badge--danger">未检出</span>'
+                                      : r.highSd
+                                        ? '<span class="lab-badge lab-badge--amber">SD 偏高</span>'
+                                        : '<span class="lab-badge lab-badge--sage">正常</span>'
                               }
                             </td>
                           </tr>

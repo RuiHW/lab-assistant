@@ -59,6 +59,9 @@ export {
 export {
   parseQpcrTableText,
   inferSampleGroupName,
+  efficiencyFromSlope,
+  isNtcSampleName,
+  applyHolmBonferroni,
   computeWelchTTest,
   computeQpcrDdct,
   renderQpcrChartSvg,
@@ -79,3 +82,18 @@ export {
   renderElnReportHtml,
   renderElnReportMarkdown
 } from './eln-report.js';
+
+export {
+  clamp,
+  roundNum,
+  calcMean,
+  calcSampleSd,
+  escXml,
+  csvCell,
+  deepClone,
+  inferGroupName
+} from './utils.js';
+
+export {
+  renderScatterBarChartSvg
+} from './charts.js';

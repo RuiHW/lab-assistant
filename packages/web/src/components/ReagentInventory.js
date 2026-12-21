@@ -121,6 +121,7 @@ export function renderReagentInventory(state) {
                         ${r.brand || r.catalogNo ? `<span class="lab-mono">${escapeHtml([r.brand, r.catalogNo].filter(Boolean).join(' '))}</span>` : ''}
                         ${r.dilution ? `<span class="lab-mono">稀释比：${escapeHtml(r.dilution)}</span>` : ''}
                         ${r.concentration ? `<span class="lab-mono">浓度：${escapeHtml(r.concentration)}</span>` : ''}
+                        ${r.primerEfficiency ? `<span class="lab-mono">E=${escapeHtml(String(r.primerEfficiency))}%</span>` : ''}
                       </div>
 
                       ${r.sequence ? `<div class="lab-inset-box lab-mono lab-text-xs" style="word-break: break-all;">${escapeHtml(r.sequence)}</div>` : ''}
@@ -213,7 +214,7 @@ export function renderReagentModal(state) {
           </label>
         </div>
 
-        <div class="lab-grid-2">
+        <div class="lab-grid-3">
           <label class="lab-field">
             <span class="lab-label-sm">浓度 / 规格（可选）</span>
             <input type="text" name="concentration" class="lab-input lab-mono" value="${escapeHtml(existing?.concentration || '')}" placeholder="如：100 µM / 100 µL" />
@@ -221,6 +222,10 @@ export function renderReagentModal(state) {
           <label class="lab-field">
             <span class="lab-label-sm">引物 / sgRNA 序列（可选）</span>
             <input type="text" name="sequence" class="lab-input lab-mono" value="${escapeHtml(existing?.sequence || '')}" placeholder="5' → 3'" />
+          </label>
+          <label class="lab-field">
+            <span class="lab-label-sm">扩增效率 E%（qPCR 可选）</span>
+            <input type="number" name="primerEfficiency" class="lab-input lab-mono" min="50" max="130" step="0.1" value="${existing?.primerEfficiency ?? ''}" placeholder="如：98.5" />
           </label>
         </div>
 
