@@ -1,5 +1,6 @@
 import {
   CRYOBOX_PRESETS,
+  STORAGE_ZONES,
   scaleRecipe,
   toLocalDateString,
   validateGridDimensions
@@ -9,6 +10,8 @@ import { iconHtml } from '../components/Icons.js';
 import { renderLabGrid } from '../components/LabGrid.js';
 import { renderModalShell } from '../components/Modal.js';
 import { renderDilutionCalculator } from '../components/DilutionCalculator.js';
+import { renderSpatialBiobank } from '../components/SpatialBiobank.js';
+import { renderReagentInventory, renderReagentModal } from '../components/ReagentInventory.js';
 
 function renderCryoBoxView(state) {
   const box = state.biobank.find((b) => b.boxId === state.selectedBoxId) || state.biobank[0];
@@ -576,6 +579,12 @@ function renderSopAndAuditView(state) {
 }
 
 export function renderBiobankTab(state) {
+  const biobankViewMode = state.biobankViewMode === 'grid' ? 'grid' : 'spatial';
+  const cryoboxContent =
+    biobankViewMode === 'spatial'
+      ? renderSpatialBiobank(state)
+      : renderCryoBoxView(state);
+
   return `
     <div class="lab-stack-lg">
       <div class="lab-subtabs">
@@ -585,7 +594,15 @@ export function renderBiobankTab(state) {
           data-action="set-biobank-subtab"
           data-subtab="cryobox"
         >
-          -80℃ 冻存盒 (${state.biobank.length})
+          空间冻存库 (${state.biobank.length})
+        </button>
+        <button
+          type="button"
+          class="lab-subtab ${state.biobankSubTab === 'reagents' ? 'is-active' : ''}"
+          data-action="set-biobank-subtab"
+          data-subtab="reagents"
+        >
+          抗体与试剂库 (${(state.reagents || []).length})
         </button>
         <button
           type="button"
@@ -615,12 +632,38 @@ export function renderBiobankTab(state) {
 
       ${
         state.biobankSubTab === 'cryobox'
-          ? renderCryoBoxView(state)
-          : state.biobankSubTab === 'dilution'
-            ? renderDilutionCalculator(state)
-            : state.biobankSubTab === 'recipes'
-              ? renderRecipesView(state)
-              : renderSopAndAuditView(state)
+          ? `<div class="lab-stack-md">
+              <div class="lab-gel-category-bar">
+                <div class="lab-pill-group lab-pill-group--segmented" role="tablist" aria-label="冻存库视图">
+                  <button
+                    type="button"
+                    class="lab-pill ${biobankViewMode === 'spatial' ? 'is-active' : ''}"
+                    data-action="set-biobank-view"
+                    data-mode="spatial"
+                  >
+                    ${iconHtml('thermometer', 'w-3 h-3')}
+                    <span>空间总览</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="lab-pill ${biobankViewMode === 'grid' ? 'is-active' : ''}"
+                    data-action="set-biobank-view"
+                    data-mode="grid"
+                  >
+                    ${iconHtml('biobank', 'w-3 h-3')}
+                    <span>盒网格详情</span>
+                  </button>
+                </div>
+              </div>
+              ${cryoboxContent}
+            </div>`
+          : state.biobankSubTab === 'reagents'
+            ? renderReagentInventory(state)
+            : state.biobankSubTab === 'dilution'
+              ? renderDilutionCalculator(state)
+              : state.biobankSubTab === 'recipes'
+                ? renderRecipesView(state)
+                : renderSopAndAuditView(state)
       }
     </div>
   `;
@@ -630,13 +673,16 @@ export function renderBiobankModal(state) {
   const modal = state.modal;
   if (!modal) return '';
 
+  const reagentModal = renderReagentModal(state);
+  if (reagentModal) return reagentModal;
+
   if (modal.type === 'new-box') {
     const rows = Number(modal.rows ?? 9);
     const cols = Number(modal.cols ?? 9);
     const dim = validateGridDimensions(rows, cols);
     return renderModalShell({
-      title: '新建 -80℃ 冻存样本盒',
-      subtitle: '可选择 9×9 / 10×10 / 5×5，或自行输入行数 × 列数（支持 1–16 行 × 1–24 列）',
+      title: '新建冻存样本盒',
+      subtitle: '支持 -80℃ / -20℃ / 4℃ / 液氮罐空间归类及自定义行列（1–16 行 × 1–24 列）',
       bodyHtml: `
         <form id="new-box-form" data-form="new-box" class="lab-stack-md">
           <div class="lab-grid-2">
@@ -645,10 +691,28 @@ export function renderBiobankModal(state) {
               <input type="text" name="name" class="lab-input" placeholder="如：C57 队列样本盒 #02" required />
             </label>
             <label class="lab-field">
-              <span class="lab-label-sm">冰箱架位坐标 *</span>
-              <input type="text" name="freezerLocation" class="lab-input" placeholder="如：2号 -80℃ · B层 4架" required />
+              <span class="lab-label-sm">保存温区</span>
+              <select name="storageZone" class="lab-input">
+                ${STORAGE_ZONES.map(
+                  (z) => `<option value="${escapeHtml(z)}">${escapeHtml(z === 'LN2' ? '液氮罐 (LN2)' : z)}</option>`
+                ).join('')}
+              </select>
             </label>
           </div>
+          <div class="lab-grid-2">
+            <label class="lab-field">
+              <span class="lab-label-sm">冰箱 / 罐体名称（可选）</span>
+              <input type="text" name="freezerName" class="lab-input" placeholder="如：2号 -80℃ 冰箱" />
+            </label>
+            <label class="lab-field">
+              <span class="lab-label-sm">层 / 冻存架（可选）</span>
+              <input type="text" name="shelfRack" class="lab-input" placeholder="如：B层 4架" />
+            </label>
+          </div>
+          <label class="lab-field">
+            <span class="lab-label-sm">完整架位描述（可选，留空自动由上方组合）</span>
+            <input type="text" name="freezerLocation" class="lab-input" placeholder="如：2号 -80℃ · B层 4架" />
+          </label>
 
           <div class="lab-inset-box">
             <div class="lab-label-sm" style="margin-bottom: 8px;">常用规格预设</div>
@@ -707,10 +771,28 @@ export function renderBiobankModal(state) {
               <input type="text" name="name" class="lab-input" value="${escapeHtml(box.name)}" required />
             </label>
             <label class="lab-field">
-              <span class="lab-label-sm">冰箱架位坐标 *</span>
-              <input type="text" name="freezerLocation" class="lab-input" value="${escapeHtml(box.freezerLocation)}" required />
+              <span class="lab-label-sm">保存温区</span>
+              <select name="storageZone" class="lab-input">
+                ${STORAGE_ZONES.map(
+                  (z) => `<option value="${escapeHtml(z)}" ${(box.storageZone || '-80℃') === z ? 'selected' : ''}>${escapeHtml(z === 'LN2' ? '液氮罐 (LN2)' : z)}</option>`
+                ).join('')}
+              </select>
             </label>
           </div>
+          <div class="lab-grid-2">
+            <label class="lab-field">
+              <span class="lab-label-sm">冰箱 / 罐体名称</span>
+              <input type="text" name="freezerName" class="lab-input" value="${escapeHtml(box.freezerName || '')}" />
+            </label>
+            <label class="lab-field">
+              <span class="lab-label-sm">层 / 冻存架</span>
+              <input type="text" name="shelfRack" class="lab-input" value="${escapeHtml(box.shelfRack || '')}" />
+            </label>
+          </div>
+          <label class="lab-field">
+            <span class="lab-label-sm">冰箱架位坐标</span>
+            <input type="text" name="freezerLocation" class="lab-input" value="${escapeHtml(box.freezerLocation)}" />
+          </label>
           <label class="lab-field">
             <span class="lab-label-sm">备注</span>
             <input type="text" name="notes" class="lab-input" value="${escapeHtml(box.notes || '')}" />

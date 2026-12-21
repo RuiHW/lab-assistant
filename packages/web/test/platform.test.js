@@ -315,7 +315,7 @@ test('prepareWebDist & configureAndroidProject bundle dist/web and patch Android
       assert.equal(bundleJs.includes(forbidden), false, `Bundle must not include forbidden string: ${forbidden}`);
     }
 
-    assert.equal(computeAndroidVersionCode('0.7.0'), 700);
+    assert.equal(computeAndroidVersionCode('0.8.0'), 800);
     assert.equal(computeAndroidVersionCode('1.2.3'), 10203);
 
     const mobileDir = path.join(tmpDir, 'mobile');
@@ -346,13 +346,13 @@ test('prepareWebDist & configureAndroidProject bundle dist/web and patch Android
     await configureAndroidProject(mobileDir, {
       reversedClientId: 'com.googleusercontent.apps.999-test',
       repoRoot,
-      versionName: '0.7.0'
+      versionName: '0.8.0'
     });
     // Run twice to ensure idempotency
     await configureAndroidProject(mobileDir, {
       reversedClientId: 'com.googleusercontent.apps.999-test',
       repoRoot,
-      versionName: '0.7.0'
+      versionName: '0.8.0'
     });
 
     const patchedManifest = await fs.readFile(path.join(manifestDir, 'AndroidManifest.xml'), 'utf8');
@@ -373,8 +373,8 @@ test('prepareWebDist & configureAndroidProject bundle dist/web and patch Android
 
     const patchedGradle = await fs.readFile(path.join(mobileDir, 'android/app/build.gradle'), 'utf8');
     assert.match(patchedGradle, /ANDROID_KEYSTORE_PATH/);
-    assert.match(patchedGradle, /versionCode 700/);
-    assert.match(patchedGradle, /versionName "0\.7\.0"/);
+    assert.match(patchedGradle, /versionCode 800/);
+    assert.match(patchedGradle, /versionName "0\.8\.0"/);
 
     const directGradle = patchAppBuildGradle(
       'android { defaultConfig { versionCode 2\n versionName "0.2" } buildTypes { release { minifyEnabled false } } }',

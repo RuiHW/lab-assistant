@@ -12,6 +12,8 @@ import {
   buildGelNoteResultSidecar,
   defaultLabelPoint,
   distance,
+  generateEqualLaneRois,
+  measureStripDensitometry,
   projectOnLane,
   relabelBands,
   sideAnchorOnLane
@@ -58,12 +60,24 @@ import {
 } from './components/CrisprQcWorkbench.js';
 import {
   clearWbRuntime,
+  getWbStripRawImageData,
+  hitTestWbRoi,
   paintWbMontageCanvas,
+  paintWbRoiCanvas,
   setWbStripImageEntry,
   triggerWbMontagePngExport,
   triggerWbPlannerPngExport,
-  triggerWbPlannerSvgExport
+  triggerWbPlannerSvgExport,
+  triggerWbQuantChartPngExport,
+  triggerWbQuantChartSvgExport,
+  triggerWbQuantCsvExport
 } from './components/WbWorkbench.js';
+import {
+  buildSearchItems,
+  filterSearchItems,
+  renderCommandPalette,
+  renderCommandResultsHtml
+} from './components/CommandPalette.js';
 import { refreshDilutionResultsDom } from './components/DilutionCalculator.js';
 import { renderSettingsModal } from './components/SettingsModal.js';
 import { computeCountdownInfo, renderTodayModal, renderTodayTab } from './tabs/TodayTab.js';
@@ -271,6 +285,25 @@ function renderAppShell(state) {
               <div class="lab-header-actions">
                 <button
                   type="button"
+                  class="lab-cmd-trigger lab-cmd-trigger--desktop"
+                  data-action="open-command-palette"
+                  title="全局检索与快捷指令 (⌘K / Ctrl+K)"
+                >
+                  ${iconHtml('search', 'w-3 h-3')}
+                  <span>搜索…</span>
+                  <kbd>⌘K</kbd>
+                </button>
+                <button
+                  type="button"
+                  class="lab-icon-btn lab-cmd-trigger--mobile"
+                  data-action="open-command-palette"
+                  title="全局检索"
+                  aria-label="全局检索"
+                >
+                  ${iconHtml('search', 'w-4 h-4')}
+                </button>
+                <button
+                  type="button"
                   class="lab-sync-pill"
                   data-action="open-settings-modal"
                   title="配置 Google Drive Client ID 与多端同步"
@@ -325,6 +358,7 @@ function renderAppShell(state) {
         ).join('')}
       </nav>
 
+      ${renderCommandPalette(state)}
       ${renderActiveModal(state)}
 
       <div class="lab-toast-container" aria-live="polite">
@@ -355,6 +389,8 @@ export function mountLabApp(rootEl) {
   let gelDragState = null;
   let gelRafId = null;
   let wbRafId = null;
+  let wbRoiDragState = null;
+  let wbRoiRafId = null;
 
   const updateGelSidecar = (gel, reviewedBy = undefined, reviewedAt = undefined) => {
     if (!gel?.gelNote) return;
@@ -395,6 +431,7 @@ export function mountLabApp(rootEl) {
       activeEl && activeEl.dataset && activeEl.dataset.action
         ? activeEl.dataset.action
         : null;
+    const preserveLaneIdx = activeEl?.dataset?.laneIndex ?? null;
     const selStart = activeEl && 'selectionStart' in activeEl ? activeEl.selectionStart : null;
     const selEnd = activeEl && 'selectionEnd' in activeEl ? activeEl.selectionEnd : null;
 
@@ -411,14 +448,20 @@ export function mountLabApp(rootEl) {
       if (store.state.gelCategory === 'wb') {
         if (store.state.wbViewMode === 'montage') {
           paintWbMontageCanvas(rootEl, store.state, store.adapter, () => render());
+        } else if (store.state.wbViewMode === 'densitometry') {
+          paintWbRoiCanvas(rootEl, store.state, store.adapter, () => render(), wbRoiDragState);
         }
       } else if (store.state.gelViewMode !== 'virtual') {
         paintGelCanvas(rootEl, store.state, store.adapter, () => render(), gelDragState);
       }
     }
 
-    if (preserveKey && ['search-box-slots', 'change-recipe-volume', 'change-plate-overage'].includes(preserveKey)) {
-      const nextInput = rootEl.querySelector(`[data-action="${preserveKey}"]`);
+    if (preserveKey && ['search-box-slots', 'change-recipe-volume', 'change-plate-overage', 'cmd-search-input', 'reagent-search', 'wb-quant-lane-group'].includes(preserveKey)) {
+      const selector =
+        preserveKey === 'wb-quant-lane-group' && preserveLaneIdx !== null
+          ? `[data-action="${preserveKey}"][data-lane-index="${preserveLaneIdx}"]`
+          : `[data-action="${preserveKey}"]`;
+      const nextInput = rootEl.querySelector(selector);
       if (nextInput) {
         nextInput.focus();
         if (selStart !== null && typeof nextInput.setSelectionRange === 'function') {
@@ -448,6 +491,14 @@ export function mountLabApp(rootEl) {
     });
   };
 
+  const scheduleWbRoiPaint = (activeDrag = null) => {
+    if (wbRoiRafId !== null) cancelAnimationFrame(wbRoiRafId);
+    wbRoiRafId = requestAnimationFrame(() => {
+      wbRoiRafId = null;
+      paintWbRoiCanvas(rootEl, store.state, store.adapter, () => render(), activeDrag);
+    });
+  };
+
   store.subscribe(render);
 
   // Live 1-second timer update without full DOM re-render
@@ -467,8 +518,33 @@ export function mountLabApp(rootEl) {
     }
   }, 1000);
 
-  // GelNote Canvas pointer drag for marker box selection
+  // GelNote & WB ROI Canvas pointer drag
   rootEl.addEventListener('pointerdown', (event) => {
+    const roiCanvas = event.target.closest('#wb-roi-canvas');
+    if (roiCanvas) {
+      if (event.button && event.button !== 0) return;
+      const assayId = roiCanvas.dataset.assayId;
+      const stripId = roiCanvas.dataset.stripId;
+      const wb = store.state.assays.find((a) => a.assayId === assayId && a.type === 'wb_gel');
+      const strip = wb?.strips?.find((s) => s.id === stripId);
+      if (!wb || !strip) return;
+      const pt = getCanvasPoint(roiCanvas, event);
+      const hit = hitTestWbRoi(roiCanvas, strip, pt);
+      if (!hit) return;
+      roiCanvas.setPointerCapture?.(event.pointerId);
+      wbRoiDragState = {
+        assayId,
+        stripId,
+        roiId: hit.id,
+        pointerId: event.pointerId,
+        startPt: pt,
+        origXPct: hit.xPct,
+        origYPct: hit.yPct
+      };
+      scheduleWbRoiPaint(wbRoiDragState);
+      return;
+    }
+
     const canvas = event.target.closest('#gelnote-canvas');
     if (!canvas) return;
     if (event.button && event.button !== 0) return;
@@ -488,6 +564,26 @@ export function mountLabApp(rootEl) {
   });
 
   rootEl.addEventListener('pointermove', (event) => {
+    if (wbRoiDragState) {
+      const roiCanvas = rootEl.querySelector('#wb-roi-canvas');
+      if (!roiCanvas) {
+        wbRoiDragState = null;
+        return;
+      }
+      const pt = getCanvasPoint(roiCanvas, event);
+      const wb = store.state.assays.find((a) => a.assayId === wbRoiDragState.assayId && a.type === 'wb_gel');
+      const strip = wb?.strips?.find((s) => s.id === wbRoiDragState.stripId);
+      const roi = strip?.rois?.find((r) => r.id === wbRoiDragState.roiId);
+      if (roi && roiCanvas.width > 0 && roiCanvas.height > 0) {
+        const dxPct = (pt.x - wbRoiDragState.startPt.x) / roiCanvas.width;
+        const dyPct = (pt.y - wbRoiDragState.startPt.y) / roiCanvas.height;
+        roi.xPct = Math.max(0, Math.min(1 - roi.wPct, Math.round((wbRoiDragState.origXPct + dxPct) * 10000) / 10000));
+        roi.yPct = Math.max(0, Math.min(1 - roi.hPct, Math.round((wbRoiDragState.origYPct + dyPct) * 10000) / 10000));
+      }
+      scheduleWbRoiPaint(wbRoiDragState);
+      return;
+    }
+
     if (!gelDragState) return;
     const canvas = rootEl.querySelector('#gelnote-canvas');
     if (!canvas) {
@@ -501,6 +597,29 @@ export function mountLabApp(rootEl) {
   });
 
   const finishGelDrag = async (event) => {
+    if (wbRoiDragState) {
+      const drag = { ...wbRoiDragState };
+      wbRoiDragState = null;
+      try {
+        rootEl.querySelector('#wb-roi-canvas')?.releasePointerCapture?.(event.pointerId);
+      } catch (_err) {
+        // Ignore
+      }
+      const wb = store.state.assays.find((a) => a.assayId === drag.assayId && a.type === 'wb_gel');
+      const strip = wb?.strips?.find((s) => s.id === drag.stripId);
+      if (wb && strip) {
+        const rawImg = getWbStripRawImageData(strip.mediaId);
+        const measurements = rawImg
+          ? measureStripDensitometry(rawImg, strip.rois || [], { polarity: strip.polarity || 'dark_on_light' })
+          : strip.measurements || [];
+        await store.saveWbStripRoisAndMeasurements(drag.assayId, drag.stripId, {
+          rois: strip.rois || [],
+          measurements
+        });
+      }
+      return;
+    }
+
     if (!gelDragState) return;
     const box = { ...gelDragState };
     gelDragState = null;
@@ -675,6 +794,60 @@ export function mountLabApp(rootEl) {
         break;
       case 'toggle-theme':
         store.toggleTheme();
+        break;
+      case 'open-command-palette':
+        store.openCommandPalette();
+        break;
+      case 'close-command-palette':
+        store.closeCommandPalette();
+        break;
+      case 'cmd-backdrop-close':
+        if (event.target.classList.contains('lab-cmd-backdrop')) {
+          store.closeCommandPalette();
+        }
+        break;
+      case 'cmd-set-category':
+        store.setState({ commandCategory: actionEl.dataset.category || 'all', commandActiveIndex: 0 });
+        break;
+      case 'cmd-exec-item': {
+        const items = filterSearchItems(
+          buildSearchItems(store.state),
+          store.state.commandQuery || '',
+          store.state.commandCategory || 'all'
+        );
+        const idx = Number(actionEl.dataset.cmdIndex || 0);
+        const hit = items.find((i) => i.id === actionEl.dataset.cmdId) || items[idx];
+        store.executeCommandItem(hit);
+        break;
+      }
+      case 'set-biobank-view':
+        store.setState({ biobankViewMode: actionEl.dataset.mode === 'grid' ? 'grid' : 'spatial' });
+        break;
+      case 'set-biobank-zone-filter':
+        store.setState({ biobankZoneFilter: actionEl.dataset.zone || 'all' });
+        break;
+      case 'open-spatial-box':
+        store.setState({
+          biobankViewMode: 'grid',
+          selectedBoxId: actionEl.dataset.boxId,
+          selectedSlotCoord: 'A1',
+          highlightedSlotCoords: []
+        });
+        break;
+      case 'open-new-reagent-modal':
+        store.setState({ modal: { type: 'new-reagent' } });
+        break;
+      case 'open-edit-reagent-modal':
+        store.setState({ modal: { type: 'edit-reagent', reagentId: actionEl.dataset.reagentId } });
+        break;
+      case 'reagent-set-cat':
+        store.setState({ reagentCategoryFilter: actionEl.dataset.category || 'all' });
+        break;
+      case 'reagent-set-stock':
+        store.setState({ reagentStockFilter: actionEl.dataset.stock || 'all' });
+        break;
+      case 'reagent-cycle-stock':
+        await store.cycleReagentStockStatus(actionEl.dataset.reagentId);
         break;
       case 'go-sop-tab':
         store.setState({ activeTab: 'biobank', biobankSubTab: 'sop_audit' });
@@ -954,6 +1127,99 @@ export function mountLabApp(rootEl) {
           store.toast('已导出 600 DPI WB 多条带拼图 PNG', 'success');
         } catch (err) {
           store.toast(`WB 拼图导出失败：${err.message}`, 'error');
+        }
+        break;
+      }
+      case 'wb-clear-strip-marker':
+        await store.clearWbStripMarkerImage(actionEl.dataset.assayId, actionEl.dataset.stripId);
+        break;
+      case 'wb-strip-overlay-mode':
+        await store.updateWbStrip(actionEl.dataset.assayId, actionEl.dataset.stripId, 'overlayMode', actionEl.dataset.mode || 'merged');
+        break;
+      case 'wb-select-quant-strip':
+        store.setState({ wbSelectedQuantStripId: actionEl.dataset.stripId || null });
+        break;
+      case 'wb-select-quant-chart':
+        store.setState({ wbQuantChartTargetId: actionEl.dataset.stripId || null });
+        break;
+      case 'wb-strip-polarity': {
+        const { assayId, stripId, polarity } = actionEl.dataset;
+        await store.updateWbStrip(assayId, stripId, 'polarity', polarity || 'dark_on_light');
+        const wb = store.state.assays.find((a) => a.assayId === assayId && a.type === 'wb_gel');
+        const strip = wb?.strips?.find((s) => s.id === stripId);
+        const rawImg = strip ? getWbStripRawImageData(strip.mediaId) : null;
+        if (strip && rawImg && (strip.rois || []).length > 0) {
+          const measurements = measureStripDensitometry(rawImg, strip.rois, { polarity: polarity || 'dark_on_light' });
+          await store.saveWbStripRoisAndMeasurements(assayId, stripId, { rois: strip.rois, measurements });
+        }
+        break;
+      }
+      case 'wb-init-rois': {
+        const { assayId, stripId } = actionEl.dataset;
+        const wb = store.state.assays.find((a) => a.assayId === assayId && a.type === 'wb_gel');
+        const strip = wb?.strips?.find((s) => s.id === stripId);
+        if (!wb || !strip) break;
+        const laneLabels =
+          Array.isArray(wb.laneHeaderLabels) && wb.laneHeaderLabels.length > 0
+            ? wb.laneHeaderLabels
+            : (wb.lanes || []).filter((l) => !l.isMarker).map((l) => l.label);
+        const rois = generateEqualLaneRois(laneLabels, { yPct: 0.24, hPct: 0.52 });
+        const rawImg = getWbStripRawImageData(strip.mediaId);
+        const measurements = rawImg
+          ? measureStripDensitometry(rawImg, rois, { polarity: strip.polarity || 'dark_on_light' })
+          : [];
+        await store.saveWbStripRoisAndMeasurements(assayId, stripId, { rois, measurements });
+        store.toast(
+          rawImg
+            ? `已等分 ${rois.length} 个泳道 ROI 并完成原始灰度计算`
+            : `已生成 ${rois.length} 个泳道 ROI（上传 ECL 原图后将自动计算）`,
+          'success'
+        );
+        break;
+      }
+      case 'wb-remeasure-strip': {
+        const { assayId, stripId } = actionEl.dataset;
+        const wb = store.state.assays.find((a) => a.assayId === assayId && a.type === 'wb_gel');
+        const strip = wb?.strips?.find((s) => s.id === stripId);
+        if (!wb || !strip) break;
+        const rawImg = getWbStripRawImageData(strip.mediaId);
+        if (!rawImg) {
+          store.toast('请先在「多条带拼图」中上传此条带的原始 ECL 曝光图', 'info');
+          break;
+        }
+        if (!(strip.rois || []).length) {
+          store.toast('请先点击「一键等分泳道 ROI」生成测量框', 'info');
+          break;
+        }
+        const measurements = measureStripDensitometry(rawImg, strip.rois, { polarity: strip.polarity || 'dark_on_light' });
+        await store.saveWbStripRoisAndMeasurements(assayId, stripId, { rois: strip.rois, measurements });
+        store.toast(`已重新计算 ${measurements.length} 个泳道净积分灰度`, 'success');
+        break;
+      }
+      case 'wb-export-quant-svg': {
+        const wb = store.state.assays.find((a) => a.assayId === actionEl.dataset.assayId && a.type === 'wb_gel');
+        if (wb) {
+          triggerWbQuantChartSvgExport(wb, actionEl.dataset.targetId || null, store.state.theme === 'dark');
+          store.toast('已导出 WB 定量柱状图 SVG', 'success');
+        }
+        break;
+      }
+      case 'wb-export-quant-png': {
+        const wb = store.state.assays.find((a) => a.assayId === actionEl.dataset.assayId && a.type === 'wb_gel');
+        if (!wb) break;
+        try {
+          await triggerWbQuantChartPngExport(wb, actionEl.dataset.targetId || null, store.state.theme === 'dark');
+          store.toast('已导出 2× WB 定量柱状图 PNG', 'success');
+        } catch (err) {
+          store.toast(`导出失败：${err.message}`, 'error');
+        }
+        break;
+      }
+      case 'wb-export-quant-csv': {
+        const wb = store.state.assays.find((a) => a.assayId === actionEl.dataset.assayId && a.type === 'wb_gel');
+        if (wb) {
+          triggerWbQuantCsvExport(wb);
+          store.toast('已导出 Prism / Excel 用定量 CSV', 'success');
         }
         break;
       }
@@ -1759,6 +2025,71 @@ export function mountLabApp(rootEl) {
       } finally {
         target.value = '';
       }
+    } else if (action === 'wb-import-strip-marker') {
+      const file = target.files?.[0];
+      if (!file) return;
+      try {
+        const { assayId, stripId } = target.dataset;
+        const record = await decodeImageFileToRecord(file);
+        const { imageData: _unusedImgData, ...dbRecord } = record;
+        await setWbStripImageEntry(dbRecord.mediaId, dbRecord.blob);
+        await store.importWbStripMarkerImage(assayId, stripId, dbRecord);
+      } catch (err) {
+        store.toast(`白光 Marker 图片导入失败：${err.message}`, 'error');
+      } finally {
+        target.value = '';
+      }
+    } else if (action === 'wb-toggle-export-marker') {
+      await store.setWbExportIncludeMarker(target.dataset.assayId, target.checked);
+    } else if (action === 'wb-pick-reagent-ab') {
+      const reag = (store.state.reagents || []).find((r) => r.reagentId === target.value);
+      const form = target.closest('form[data-form="wb-add-target"]');
+      if (reag && form) {
+        form.elements.name.value = reag.targetProtein || reag.name || '';
+        if (reag.expectedKda) form.elements.kda.value = String(reag.expectedKda);
+        form.elements.antibody.value = [reag.brand, reag.catalogNo].filter(Boolean).join(' ') || reag.name;
+        if (reag.dilution) form.elements.dilution.value = reag.dilution;
+        const statusEl = form.querySelector('[data-wb-ab-status]');
+        if (statusEl) {
+          statusEl.textContent = `已从抗体库带入「${reag.name}」参数`;
+          statusEl.hidden = false;
+        }
+      }
+      target.value = '';
+    } else if (action === 'wb-quant-control-strip') {
+      await store.updateWbDensitometryConfig(target.dataset.assayId, { controlStripId: target.value || null });
+    } else if (action === 'wb-quant-control-group') {
+      await store.updateWbDensitometryConfig(target.dataset.assayId, { controlGroup: target.value || '' });
+    } else if (action === 'wb-quant-lane-group') {
+      const assayId = target.dataset.assayId;
+      const idx = Number(target.dataset.laneIndex);
+      const wb = store.state.assays.find((a) => a.assayId === assayId && a.type === 'wb_gel');
+      if (wb) {
+        const nextGroups = Array.isArray(wb.densitometry?.laneGroups) ? [...wb.densitometry.laneGroups] : [];
+        nextGroups[idx] = target.value.trim();
+        await store.updateWbDensitometryConfig(assayId, { laneGroups: nextGroups });
+      }
+    } else if (action === 'wb-roi-band-slider') {
+      const { assayId, stripId, key } = target.dataset;
+      const val = Number(target.value);
+      const wb = store.state.assays.find((a) => a.assayId === assayId && a.type === 'wb_gel');
+      const strip = wb?.strips?.find((s) => s.id === stripId);
+      if (wb && strip && (strip.rois || []).length > 0) {
+        const nextRois = strip.rois.map((r) => {
+          const updated = { ...r };
+          if (key === 'yPct') {
+            updated.yPct = Math.max(0.01, Math.min(0.98 - updated.hPct, val));
+          } else if (key === 'hPct') {
+            updated.hPct = Math.max(0.04, Math.min(1 - updated.yPct, val));
+          }
+          return updated;
+        });
+        const rawImg = getWbStripRawImageData(strip.mediaId);
+        const measurements = rawImg
+          ? measureStripDensitometry(rawImg, nextRois, { polarity: strip.polarity || 'dark_on_light' })
+          : strip.measurements || [];
+        await store.saveWbStripRoisAndMeasurements(assayId, stripId, { rois: nextRois, measurements });
+      }
     } else if (action === 'crispr-select-batch') {
       const batchId = target.value || 'all';
       const allCrispr = store.state.assays.filter((a) => a.type === 'crispr_qc');
@@ -2117,16 +2448,50 @@ export function mountLabApp(rootEl) {
         strip.crop = { ...(strip.crop || { topPct: 0, bottomPct: 0, leftPct: 0, rightPct: 0 }), [key]: Number(target.value) || 0 };
         const labelSpan = target.closest('label')?.querySelector('.lab-mono');
         if (labelSpan) labelSpan.textContent = String(target.value);
-      } else if (field === 'brightness' || field === 'contrast') {
+      } else if (field === 'brightness' || field === 'contrast' || field === 'overlayOffsetX' || field === 'overlayOffsetY') {
         strip[field] = Number(target.value) || 0;
         const labelSpan = target.closest('label')?.querySelector('.lab-mono');
         if (labelSpan) labelSpan.textContent = String(target.value);
-      } else if (field === 'invert') {
-        strip.invert = Boolean(target.checked);
+      } else if (field === 'overlayOpacity') {
+        strip.overlayOpacity = Number(target.value);
+        const labelSpan = target.closest('label')?.querySelector('.lab-mono');
+        if (labelSpan) labelSpan.textContent = `${Math.round(Number(target.value) * 100)}%`;
+      } else if (field === 'invert' || field === 'isLoadingControl') {
+        strip[field] = Boolean(target.checked);
       } else if (field === 'label' || field === 'kdaLabel') {
         strip[field] = String(target.value ?? '');
       }
       scheduleWbPaint();
+    } else if (action === 'wb-roi-band-slider') {
+      const { assayId, stripId, key } = target.dataset;
+      const val = Number(target.value);
+      const wb = store.state.assays.find((a) => a.assayId === assayId && a.type === 'wb_gel');
+      const strip = wb?.strips?.find((s) => s.id === stripId);
+      if (strip && (strip.rois || []).length > 0) {
+        strip.rois.forEach((r) => {
+          if (key === 'yPct') r.yPct = Math.max(0.01, Math.min(0.98 - r.hPct, val));
+          else if (key === 'hPct') r.hPct = Math.max(0.04, Math.min(1 - r.yPct, val));
+        });
+        const labelSpan = target.closest('label')?.querySelector('.lab-mono');
+        if (labelSpan) labelSpan.textContent = `${Math.round(val * 100)}%`;
+        scheduleWbRoiPaint(null);
+      }
+    } else if (action === 'cmd-search-input') {
+      store.state.commandQuery = target.value;
+      store.state.commandActiveIndex = 0;
+      const resultsEl = rootEl.querySelector('#lab-cmd-results');
+      if (resultsEl) {
+        const items = filterSearchItems(
+          buildSearchItems(store.state),
+          store.state.commandQuery,
+          store.state.commandCategory
+        );
+        resultsEl.innerHTML = renderCommandResultsHtml(items, 0);
+        const countEl = rootEl.querySelector('.lab-cmd-footer .lab-mono');
+        if (countEl) countEl.textContent = `${items.length} 条结果`;
+      }
+    } else if (action === 'reagent-search') {
+      store.setState({ reagentSearchQuery: target.value });
     } else if (action === 'wb-montage-lanes-input') {
       const wb = store.state.assays.find((a) => a.assayId === target.dataset.assayId && a.type === 'wb_gel');
       if (wb) {
@@ -2399,6 +2764,9 @@ export function mountLabApp(rootEl) {
     } else if (formType === 'new-box') {
       const ok = await store.createCustomCryoBox({
         name: String(fd.get('name') || ''),
+        storageZone: String(fd.get('storageZone') || '-80℃'),
+        freezerName: String(fd.get('freezerName') || ''),
+        shelfRack: String(fd.get('shelfRack') || ''),
         freezerLocation: String(fd.get('freezerLocation') || ''),
         rows: Number(fd.get('rows')),
         cols: Number(fd.get('cols')),
@@ -2408,9 +2776,36 @@ export function mountLabApp(rootEl) {
     } else if (formType === 'edit-box') {
       const ok = await store.updateCryoBoxInfo(form.dataset.boxId, {
         name: String(fd.get('name') || ''),
+        storageZone: String(fd.get('storageZone') || '-80℃'),
+        freezerName: String(fd.get('freezerName') || ''),
+        shelfRack: String(fd.get('shelfRack') || ''),
         freezerLocation: String(fd.get('freezerLocation') || ''),
         notes: String(fd.get('notes') || '')
       });
+      if (ok) store.setState({ modal: null });
+    } else if (formType === 'new-reagent' || formType === 'edit-reagent') {
+      const payload = {
+        name: String(fd.get('name') || ''),
+        category: String(fd.get('category') || 'primary_ab'),
+        targetProtein: String(fd.get('targetProtein') || ''),
+        expectedKda: fd.get('expectedKda') ? Number(fd.get('expectedKda')) : null,
+        hostSpecies: String(fd.get('hostSpecies') || ''),
+        brand: String(fd.get('brand') || ''),
+        catalogNo: String(fd.get('catalogNo') || ''),
+        dilution: String(fd.get('dilution') || ''),
+        concentration: String(fd.get('concentration') || ''),
+        sequence: String(fd.get('sequence') || ''),
+        storageZone: String(fd.get('storageZone') || '-20℃'),
+        locationNote: String(fd.get('locationNote') || ''),
+        stockStatus: String(fd.get('stockStatus') || 'ok'),
+        linkedBoxId: String(fd.get('linkedBoxId') || '') || null,
+        linkedCoord: String(fd.get('linkedCoord') || ''),
+        notes: String(fd.get('notes') || '')
+      };
+      const ok =
+        formType === 'edit-reagent'
+          ? await store.updateReagent(form.dataset.reagentId, payload)
+          : await store.addReagent(payload);
       if (ok) store.setState({ modal: null });
     } else if (formType === 'edit-cryo-slot') {
       const animalSelect = form.elements.animalId;
@@ -2514,8 +2909,52 @@ export function mountLabApp(rootEl) {
     }
   });
 
-  // Escape key closes modals or bench overlay
+  // Global shortcuts (⌘K / Ctrl+K) & Command Palette / Modal keyboard navigation
   document.addEventListener('keydown', (event) => {
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      if (store.state.commandPaletteOpen) {
+        store.closeCommandPalette();
+      } else {
+        store.openCommandPalette();
+        requestAnimationFrame(() => rootEl.querySelector('[data-action="cmd-search-input"]')?.focus());
+      }
+      return;
+    }
+
+    if (store.state.commandPaletteOpen) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        store.closeCommandPalette();
+        return;
+      }
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Enter') {
+        const items = filterSearchItems(
+          buildSearchItems(store.state),
+          store.state.commandQuery || '',
+          store.state.commandCategory || 'all'
+        );
+        if (items.length === 0) return;
+        event.preventDefault();
+        if (event.key === 'ArrowDown') {
+          store.state.commandActiveIndex = (Number(store.state.commandActiveIndex || 0) + 1) % items.length;
+        } else if (event.key === 'ArrowUp') {
+          store.state.commandActiveIndex =
+            (Number(store.state.commandActiveIndex || 0) - 1 + items.length) % items.length;
+        } else {
+          const hit = items[Math.max(0, Math.min(items.length - 1, Number(store.state.commandActiveIndex || 0)))];
+          store.executeCommandItem(hit);
+          return;
+        }
+        const resultsEl = rootEl.querySelector('#lab-cmd-results');
+        if (resultsEl) {
+          resultsEl.innerHTML = renderCommandResultsHtml(items, store.state.commandActiveIndex);
+          resultsEl.querySelector('.lab-cmd-item.is-active')?.scrollIntoView?.({ block: 'nearest' });
+        }
+        return;
+      }
+    }
+
     if (event.key !== 'Escape') return;
     if (store.state.modal) {
       store.setState({ modal: null });

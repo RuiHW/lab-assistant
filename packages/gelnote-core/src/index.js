@@ -17,6 +17,15 @@ export {
 } from './wb.js';
 
 export {
+  inferLaneGroupName,
+  generateEqualLaneRois,
+  measureStripDensitometry,
+  computeWbQuantSummary,
+  renderWbQuantChartSvg,
+  formatWbQuantCsv
+} from './wb-densitometry.js';
+
+export {
   clamp,
   median,
   standardDeviation,

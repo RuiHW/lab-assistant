@@ -16,8 +16,14 @@ export {
 } from './grid.js';
 
 export {
+  STORAGE_ZONES,
+  REAGENT_CATEGORIES,
+  REAGENT_STOCK_STATES,
+  parseFreezerLocation,
+  formatFreezerLocation,
   validateCohort,
   validateCryoBox,
+  validateReagent,
   validateAssay,
   validateTemplate,
   validateSchedule,

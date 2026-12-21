@@ -10,8 +10,11 @@ import {
   parseCoord,
   generateCoords,
   findEmptyCoords,
+  parseFreezerLocation,
+  formatFreezerLocation,
   validateCohort,
   validateCryoBox,
+  validateReagent,
   validateAssay,
   validateTemplate,
   validateSchedule,
@@ -212,6 +215,42 @@ test('all 7 entity schema validators pass on clean fixtures', () => {
     }).ok,
     true
   );
+
+  // Spatial freezer location parsing & CryoBox compatibility
+  const ln2 = parseFreezerLocation('液氮罐 #1 · A提桶');
+  assert.equal(ln2.storageZone, 'LN2');
+  assert.equal(ln2.freezerName, '液氮罐 #1');
+  assert.equal(ln2.shelfRack, 'A提桶');
+
+  const neg20 = parseFreezerLocation('冰箱2 -20℃ / 上层');
+  assert.equal(neg20.storageZone, '-20℃');
+  assert.equal(neg20.shelfRack, '上层');
+
+  const formatted = formatFreezerLocation({ storageZone: '4℃', freezerName: '冷柜A', shelfRack: '门架2层' });
+  assert.equal(formatted, '4℃ 冷柜A · 门架2层');
+
+  const checkedBox = validateCryoBox(f.box);
+  assert.equal(checkedBox.ok, true);
+  assert.equal(checkedBox.data.storageZone, '-80℃');
+  assert.ok(checkedBox.data.freezerName);
+
+  // Reagent inventory validation
+  const okReag = validateReagent({
+    reagentId: 'reag-ab-1',
+    name: 'Anti-ERK1/2',
+    category: 'primary_ab',
+    targetProtein: 'ERK1/2',
+    expectedKda: '42',
+    hostSpecies: 'Rabbit',
+    brand: 'CST',
+    catalogNo: '#4370',
+    dilution: '1:1000',
+    storageZone: '-20℃',
+    stockStatus: 'ok'
+  });
+  assert.equal(okReag.ok, true);
+  assert.equal(okReag.data.expectedKda, 42);
+  assert.equal(validateReagent({ reagentId: 'bad', name: 'X', category: 'invalid' }).ok, false);
 });
 
 test('calculateMasterMix computes +10% overage accurately', () => {

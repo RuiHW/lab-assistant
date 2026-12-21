@@ -1,6 +1,7 @@
 export const COLLECTIONS = [
   'cohorts',
   'biobank',
+  'reagents',
   'assays',
   'templates',
   'schedules',
@@ -12,6 +13,7 @@ export const COLLECTIONS = [
 export const ID_FIELDS = {
   cohorts: 'cohortId',
   biobank: 'boxId',
+  reagents: 'reagentId',
   assays: 'assayId',
   templates: 'templateId',
   schedules: 'scheduleId',
@@ -21,7 +23,7 @@ export const ID_FIELDS = {
 };
 
 const DB_NAME = 'lab_assistant_mvp_v1';
-const DB_VERSION = 3; // v3 adds dilutions collection
+const DB_VERSION = 4; // v4 adds reagents collection
 const LS_KEY = 'lab_assistant_mvp_fallback_v1';
 
 function clone(obj) {

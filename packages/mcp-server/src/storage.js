@@ -5,6 +5,7 @@ import { validateAuditLog } from '../../shared/src/index.js';
 export const COLLECTIONS = [
   'cohorts',
   'biobank',
+  'reagents',
   'assays',
   'templates',
   'schedules',
@@ -16,6 +17,7 @@ export const COLLECTIONS = [
 export const ID_FIELDS = {
   cohorts: 'cohortId',
   biobank: 'boxId',
+  reagents: 'reagentId',
   assays: 'assayId',
   templates: 'templateId',
   schedules: 'scheduleId',

@@ -13,17 +13,23 @@ import {
   buildToneLut,
   clamp,
   computeWbMigrationRatio,
+  computeWbQuantSummary,
   createDefaultWbAssay,
   createSyntheticGelImageData,
   detectMarkerRegion,
   drawGelOverlay,
+  formatWbQuantCsv,
+  generateEqualLaneRois,
+  inferLaneGroupName,
   inspectImageHeader,
+  measureStripDensitometry,
   parseProfilesCsv,
   profilesToCsv,
   readPngDpi,
   rectToLaneCorners,
   relabelBands,
   renderWbPlannerSvg,
+  renderWbQuantChartSvg,
   resolveTextOverlaps,
   splitMarkerBand,
   suggestWbCutLines,
@@ -375,4 +381,93 @@ test('WB protein markers, migration ratios, auto cut lines, SVG planner (light/d
   const svgDark = renderWbPlannerSvg(validated.data, { dark: true });
   assert.ok(svgDark.includes('fill="#171B19"'));
   assert.ok(svgDark.includes('Cleaved'));
+});
+
+test('WB raw-pixel ROI densitometry, dual polarities, control normalization, SVG chart, and Prism CSV', () => {
+  assert.equal(inferLaneGroupName('Ctrl-1'), 'Ctrl');
+  assert.equal(inferLaneGroupName('KO_2'), 'KO');
+  assert.equal(inferLaneGroupName('Treat 3'), 'Treat');
+  assert.equal(inferLaneGroupName('WT(1)'), 'WT');
+  assert.equal(inferLaneGroupName('Blank'), 'Blank');
+
+  const laneLabels = ['Ctrl-1', 'Ctrl-2', 'KO-1', 'KO-2'];
+  const rois = generateEqualLaneRois(laneLabels, { yPct: 0.25, hPct: 0.5 });
+  assert.equal(rois.length, 4);
+
+  // Synthetic 200×40 blot: white background (240), dark bands inside y=14..26
+  // Ctrl lanes get ~100 intensity drop (140), KO lanes get ~200 drop (40) -> ~2x fold change
+  const makeSynthBlot = (width, height, bgGray, bandDeltas, polarity) => {
+    const data = new Uint8ClampedArray(width * height * 4);
+    data.fill(bgGray);
+    for (let i = 3; i < data.length; i += 4) data[i] = 255;
+    rois.forEach((roi, li) => {
+      const x0 = Math.floor(roi.xPct * width) + 2;
+      const x1 = Math.ceil((roi.xPct + roi.wPct) * width) - 2;
+      const delta = bandDeltas[li];
+      const val = polarity === 'light_on_dark' ? bgGray + delta : bgGray - delta;
+      for (let y = 14; y < 26; y += 1) {
+        for (let x = x0; x < x1; x += 1) {
+          const idx = (y * width + x) * 4;
+          data[idx] = val;
+          data[idx + 1] = val;
+          data[idx + 2] = val;
+        }
+      }
+    });
+    return { width, height, data };
+  };
+
+  const targetRaw = makeSynthBlot(200, 40, 240, [80, 80, 160, 160], 'dark_on_light');
+  const ctrlRaw = makeSynthBlot(200, 40, 20, [100, 100, 100, 100], 'light_on_dark');
+
+  const targetMeas = measureStripDensitometry(targetRaw, rois, { polarity: 'dark_on_light' });
+  const ctrlMeas = measureStripDensitometry(ctrlRaw, rois, { polarity: 'light_on_dark' });
+  assert.ok(targetMeas[0].netIntDen > 0);
+  assert.ok(Math.abs(targetMeas[2].netIntDen / targetMeas[0].netIntDen - 2.0) < 0.05);
+  assert.ok(Math.abs(ctrlMeas[2].netIntDen / ctrlMeas[0].netIntDen - 1.0) < 0.05);
+
+  const wbAssay = {
+    assayId: 'wb-quant-1',
+    type: 'wb_gel',
+    name: 'WB Quantitative Check',
+    gelType: '10%',
+    markerProfileId: 'protein-pageruler-plus-250',
+    dualMarkers: true,
+    lanes: [
+      { laneNumber: 1, label: 'Marker', isMarker: true },
+      ...laneLabels.map((label, i) => ({ laneNumber: i + 2, label, isMarker: false }))
+    ],
+    laneHeaderLabels: laneLabels,
+    targets: [],
+    cutLinesKda: [],
+    densitometry: {
+      controlStripId: 's-ctrl',
+      controlGroup: 'Ctrl',
+      laneGroups: ['Ctrl', 'Ctrl', 'KO', 'KO']
+    },
+    strips: [
+      { id: 's-tgt', label: 'p-ERK', kdaLabel: '42 kDa', mediaId: null, polarity: 'dark_on_light', rois, measurements: targetMeas },
+      { id: 's-ctrl', label: 'β-Actin', kdaLabel: '42 kDa', mediaId: null, isLoadingControl: true, polarity: 'light_on_dark', rois, measurements: ctrlMeas }
+    ]
+  };
+
+  const summary = computeWbQuantSummary(wbAssay);
+  assert.equal(summary.targets.length, 1);
+  const ctrlGroup = summary.targets[0].groups.find((g) => g.group === 'Ctrl');
+  const koGroup = summary.targets[0].groups.find((g) => g.group === 'KO');
+  assert.equal(ctrlGroup.mean, 1);
+  assert.ok(Math.abs(koGroup.mean - 2) < 0.05, `Expected KO fold-change ~2.0, got ${koGroup.mean}`);
+
+  const chartLight = renderWbQuantChartSvg(summary, { dark: false });
+  assert.ok(chartLight.includes('p-ERK'));
+  assert.ok(chartLight.includes('Ctrl = 1.0'));
+  assert.ok(chartLight.includes('<circle '));
+  const chartDark = renderWbQuantChartSvg(summary, { dark: true });
+  assert.ok(chartDark.includes('fill="#171B19"'));
+
+  const csv = formatWbQuantCsv(wbAssay, summary);
+  assert.ok(csv.startsWith('\uFEFF'));
+  assert.ok(csv.includes('[Lane Details]'));
+  assert.ok(csv.includes('[Group Summary]'));
+  assert.ok(csv.includes('p-ERK,KO,2,'));
 });

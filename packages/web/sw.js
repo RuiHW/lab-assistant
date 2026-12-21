@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lab-assistant-shell-v6';
+const CACHE_NAME = 'lab-assistant-shell-v7';
 const PRECACHE_ASSETS = [
   './index.html',
   './manifest.webmanifest',

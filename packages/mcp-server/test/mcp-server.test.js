@@ -361,7 +361,7 @@ test('GelNote PNG decoder + gelnote_detect_lane (exact & mismatch) + genotype wr
   }
 });
 
-test('Stdio JSON-RPC 2.0 MCP process handles initialize, tools/list (14 tools), and tools/call', async () => {
+test('Stdio JSON-RPC 2.0 MCP process handles initialize, tools/list (15 tools), and tools/call', async () => {
   const dir = await makeTempDir();
   try {
     const child = spawn('node', [path.join(pkgRoot, 'src/index.js')], {
@@ -397,7 +397,7 @@ test('Stdio JSON-RPC 2.0 MCP process handles initialize, tools/list (14 tools), 
 
     const listRes = await sendAndWait({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
     assert.equal(listRes.result.tools.length, TOOL_DEFINITIONS.length);
-    assert.equal(listRes.result.tools.length, 14);
+    assert.equal(listRes.result.tools.length, 15);
 
     const dilRes = await sendAndWait({
       jsonrpc: '2.0',
@@ -428,6 +428,75 @@ test('Stdio JSON-RPC 2.0 MCP process handles initialize, tools/list (14 tools), 
     });
     const payload = JSON.parse(callRes.result.content[0].text);
     assert.equal(payload.count, 1);
+
+    const reagCreate = await sendAndWait({
+      jsonrpc: '2.0',
+      id: 5,
+      method: 'tools/call',
+      params: {
+        name: 'save_reagent',
+        arguments: {
+          reagent: {
+            reagentId: 'reag-stdio-01',
+            name: 'Anti-Actin',
+            category: 'primary_ab',
+            targetProtein: 'β-Actin',
+            expectedKda: 42,
+            dilution: '1:5000',
+            storageZone: '-20℃',
+            stockStatus: 'ok'
+          }
+        }
+      }
+    });
+    assert.equal(reagCreate.result.isError, false);
+
+    const reagUpdate = await sendAndWait({
+      jsonrpc: '2.0',
+      id: 6,
+      method: 'tools/call',
+      params: {
+        name: 'save_reagent',
+        arguments: {
+          reagent: {
+            reagentId: 'reag-stdio-01',
+            name: 'Anti-Actin',
+            category: 'primary_ab',
+            targetProtein: 'β-Actin',
+            expectedKda: 42,
+            dilution: '1:5000',
+            storageZone: '-20℃',
+            stockStatus: 'low'
+          }
+        }
+      }
+    });
+    const updPayload = JSON.parse(reagUpdate.result.content[0].text);
+    assert.ok(updPayload.auditLogId);
+
+    const reagList = await sendAndWait({
+      jsonrpc: '2.0',
+      id: 7,
+      method: 'tools/call',
+      params: { name: 'list_entities', arguments: { collection: 'reagents', summaryOnly: true } }
+    });
+    const rPayload = JSON.parse(reagList.result.content[0].text);
+    assert.equal(rPayload.count, 1);
+    assert.equal(rPayload.items[0].stockStatus, 'low');
+
+    await sendAndWait({
+      jsonrpc: '2.0',
+      id: 8,
+      method: 'tools/call',
+      params: { name: 'rollback_audit_log', arguments: { logId: updPayload.auditLogId } }
+    });
+    const reagAfterRollback = await sendAndWait({
+      jsonrpc: '2.0',
+      id: 9,
+      method: 'tools/call',
+      params: { name: 'get_entity', arguments: { collection: 'reagents', entityId: 'reag-stdio-01' } }
+    });
+    assert.equal(JSON.parse(reagAfterRollback.result.content[0].text).stockStatus, 'ok');
 
     child.stdin.end();
     await new Promise((resolve) => child.once('close', resolve));

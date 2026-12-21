@@ -363,7 +363,21 @@ export function renderWbPlannerSvg(wbAssay, { dark = false } = {}) {
   return parts.join('');
 }
 
-function applyStripToneToCanvas(img, strip, targetW, targetH) {
+function drawCroppedToCanvas(ctx, img, crop, dx, dy, dw, dh) {
+  const topPct = clamp(Number(crop?.topPct || 0), 0, 45);
+  const bottomPct = clamp(Number(crop?.bottomPct || 0), 0, 45);
+  const leftPct = clamp(Number(crop?.leftPct || 0), 0, 45);
+  const rightPct = clamp(Number(crop?.rightPct || 0), 0, 45);
+  const natW = img.naturalWidth || img.width;
+  const natH = img.naturalHeight || img.height;
+  const sx = natW * (leftPct / 100);
+  const sy = natH * (topPct / 100);
+  const sw = Math.max(1, natW * (1 - (leftPct + rightPct) / 100));
+  const sh = Math.max(1, natH * (1 - (topPct + bottomPct) / 100));
+  ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
+}
+
+function applyStripToneToCanvas(eclImg, markerImg, strip, targetW, targetH, { scale = 2, includeMarkerOverlay = true } = {}) {
   const tmp = document.createElement('canvas');
   tmp.width = Math.max(1, Math.round(targetW));
   tmp.height = Math.max(1, Math.round(targetH));
@@ -371,44 +385,55 @@ function applyStripToneToCanvas(img, strip, targetW, targetH) {
   if (!tctx) return tmp;
 
   const crop = strip.crop || {};
-  const topPct = clamp(Number(crop.topPct || 0), 0, 45);
-  const bottomPct = clamp(Number(crop.bottomPct || 0), 0, 45);
-  const leftPct = clamp(Number(crop.leftPct || 0), 0, 45);
-  const rightPct = clamp(Number(crop.rightPct || 0), 0, 45);
-
-  const sx = (img.naturalWidth || img.width) * (leftPct / 100);
-  const sy = (img.naturalHeight || img.height) * (topPct / 100);
-  const sw = Math.max(1, (img.naturalWidth || img.width) * (1 - (leftPct + rightPct) / 100));
-  const sh = Math.max(1, (img.naturalHeight || img.height) * (1 - (topPct + bottomPct) / 100));
+  const mode = strip.overlayMode || 'merged';
 
   tctx.fillStyle = '#FFFFFF';
   tctx.fillRect(0, 0, tmp.width, tmp.height);
-  tctx.drawImage(img, sx, sy, sw, sh, 0, 0, tmp.width, tmp.height);
 
-  const brightness = clamp(Number(strip.brightness ?? 0), -100, 100);
-  const contrast = clamp(Number(strip.contrast ?? 0), -100, 100);
-  const invert = Boolean(strip.invert);
-
-  if (brightness !== 0 || contrast !== 0 || invert) {
-    const imgData = tctx.getImageData(0, 0, tmp.width, tmp.height);
-    const d = imgData.data;
-    const cFactor = (259 * (contrast + 255)) / (255 * (259 - contrast));
-    const bOffset = brightness * 1.4;
-    for (let i = 0; i < d.length; i += 4) {
-      let r = cFactor * (d[i] - 128) + 128 + bOffset;
-      let g = cFactor * (d[i + 1] - 128) + 128 + bOffset;
-      let b = cFactor * (d[i + 2] - 128) + 128 + bOffset;
-      if (invert) {
-        r = 255 - r;
-        g = 255 - g;
-        b = 255 - b;
-      }
-      d[i] = clamp(Math.round(r), 0, 255);
-      d[i + 1] = clamp(Math.round(g), 0, 255);
-      d[i + 2] = clamp(Math.round(b), 0, 255);
-    }
-    tctx.putImageData(imgData, 0, 0);
+  if (mode === 'marker' && markerImg && markerImg.complete) {
+    const ox = (Number(strip.overlayOffsetX) || 0) * scale;
+    const oy = (Number(strip.overlayOffsetY) || 0) * scale;
+    drawCroppedToCanvas(tctx, markerImg, crop, ox, oy, tmp.width, tmp.height);
+    return tmp;
   }
+
+  if (eclImg && eclImg.complete) {
+    drawCroppedToCanvas(tctx, eclImg, crop, 0, 0, tmp.width, tmp.height);
+    const brightness = clamp(Number(strip.brightness ?? 0), -100, 100);
+    const contrast = clamp(Number(strip.contrast ?? 0), -100, 100);
+    const invert = Boolean(strip.invert);
+
+    if (brightness !== 0 || contrast !== 0 || invert) {
+      const imgData = tctx.getImageData(0, 0, tmp.width, tmp.height);
+      const d = imgData.data;
+      const cFactor = (259 * (contrast + 255)) / (255 * (259 - contrast));
+      const bOffset = brightness * 1.4;
+      for (let i = 0; i < d.length; i += 4) {
+        let r = cFactor * (d[i] - 128) + 128 + bOffset;
+        let g = cFactor * (d[i + 1] - 128) + 128 + bOffset;
+        let b = cFactor * (d[i + 2] - 128) + 128 + bOffset;
+        if (invert) {
+          r = 255 - r;
+          g = 255 - g;
+          b = 255 - b;
+        }
+        d[i] = clamp(Math.round(r), 0, 255);
+        d[i + 1] = clamp(Math.round(g), 0, 255);
+        d[i + 2] = clamp(Math.round(b), 0, 255);
+      }
+      tctx.putImageData(imgData, 0, 0);
+    }
+  }
+
+  if (mode === 'merged' && includeMarkerOverlay && markerImg && markerImg.complete) {
+    const ox = (Number(strip.overlayOffsetX) || 0) * scale;
+    const oy = (Number(strip.overlayOffsetY) || 0) * scale;
+    tctx.save();
+    tctx.globalAlpha = clamp(Number(strip.overlayOpacity ?? 0.45), 0, 1);
+    drawCroppedToCanvas(tctx, markerImg, crop, ox, oy, tmp.width, tmp.height);
+    tctx.restore();
+  }
+
   return tmp;
 }
 
@@ -419,7 +444,7 @@ export function renderWbMontageCanvas(
   canvas,
   wbAssay,
   stripImagesMap = new Map(),
-  { scale = 2, showLanes = true, showKda = true } = {}
+  { scale = 2, showLanes = true, showKda = true, includeMarkerOverlay = undefined } = {}
 ) {
   if (!canvas) return null;
   const strips = Array.isArray(wbAssay?.strips) ? wbAssay.strips : [];
@@ -427,6 +452,11 @@ export function renderWbMontageCanvas(
     Array.isArray(wbAssay?.laneHeaderLabels) && wbAssay.laneHeaderLabels.length > 0
       ? wbAssay.laneHeaderLabels
       : (wbAssay?.lanes || []).filter((l) => !l.isMarker).map((l) => l.label);
+
+  const allowOverlay =
+    includeMarkerOverlay !== undefined
+      ? Boolean(includeMarkerOverlay)
+      : wbAssay?.exportIncludeMarkerOverlay !== false;
 
   const leftW = 148;
   const contentW = 560;
@@ -486,10 +516,21 @@ export function renderWbMontageCanvas(
     ctx.textBaseline = 'middle';
     ctx.fillText(String(strip.label || `Band ${idx + 1}`), imgX - 16, sy + stripH / 2, leftW - 22);
 
-    // Strip box
-    const entry = strip.mediaId ? stripImagesMap.get(strip.mediaId) : null;
-    if (entry?.img && entry.img.complete) {
-      const processed = applyStripToneToCanvas(entry.img, strip, contentW * scale, stripH * scale);
+    // Strip box (ECL + optional white-light/color Marker overlay)
+    const eclEntry = strip.mediaId ? stripImagesMap.get(strip.mediaId) : null;
+    const markerEntry = strip.markerMediaId ? stripImagesMap.get(strip.markerMediaId) : null;
+    const hasEcl = Boolean(eclEntry?.img && eclEntry.img.complete);
+    const hasMarker = Boolean(markerEntry?.img && markerEntry.img.complete);
+
+    if (hasEcl || (strip.overlayMode === 'marker' && hasMarker) || hasMarker) {
+      const processed = applyStripToneToCanvas(
+        hasEcl ? eclEntry.img : null,
+        hasMarker ? markerEntry.img : null,
+        strip,
+        contentW * scale,
+        stripH * scale,
+        { scale, includeMarkerOverlay: allowOverlay }
+      );
       ctx.drawImage(processed, imgX, sy, contentW, stripH);
     } else {
       ctx.fillStyle = '#F4F4F0';
@@ -521,10 +562,15 @@ export function renderWbMontageCanvas(
 export async function exportWbMontagePngBlob(
   wbAssay,
   stripImagesMap = new Map(),
-  { scale = 2, dpi = 600, showLanes = true, showKda = true } = {}
+  { scale = 2, dpi = 600, showLanes = true, showKda = true, includeMarkerOverlay = undefined } = {}
 ) {
   const off = document.createElement('canvas');
-  renderWbMontageCanvas(off, wbAssay, stripImagesMap, { scale, showLanes, showKda });
+  renderWbMontageCanvas(off, wbAssay, stripImagesMap, {
+    scale,
+    showLanes,
+    showKda,
+    includeMarkerOverlay
+  });
   const rawBlob = await new Promise((resolve, reject) => {
     off.toBlob((blob) => {
       if (blob) resolve(blob);

@@ -24,6 +24,60 @@ function pass(data) {
   return { ok: true, data, errors: [] };
 }
 
+function clampNum(v, lo, hi) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return lo;
+  return Math.max(lo, Math.min(hi, n));
+}
+
+export const STORAGE_ZONES = ['-80℃', '-20℃', '4℃', 'LN2'];
+export const REAGENT_CATEGORIES = ['primary_ab', 'secondary_ab', 'primer_sgrna', 'plasmid_virus'];
+export const REAGENT_STOCK_STATES = ['ok', 'low', 'empty'];
+
+export function parseFreezerLocation(freezerLocation = '', explicit = {}) {
+  const raw = String(freezerLocation || '').trim();
+  let storageZone = STORAGE_ZONES.includes(explicit?.storageZone) ? explicit.storageZone : '';
+  if (!storageZone) {
+    if (/LN2|液氮/i.test(raw)) storageZone = 'LN2';
+    else if (/-20/.test(raw)) storageZone = '-20℃';
+    else if (/4\s*[℃°]|冷藏/i.test(raw)) storageZone = '4℃';
+    else storageZone = '-80℃';
+  }
+
+  const parts = raw
+    .split(/[·/|｜]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const freezerName = isNonEmptyString(explicit?.freezerName)
+    ? explicit.freezerName.trim()
+    : parts[0] || `${storageZone} 设备`;
+
+  const shelfRack = isNonEmptyString(explicit?.shelfRack)
+    ? explicit.shelfRack.trim()
+    : parts.length > 1
+      ? parts.slice(1).join(' · ')
+      : '待分配架位';
+
+  return { storageZone, freezerName, shelfRack };
+}
+
+export function formatFreezerLocation({ storageZone = '-80℃', freezerName = '', shelfRack = '', freezerLocation = '' } = {}) {
+  const zone = STORAGE_ZONES.includes(storageZone) ? storageZone : '-80℃';
+  const fName = String(freezerName || '').trim();
+  const sRack = String(shelfRack || '').trim();
+  if (fName || sRack) {
+    const head = fName
+      ? /LN2|液氮|-80|-20|4\s*[℃°]|冷藏/i.test(fName)
+        ? fName
+        : `${zone} ${fName}`
+      : zone;
+    return [head, sRack].filter(Boolean).join(' · ');
+  }
+  const raw = String(freezerLocation || '').trim();
+  return raw || `${zone} · 待分配架位`;
+}
+
 /**
  * 1. 动物批次 (cohorts/{cohortId}.json)
  */
@@ -166,8 +220,12 @@ export function validateCryoBox(input) {
     };
   }
 
+  const parsedLoc = parseFreezerLocation(input.freezerLocation, input);
   return pass({
     ...input,
+    storageZone: parsedLoc.storageZone,
+    freezerName: parsedLoc.freezerName,
+    shelfRack: parsedLoc.shelfRack,
     specLabel: input.specLabel || `${input.rows}×${input.cols}`,
     notes: input.notes || '',
     slots: normalizedSlots
@@ -337,12 +395,28 @@ export function validateAssay(input) {
         isLoadingControl: Boolean(t.isLoadingControl)
       })),
       cutLinesKda,
+      exportIncludeMarkerOverlay: input.exportIncludeMarkerOverlay !== false,
+      densitometry: {
+        controlStripId: input.densitometry?.controlStripId || null,
+        controlGroup: String(input.densitometry?.controlGroup || ''),
+        laneGroups: Array.isArray(input.densitometry?.laneGroups)
+          ? input.densitometry.laneGroups.map((g) => String(g ?? ''))
+          : []
+      },
       strips: strips.map((s, idx) => ({
         id: String(s.id || `wb-s-${idx + 1}`),
         label: String(s.label || `Band ${idx + 1}`),
         kdaLabel: String(s.kdaLabel || ''),
         mediaId: s.mediaId || null,
         imageName: String(s.imageName || ''),
+        markerMediaId: s.markerMediaId || null,
+        markerImageName: String(s.markerImageName || ''),
+        overlayMode: ['merged', 'ecl', 'marker'].includes(s.overlayMode) ? s.overlayMode : 'merged',
+        overlayOpacity: clampNum(s.overlayOpacity ?? 0.45, 0, 1),
+        overlayOffsetX: Math.round(Number(s.overlayOffsetX || 0)) || 0,
+        overlayOffsetY: Math.round(Number(s.overlayOffsetY || 0)) || 0,
+        isLoadingControl: Boolean(s.isLoadingControl),
+        polarity: s.polarity === 'light_on_dark' ? 'light_on_dark' : 'dark_on_light',
         brightness: Number.isFinite(Number(s.brightness)) ? Number(s.brightness) : 0,
         contrast: Number.isFinite(Number(s.contrast)) ? Number(s.contrast) : 0,
         invert: Boolean(s.invert),
@@ -351,7 +425,29 @@ export function validateAssay(input) {
           bottomPct: Number(s.crop?.bottomPct || 0),
           leftPct: Number(s.crop?.leftPct || 0),
           rightPct: Number(s.crop?.rightPct || 0)
-        }
+        },
+        rois: Array.isArray(s.rois)
+          ? s.rois.map((r, rIdx) => ({
+              id: String(r.id || `roi-${rIdx + 1}`),
+              laneIndex: Number.isInteger(r.laneIndex) ? r.laneIndex : rIdx,
+              laneLabel: String(r.laneLabel || `Lane ${rIdx + 1}`),
+              xPct: clampNum(r.xPct ?? 0.04, 0, 0.98),
+              yPct: clampNum(r.yPct ?? 0.25, 0, 0.98),
+              wPct: clampNum(r.wPct ?? 0.1, 0.01, 1),
+              hPct: clampNum(r.hPct ?? 0.5, 0.02, 1)
+            }))
+          : [],
+        measurements: Array.isArray(s.measurements)
+          ? s.measurements.map((m, mIdx) => ({
+              roiId: String(m.roiId || `roi-${mIdx + 1}`),
+              laneIndex: Number.isInteger(m.laneIndex) ? m.laneIndex : mIdx,
+              laneLabel: String(m.laneLabel || `Lane ${mIdx + 1}`),
+              rawMean: Number.isFinite(Number(m.rawMean)) ? Number(m.rawMean) : 0,
+              bgMedian: Number.isFinite(Number(m.bgMedian)) ? Number(m.bgMedian) : 0,
+              netIntDen: Number.isFinite(Number(m.netIntDen)) ? Number(m.netIntDen) : 0,
+              areaPx: Number.isFinite(Number(m.areaPx)) ? Math.round(Number(m.areaPx)) : 0
+            }))
+          : []
       }))
     });
   }
@@ -670,6 +766,58 @@ export function validateDilution(input) {
       suggestionText: it.suggestionText || '',
       warnings: Array.isArray(it.warnings) ? it.warnings : []
     }))
+  });
+}
+
+/**
+ * 8. 抗体与试剂库 (reagents/{reagentId}.json)
+ */
+export function validateReagent(input) {
+  const errors = [];
+  if (!isPlainObject(input)) return fail(['reagent 必须为对象']);
+
+  if (!isNonEmptyString(input.reagentId)) errors.push('reagentId 不能为空');
+  if (!isNonEmptyString(input.name)) errors.push('名称 name 不能为空');
+  if (!REAGENT_CATEGORIES.includes(input.category)) {
+    errors.push(`category 必须为 ${REAGENT_CATEGORIES.join(' / ')}`);
+  }
+
+  const expectedKdaRaw = input.expectedKda;
+  let expectedKda = null;
+  if (expectedKdaRaw !== undefined && expectedKdaRaw !== null && String(expectedKdaRaw).trim() !== '') {
+    const parsedKda = Number(expectedKdaRaw);
+    if (!Number.isFinite(parsedKda) || parsedKda <= 0) {
+      errors.push('expectedKda 必须为正数');
+    } else {
+      expectedKda = parsedKda;
+    }
+  }
+
+  if (errors.length > 0) return fail(errors);
+
+  const storageZone = STORAGE_ZONES.includes(input.storageZone) ? input.storageZone : '-20℃';
+  const stockStatus = REAGENT_STOCK_STATES.includes(input.stockStatus) ? input.stockStatus : 'ok';
+
+  return pass({
+    reagentId: input.reagentId.trim(),
+    name: input.name.trim(),
+    category: input.category,
+    targetProtein: String(input.targetProtein || '').trim(),
+    expectedKda,
+    hostSpecies: String(input.hostSpecies || '').trim(),
+    brand: String(input.brand || '').trim(),
+    catalogNo: String(input.catalogNo || '').trim(),
+    lotNo: String(input.lotNo || '').trim(),
+    dilution: String(input.dilution || '').trim(),
+    sequence: String(input.sequence || '').trim(),
+    concentration: String(input.concentration || '').trim(),
+    storageZone,
+    locationNote: String(input.locationNote || '').trim(),
+    linkedBoxId: isNonEmptyString(input.linkedBoxId) ? input.linkedBoxId.trim() : null,
+    linkedCoord: String(input.linkedCoord || '').trim(),
+    stockStatus,
+    notes: String(input.notes || '').trim(),
+    updatedAt: isNonEmptyString(input.updatedAt) ? input.updatedAt : new Date().toISOString()
   });
 }
 

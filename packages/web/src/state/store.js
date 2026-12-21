@@ -3,7 +3,9 @@ import {
   calculateBatchDilution,
   calculateDilutionItem,
   findEmptyCoords,
+  formatFreezerLocation,
   instantiateSopTemplate,
+  parseFreezerLocation,
   parseSopStepsText,
   planEndpointHarvest,
   toLocalDateString,
@@ -12,6 +14,7 @@ import {
   validateCryoBox,
   validateDilution,
   validateGridDimensions,
+  validateReagent,
   validateRecipe,
   validateSchedule,
   validateTemplate
@@ -112,6 +115,7 @@ export class LabStore {
       // Collections
       cohorts: [],
       biobank: [],
+      reagents: [],
       assays: [],
       templates: [],
       schedules: [],
@@ -142,19 +146,32 @@ export class LabStore {
       gelNoteSelectedTarget: null,
 
       selectedWbId: null,
-      wbViewMode: 'planner', // 'planner' | 'montage'
+      wbViewMode: 'planner', // 'planner' | 'montage' | 'densitometry'
+      wbSelectedQuantStripId: null,
+      wbQuantChartTargetId: null,
 
       selectedCrisprId: null,
       selectedCrisprBatchId: 'all',
       crisprZoomMode: 'fit',
       crisprDraft: createDefaultCrisprDraft(),
 
+      biobankViewMode: 'spatial', // 'spatial' | 'grid'
+      biobankZoneFilter: 'all',
       selectedBoxId: null,
       selectedSlotCoord: null,
       boxSearchQuery: '',
       boxMultiSelectMode: false,
       boxSelectedCoords: [],
       highlightedSlotCoords: [],
+
+      reagentCategoryFilter: 'all',
+      reagentStockFilter: 'all',
+      reagentSearchQuery: '',
+
+      commandPaletteOpen: false,
+      commandQuery: '',
+      commandCategory: 'all',
+      commandActiveIndex: 0,
 
       selectedRecipeId: null,
       recipeTargetVolumeMl: null,
@@ -398,7 +415,103 @@ export class LabStore {
   }
 
   setWbViewMode(mode) {
-    this.setState({ wbViewMode: mode === 'montage' ? 'montage' : 'planner' });
+    const valid = ['planner', 'montage', 'densitometry'].includes(mode) ? mode : 'planner';
+    this.setState({ wbViewMode: valid });
+  }
+
+  openCommandPalette() {
+    this.setState({
+      commandPaletteOpen: true,
+      commandQuery: '',
+      commandCategory: 'all',
+      commandActiveIndex: 0
+    });
+  }
+
+  closeCommandPalette() {
+    if (!this.state.commandPaletteOpen) return;
+    this.setState({ commandPaletteOpen: false });
+  }
+
+  executeCommandItem(item) {
+    if (!item) return;
+    this.state.commandPaletteOpen = false;
+    if (item.kind === 'action') {
+      if (item.id === 'act-new-wb') {
+        this.setState({ activeTab: 'molecular', molecularSubTab: 'gel', gelCategory: 'wb', modal: { type: 'new-wb' } });
+      } else if (item.id === 'act-new-box') {
+        this.setState({ activeTab: 'biobank', biobankSubTab: 'cryobox', modal: { type: 'new-box', rows: 9, cols: 9 } });
+      } else if (item.id === 'act-new-reagent') {
+        this.setState({ activeTab: 'biobank', biobankSubTab: 'reagents', modal: { type: 'new-reagent' } });
+      } else if (item.id === 'act-new-schedule') {
+        this.setState({ activeTab: 'today', modal: { type: 'new-schedule', scheduleId: '' } });
+      } else if (item.id === 'act-toggle-theme') {
+        this.toggleTheme();
+      }
+      return;
+    }
+    if (item.kind === 'cage') {
+      this.jumpToCage(item.cohortId, item.cageId);
+    } else if (item.kind === 'animal') {
+      this.setState({
+        activeTab: 'animals',
+        animalFilter: 'all',
+        selectedCohortFilter: item.cohortId || 'all',
+        highlightedCageId: item.cageId || null,
+        modal: { type: 'animal-detail', cohortId: item.cohortId, animalId: item.animalId }
+      });
+    } else if (item.kind === 'box') {
+      this.setState({
+        activeTab: 'biobank',
+        biobankSubTab: 'cryobox',
+        biobankViewMode: 'grid',
+        selectedBoxId: item.boxId,
+        selectedSlotCoord: 'A1',
+        highlightedSlotCoords: []
+      });
+    } else if (item.kind === 'slot') {
+      this.jumpToCryoSlot(item.boxId, item.coord);
+    } else if (item.kind === 'reagent') {
+      this.setState({
+        activeTab: 'biobank',
+        biobankSubTab: 'reagents',
+        reagentCategoryFilter: 'all',
+        reagentStockFilter: 'all',
+        reagentSearchQuery: '',
+        modal: { type: 'edit-reagent', reagentId: item.reagentId }
+      });
+    } else if (item.kind === 'assay') {
+      if (item.subtab === 'gel' && item.gelCategory === 'wb') {
+        this.setState({
+          activeTab: 'molecular',
+          molecularSubTab: 'gel',
+          gelCategory: 'wb',
+          selectedWbId: item.assayId
+        });
+      } else {
+        this.jumpToAssay(item.assayId, item.subtab || 'plate');
+        if (item.subtab === 'gel') this.setState({ gelCategory: 'agarose' });
+      }
+    } else if (item.kind === 'schedule') {
+      this.setState({
+        activeTab: 'today',
+        todaySelectedDate: item.date || null
+      });
+    } else if (item.kind === 'recipe') {
+      const rec = this.state.recipes.find((r) => r.recipeId === item.recipeId);
+      this.setState({
+        activeTab: 'biobank',
+        biobankSubTab: 'recipes',
+        selectedRecipeId: item.recipeId,
+        recipeTargetVolumeMl: rec?.baseVolumeMl || 100
+      });
+    } else if (item.kind === 'template') {
+      this.setState({
+        activeTab: 'biobank',
+        biobankSubTab: 'sop_audit',
+        modal: { type: 'edit-template', templateId: item.templateId }
+      });
+    }
   }
 
   setActiveTab(tab) {
@@ -409,6 +522,7 @@ export class LabStore {
     this.setState({
       activeTab: 'biobank',
       biobankSubTab: 'cryobox',
+      biobankViewMode: 'grid',
       selectedBoxId: boxId,
       selectedSlotCoord: coord,
       highlightedSlotCoords: coord ? [coord] : [],
@@ -1166,6 +1280,9 @@ export class LabStore {
         if (s?.mediaId) {
           await this.adapter.deleteMedia(s.mediaId).catch(() => {});
         }
+        if (s?.markerMediaId) {
+          await this.adapter.deleteMedia(s.markerMediaId).catch(() => {});
+        }
       }
     }
     await this.adapter.delete('assays', assayId);
@@ -1577,7 +1694,7 @@ export class LabStore {
   }
 
   // --- Tab 4: Biobank CryoBox, Recipes, SOP & Audit Rollback ---
-  async createCustomCryoBox({ name, freezerLocation, rows, cols, notes = '' }) {
+  async createCustomCryoBox({ name, freezerLocation, storageZone = '-80℃', freezerName = '', shelfRack = '', rows, cols, notes = '' }) {
     const dim = validateGridDimensions(Number(rows), Number(cols));
     if (!dim.ok) {
       this.toast(dim.errors.join('；'), 'error');
@@ -1585,10 +1702,15 @@ export class LabStore {
     }
     const today = toLocalDateString(new Date());
     const boxId = uid('box');
+    const composedLoc = formatFreezerLocation({ storageZone, freezerName, shelfRack, freezerLocation });
+    const parsed = parseFreezerLocation(composedLoc, { storageZone, freezerName, shelfRack });
     const box = {
       boxId,
       name: (name || '').trim() || `冻存盒 (${dim.data.rows}×${dim.data.cols})`,
-      freezerLocation: (freezerLocation || '').trim() || '2号 -80℃ · 待分配架位',
+      freezerLocation: composedLoc,
+      storageZone: parsed.storageZone,
+      freezerName: parsed.freezerName,
+      shelfRack: parsed.shelfRack,
       rows: dim.data.rows,
       cols: dim.data.cols,
       specLabel: `${dim.data.rows}×${dim.data.cols}`,
@@ -1734,7 +1856,21 @@ export class LabStore {
     const box = clone(this.state.biobank.find((b) => b.boxId === boxId));
     if (!box) return false;
     box.name = (patch.name || '').trim();
-    box.freezerLocation = (patch.freezerLocation || '').trim();
+    const composedLoc = formatFreezerLocation({
+      storageZone: patch.storageZone || box.storageZone || '-80℃',
+      freezerName: patch.freezerName ?? '',
+      shelfRack: patch.shelfRack ?? '',
+      freezerLocation: patch.freezerLocation || box.freezerLocation
+    });
+    const parsed = parseFreezerLocation(composedLoc, {
+      storageZone: patch.storageZone || box.storageZone,
+      freezerName: patch.freezerName,
+      shelfRack: patch.shelfRack
+    });
+    box.freezerLocation = composedLoc;
+    box.storageZone = parsed.storageZone;
+    box.freezerName = parsed.freezerName;
+    box.shelfRack = parsed.shelfRack;
     box.notes = (patch.notes || '').trim();
     box.updatedAt = toLocalDateString(new Date());
     const res = validateCryoBox(box);
@@ -2011,6 +2147,7 @@ export class LabStore {
     if (entityType === 'assays') return this.deleteAssay(entityId);
     if (entityType === 'gel_lane') return this.deleteGelLane(parentId, Number(entityId));
     if (entityType === 'biobank') return this.deleteCryoBox(entityId);
+    if (entityType === 'reagents') return this.deleteReagent(entityId);
     if (entityType === 'recipes') return this.deleteRecipe(entityId);
     if (entityType === 'templates') return this.deleteTemplate(entityId);
     if (entityType === 'dilutions') return this.deleteDilutionRecord(entityId);
@@ -2320,6 +2457,82 @@ export class LabStore {
     return ok;
   }
 
+  async importWbStripMarkerImage(assayId, stripId, dbMediaRecord) {
+    if (!dbMediaRecord?.mediaId) return false;
+    const wbCurrent = this.state.assays.find((a) => a.assayId === assayId && a.type === 'wb_gel');
+    const prevMediaId = wbCurrent?.strips?.find((s) => s.id === stripId)?.markerMediaId || null;
+    await this.adapter.putMedia(dbMediaRecord);
+    const ok = await this._mutateWbAssay(
+      assayId,
+      (wb) => {
+        const strip = (wb.strips || []).find((s) => s.id === stripId);
+        if (!strip) return false;
+        strip.markerMediaId = dbMediaRecord.mediaId;
+        strip.markerImageName = dbMediaRecord.name || '';
+        strip.overlayMode = 'merged';
+      },
+      { toastMsg: `已叠加白光 Marker 原图「${dbMediaRecord.name || 'Marker'}」` }
+    );
+    if (ok && prevMediaId && prevMediaId !== dbMediaRecord.mediaId && typeof this.adapter.deleteMedia === 'function') {
+      await this.adapter.deleteMedia(prevMediaId).catch(() => {});
+    }
+    return ok;
+  }
+
+  async clearWbStripMarkerImage(assayId, stripId) {
+    const wbCurrent = this.state.assays.find((a) => a.assayId === assayId && a.type === 'wb_gel');
+    const prevMediaId = wbCurrent?.strips?.find((s) => s.id === stripId)?.markerMediaId || null;
+    const ok = await this._mutateWbAssay(
+      assayId,
+      (wb) => {
+        const strip = (wb.strips || []).find((s) => s.id === stripId);
+        if (!strip) return false;
+        strip.markerMediaId = null;
+        strip.markerImageName = '';
+        strip.overlayMode = 'ecl';
+      },
+      { toastMsg: '已移除该条带白光 Marker 叠加图' }
+    );
+    if (ok && prevMediaId && typeof this.adapter.deleteMedia === 'function') {
+      await this.adapter.deleteMedia(prevMediaId).catch(() => {});
+    }
+    return ok;
+  }
+
+  async setWbExportIncludeMarker(assayId, include) {
+    return this._mutateWbAssay(assayId, (wb) => {
+      wb.exportIncludeMarkerOverlay = Boolean(include);
+    });
+  }
+
+  async saveWbStripRoisAndMeasurements(assayId, stripId, { rois, measurements, skipReload = false }) {
+    return this._mutateWbAssay(
+      assayId,
+      (wb) => {
+        const strip = (wb.strips || []).find((s) => s.id === stripId);
+        if (!strip) return false;
+        if (Array.isArray(rois)) strip.rois = rois;
+        if (Array.isArray(measurements)) strip.measurements = measurements;
+      },
+      { skipReload }
+    );
+  }
+
+  async updateWbDensitometryConfig(assayId, patch = {}, { skipReload = false } = {}) {
+    return this._mutateWbAssay(
+      assayId,
+      (wb) => {
+        const cur = wb.densitometry || { controlStripId: null, controlGroup: '', laneGroups: [] };
+        wb.densitometry = {
+          controlStripId: patch.controlStripId !== undefined ? (patch.controlStripId || null) : cur.controlStripId,
+          controlGroup: patch.controlGroup !== undefined ? String(patch.controlGroup || '') : cur.controlGroup,
+          laneGroups: Array.isArray(patch.laneGroups) ? patch.laneGroups.map((g) => String(g ?? '')) : cur.laneGroups
+        };
+      },
+      { skipReload }
+    );
+  }
+
   async updateWbStrip(assayId, stripId, field, value, { skipReload = false } = {}) {
     return this._mutateWbAssay(
       assayId,
@@ -2329,11 +2542,17 @@ export class LabStore {
         if (field.startsWith('crop.')) {
           const key = field.slice(5);
           strip.crop = { ...(strip.crop || { topPct: 0, bottomPct: 0, leftPct: 0, rightPct: 0 }), [key]: Number(value) || 0 };
-        } else if (field === 'brightness' || field === 'contrast') {
+        } else if (field === 'brightness' || field === 'contrast' || field === 'overlayOpacity' || field === 'overlayOffsetX' || field === 'overlayOffsetY') {
           strip[field] = Number(value) || 0;
-        } else if (field === 'invert') {
-          strip.invert = Boolean(value);
-        } else if (field === 'label' || field === 'kdaLabel') {
+        } else if (field === 'invert' || field === 'isLoadingControl') {
+          strip[field] = Boolean(value);
+          if (field === 'isLoadingControl' && value) {
+            wb.densitometry = {
+              ...(wb.densitometry || { controlStripId: null, controlGroup: '', laneGroups: [] }),
+              controlStripId: stripId
+            };
+          }
+        } else if (field === 'overlayMode' || field === 'polarity' || field === 'label' || field === 'kdaLabel') {
           strip[field] = String(value ?? '');
         }
       },
@@ -2355,18 +2574,75 @@ export class LabStore {
 
   async deleteWbStrip(assayId, stripId) {
     const wbCurrent = this.state.assays.find((a) => a.assayId === assayId && a.type === 'wb_gel');
-    const mediaId = wbCurrent?.strips?.find((s) => s.id === stripId)?.mediaId || null;
+    const targetStrip = wbCurrent?.strips?.find((s) => s.id === stripId);
+    const mediaId = targetStrip?.mediaId || null;
+    const markerMediaId = targetStrip?.markerMediaId || null;
     const ok = await this._mutateWbAssay(
       assayId,
       (wb) => {
         wb.strips = (wb.strips || []).filter((s) => s.id !== stripId);
+        if (wb.densitometry?.controlStripId === stripId) {
+          wb.densitometry.controlStripId = null;
+        }
       },
       { toastMsg: '已移除该条带膜' }
     );
-    if (ok && mediaId && typeof this.adapter.deleteMedia === 'function') {
-      await this.adapter.deleteMedia(mediaId).catch(() => {});
+    if (ok && typeof this.adapter.deleteMedia === 'function') {
+      if (mediaId) await this.adapter.deleteMedia(mediaId).catch(() => {});
+      if (markerMediaId) await this.adapter.deleteMedia(markerMediaId).catch(() => {});
     }
     return ok;
+  }
+
+  // --- Reagents / Antibody Inventory CRUD ---
+  async addReagent(payload) {
+    const check = validateReagent({
+      reagentId: uid('reag'),
+      ...payload,
+      updatedAt: new Date().toISOString()
+    });
+    if (!check.ok) {
+      this.toast(check.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('reagents', check.data);
+    await this.reloadAll();
+    this.toast(`已录入「${check.data.name}」`, 'success');
+    return true;
+  }
+
+  async updateReagent(reagentId, payload) {
+    const existing = this.state.reagents.find((r) => r.reagentId === reagentId);
+    if (!existing) return false;
+    const check = validateReagent({
+      ...existing,
+      ...payload,
+      reagentId,
+      updatedAt: new Date().toISOString()
+    });
+    if (!check.ok) {
+      this.toast(check.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('reagents', check.data);
+    await this.reloadAll();
+    this.toast(`已更新「${check.data.name}」`, 'success');
+    return true;
+  }
+
+  async deleteReagent(reagentId) {
+    await this.adapter.delete('reagents', reagentId);
+    await this.reloadAll();
+    this.toast('已删除抗体/试剂记录', 'info');
+    return true;
+  }
+
+  async cycleReagentStockStatus(reagentId) {
+    const existing = this.state.reagents.find((r) => r.reagentId === reagentId);
+    if (!existing) return false;
+    const order = ['ok', 'low', 'empty'];
+    const next = order[(order.indexOf(existing.stockStatus) + 1) % order.length];
+    return this.updateReagent(reagentId, { stockStatus: next });
   }
 
   saveGoogleClientId(clientId) {
@@ -2588,9 +2864,20 @@ export class LabStore {
     this.state.selectedPlateId = null;
     this.state.selectedGelId = null;
     this.state.selectedWbId = null;
+    this.state.wbSelectedQuantStripId = null;
+    this.state.wbQuantChartTargetId = null;
     this.state.selectedCrisprId = null;
     this.state.selectedCrisprBatchId = 'all';
     this.state.crisprDraft = createDefaultCrisprDraft();
+    this.state.biobankViewMode = 'spatial';
+    this.state.biobankZoneFilter = 'all';
+    this.state.reagentCategoryFilter = 'all';
+    this.state.reagentStockFilter = 'all';
+    this.state.reagentSearchQuery = '';
+    this.state.commandPaletteOpen = false;
+    this.state.commandQuery = '';
+    this.state.commandCategory = 'all';
+    this.state.commandActiveIndex = 0;
     this.state.selectedBoxId = null;
     this.state.selectedRecipeId = null;
     this.state.selectedSlotCoord = null;

@@ -9,6 +9,7 @@ import {
   validateCohort,
   validateCryoBox,
   validateDilution,
+  validateReagent,
   validateSchedule
 } from '../../shared/src/index.js';
 import {
@@ -27,13 +28,13 @@ export const TOOL_DEFINITIONS = [
   {
     name: 'list_entities',
     description:
-      '列出指定集合中的全部实体（cohorts / biobank / assays / templates / schedules / recipes / dilutions / audit_logs）。只读操作。',
+      '列出指定集合中的全部实体（cohorts / biobank / reagents / assays / templates / schedules / recipes / dilutions / audit_logs）。只读操作。',
     inputSchema: {
       type: 'object',
       properties: {
         collection: {
           type: 'string',
-          enum: ['cohorts', 'biobank', 'assays', 'templates', 'schedules', 'recipes', 'dilutions', 'audit_logs']
+          enum: ['cohorts', 'biobank', 'reagents', 'assays', 'templates', 'schedules', 'recipes', 'dilutions', 'audit_logs']
         },
         summaryOnly: { type: 'boolean', description: '为 true 时只返回核心摘要字段' }
       },
@@ -48,7 +49,7 @@ export const TOOL_DEFINITIONS = [
       properties: {
         collection: {
           type: 'string',
-          enum: ['cohorts', 'biobank', 'assays', 'templates', 'schedules', 'recipes', 'dilutions', 'audit_logs']
+          enum: ['cohorts', 'biobank', 'reagents', 'assays', 'templates', 'schedules', 'recipes', 'dilutions', 'audit_logs']
         },
         entityId: { type: 'string' }
       },
@@ -174,6 +175,18 @@ export const TOOL_DEFINITIONS = [
         summary: { type: 'string' }
       },
       required: ['dilution']
+    }
+  },
+  {
+    name: 'save_reagent',
+    description: '创建或更新抗体与试剂记录（reagents/{reagentId}.json），强制通过 Schema 校验并在覆盖前写快照到 audit_logs/。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        reagent: { type: 'object', description: '完整 reagent 对象（包含 reagentId, name, category 等）' },
+        summary: { type: 'string' }
+      },
+      required: ['reagent']
     }
   },
   {
@@ -305,9 +318,24 @@ export function createToolExecutor(storage) {
               boxId: item.boxId,
               name: item.name,
               specLabel: item.specLabel,
+              storageZone: item.storageZone,
+              freezerName: item.freezerName,
+              shelfRack: item.shelfRack,
               freezerLocation: item.freezerLocation,
               occupiedSlots: occupied,
               totalSlots: item.rows * item.cols
+            };
+          }
+          if (col === 'reagents') {
+            return {
+              reagentId: item.reagentId,
+              name: item.name,
+              category: item.category,
+              targetProtein: item.targetProtein,
+              expectedKda: item.expectedKda,
+              catalogNo: item.catalogNo,
+              storageZone: item.storageZone,
+              stockStatus: item.stockStatus
             };
           }
           if (col === 'assays') {
@@ -545,6 +573,19 @@ export function createToolExecutor(storage) {
           toolName: 'save_dilution',
           summary: args.summary || `保存稀释记录 ${check.data.title}`,
           afterSummary: `${check.data.items.length} 条 → ${check.data.targetConc} ${check.data.targetUnit}`
+        });
+      }
+
+      case 'save_reagent': {
+        storage.assertWritable('save_reagent');
+        const check = validateReagent(args.reagent);
+        if (!check.ok) {
+          throw new Error(`Reagent 数据校验失败: ${check.errors.join('; ')}`);
+        }
+        return storage.putWithAudit('reagents', check.data, {
+          toolName: 'save_reagent',
+          summary: args.summary || `保存抗体/试剂 ${check.data.name}`,
+          afterSummary: `${check.data.category} · ${check.data.storageZone} · ${check.data.stockStatus}`
         });
       }
 
