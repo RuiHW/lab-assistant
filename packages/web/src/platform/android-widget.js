@@ -1,7 +1,7 @@
 import { addDaysToDateString, toLocalDateString } from '../../../shared/src/index.js';
 import { getCapacitorPlugins } from './runtime.js';
 
-export function buildTodayWidgetSnapshot({ schedules = [], cohorts = [], now = new Date() } = {}) {
+export function buildTodayWidgetSnapshot({ schedules = [], cohorts = [], breedings = [], now = new Date() } = {}) {
   const today = toLocalDateString(now);
   const hh = String(now.getHours()).padStart(2, '0');
   const mm = String(now.getMinutes()).padStart(2, '0');
@@ -37,6 +37,30 @@ export function buildTodayWidgetSnapshot({ schedules = [], cohorts = [], now = n
       });
     }
   }
+  const linkedScheduleIds = new Set((schedules || []).map((s) => s.scheduleId));
+  for (const b of breedings || []) {
+    if (b.status === 'retired') continue;
+    for (const l of b.litters || []) {
+      if (l.weaned) continue;
+      if (l.scheduleId && linkedScheduleIds.has(l.scheduleId)) continue;
+      if (l.tailSnipDate) {
+        cages.push({
+          cageId: b.cageLabel || b.name || '繁育笼',
+          cohortName: b.name || '',
+          nextCheckAt: l.tailSnipDate,
+          checkPurpose: `P${b.tailSnipDays || 14} 剪尾基因型鉴定`
+        });
+      }
+      if (l.weanDate) {
+        cages.push({
+          cageId: b.cageLabel || b.name || '繁育笼',
+          cohortName: b.name || '',
+          nextCheckAt: l.weanDate,
+          checkPurpose: `P${b.weanDays || 21} 离乳分笼`
+        });
+      }
+    }
+  }
   cages.sort((a, b) => a.nextCheckAt.localeCompare(b.nextCheckAt));
 
   const days = {};
@@ -48,7 +72,7 @@ export function buildTodayWidgetSnapshot({ schedules = [], cohorts = [], now = n
   for (const sched of schedules || []) {
     for (const step of sched.steps || []) {
       if (!step.scheduledDate || !daySet.has(step.scheduledDate)) continue;
-      if (step.status === 'done') continue;
+      if (step.status === 'done' || step.status === 'completed') continue;
       if (!days[step.scheduledDate]) days[step.scheduledDate] = [];
       days[step.scheduledDate].push({
         title: step.title || '',
@@ -71,6 +95,7 @@ export function buildTodayWidgetSnapshot({ schedules = [], cohorts = [], now = n
 export async function syncAndroidTodayWidget({
   schedules = [],
   cohorts = [],
+  breedings = [],
   runtime = null,
   plugins = getCapacitorPlugins(),
   now = new Date()
@@ -78,7 +103,7 @@ export async function syncAndroidTodayWidget({
   if (runtime?.platform !== 'capacitor' || typeof plugins?.LabAndroid?.updateTodayWidget !== 'function') {
     return false;
   }
-  const snapshot = buildTodayWidgetSnapshot({ schedules, cohorts, now });
+  const snapshot = buildTodayWidgetSnapshot({ schedules, cohorts, breedings, now });
   await plugins.LabAndroid.updateTodayWidget({
     payloadJson: JSON.stringify(snapshot)
   });

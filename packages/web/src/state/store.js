@@ -8,12 +8,15 @@ import {
   parseFreezerLocation,
   parseSopStepsText,
   planEndpointHarvest,
+  planLitterWeaning,
   toLocalDateString,
   validateAssay,
+  validateBreeding,
   validateCohort,
   validateCryoBox,
   validateDilution,
   validateGridDimensions,
+  validateProject,
   validateReagent,
   validateRecipe,
   validateSchedule,
@@ -107,15 +110,18 @@ export class LabStore {
       desktopDataDir: '',
       mcpConfigSnippet: '',
       theme: safeReadTheme(), // 'light' | 'dark'
-      activeTab: 'today', // 'today' | 'animals' | 'molecular' | 'biobank'
+      activeTab: 'today', // 'today' | 'animals' | 'molecular' | 'biobank' | 'notebook'
+      animalsSubTab: 'cohorts', // 'cohorts' | 'breeding' | 'weights'
       molecularSubTab: 'plate', // 'plate' | 'gel' | 'crispr'
       gelCategory: 'agarose', // 'agarose' | 'wb'
-      biobankSubTab: 'cryobox', // 'cryobox' | 'dilution' | 'recipes' | 'sop_audit'
+      biobankSubTab: 'cryobox', // 'cryobox' | 'reagents' | 'dilution' | 'recipes' | 'sop_audit'
 
       // Collections
       cohorts: [],
       biobank: [],
       reagents: [],
+      breedings: [],
+      projects: [],
       assays: [],
       templates: [],
       schedules: [],
@@ -129,14 +135,24 @@ export class LabStore {
       selectedCohortFilter: 'all',
       highlightedCageId: null,
       inspectAnimalId: null,
+      highlightedBreedingId: null,
+      weightCohortId: null,
+      weightGroupBy: 'group', // 'group' | 'genotype'
 
       selectedPlateId: null,
+      plateViewMode: 'design', // 'design' | 'qpcr'
+      qpcrSelectedGene: null,
       selectedWellCoord: null,
       platePaintGroupId: null, // null = inspect/edit mode, string = quick group paint
       plateBenchMode: false,
       benchGroupFilter: 'all',
       benchLastCheckedCoord: null,
       plateOverageOverride: null,
+
+      selectedProjectId: null,
+      selectedEntryId: null,
+      elnDateFrom: '',
+      elnDateTo: '',
 
       selectedGelId: null,
       gelViewMode: 'annotator', // 'annotator' | 'virtual'
@@ -328,6 +344,8 @@ export class LabStore {
     }
     loaded.audit_logs.sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
     loaded.dilutions.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+    loaded.breedings.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+    loaded.projects.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
 
     const plates = loaded.assays.filter((a) => a.type === 'plate_96');
     const gels = loaded.assays.filter((a) => a.type === 'dna_gel');
@@ -364,6 +382,16 @@ export class LabStore {
         ? this.state.selectedRecipeId
         : loaded.recipes[0]?.recipeId || null;
 
+    const weightCohortId =
+      loaded.cohorts.some((c) => c.cohortId === this.state.weightCohortId)
+        ? this.state.weightCohortId
+        : loaded.cohorts[0]?.cohortId || null;
+
+    const selectedProjectId =
+      loaded.projects.some((p) => p.projectId === this.state.selectedProjectId)
+        ? this.state.selectedProjectId
+        : loaded.projects[0]?.projectId || null;
+
     const currentRecipe = loaded.recipes.find((r) => r.recipeId === selectedRecipeId);
     const recipeTargetVolumeMl =
       this.state.recipeTargetVolumeMl && loaded.recipes.some((r) => r.recipeId === this.state.selectedRecipeId)
@@ -378,6 +406,8 @@ export class LabStore {
       selectedCrisprId,
       selectedBoxId,
       selectedRecipeId,
+      weightCohortId,
+      selectedProjectId,
       recipeTargetVolumeMl
     });
 
@@ -387,6 +417,7 @@ export class LabStore {
     syncAndroidTodayWidget({
       schedules: loaded.schedules,
       cohorts: loaded.cohorts,
+      breedings: loaded.breedings,
       runtime: this.runtime,
       plugins: getCapacitorPlugins()
     }).catch(() => {});
@@ -439,6 +470,14 @@ export class LabStore {
     if (item.kind === 'action') {
       if (item.id === 'act-new-wb') {
         this.setState({ activeTab: 'molecular', molecularSubTab: 'gel', gelCategory: 'wb', modal: { type: 'new-wb' } });
+      } else if (item.id === 'act-new-breeding') {
+        this.setState({ activeTab: 'animals', animalsSubTab: 'breeding', modal: { type: 'new-breeding' } });
+      } else if (item.id === 'act-new-eln') {
+        const projId = this.state.selectedProjectId || this.state.projects[0]?.projectId || '';
+        this.setState({
+          activeTab: 'notebook',
+          modal: projId ? { type: 'new-eln-entry', projectId: projId } : { type: 'new-project' }
+        });
       } else if (item.id === 'act-new-box') {
         this.setState({ activeTab: 'biobank', biobankSubTab: 'cryobox', modal: { type: 'new-box', rows: 9, cols: 9 } });
       } else if (item.id === 'act-new-reagent') {
@@ -455,11 +494,22 @@ export class LabStore {
     } else if (item.kind === 'animal') {
       this.setState({
         activeTab: 'animals',
+        animalsSubTab: 'cohorts',
         animalFilter: 'all',
         selectedCohortFilter: item.cohortId || 'all',
         highlightedCageId: item.cageId || null,
         modal: { type: 'animal-detail', cohortId: item.cohortId, animalId: item.animalId }
       });
+    } else if (item.kind === 'breeding') {
+      this.jumpToBreeding(item.breedingId);
+    } else if (item.kind === 'project') {
+      this.setState({
+        activeTab: 'notebook',
+        selectedProjectId: item.projectId,
+        selectedEntryId: null
+      });
+    } else if (item.kind === 'eln-entry') {
+      this.jumpToProjectEntry(item.projectId, item.entryId);
     } else if (item.kind === 'box') {
       this.setState({
         activeTab: 'biobank',
@@ -1962,7 +2012,7 @@ export class LabStore {
     try {
       steps = parseSopStepsText(stepsText);
     } catch (err) {
-      this.toast(err.message, 'error');
+      this.toast((err?.message || String(err)), 'error');
       return false;
     }
     const tpl = {
@@ -1990,7 +2040,7 @@ export class LabStore {
     try {
       steps = parseSopStepsText(stepsText);
     } catch (err) {
-      this.toast(err.message, 'error');
+      this.toast((err?.message || String(err)), 'error');
       return false;
     }
     const tpl = {
@@ -2144,6 +2194,10 @@ export class LabStore {
     if (entityType === 'cohorts') return this.deleteCohort(entityId);
     if (entityType === 'cages') return this.deleteCage(parentId, entityId);
     if (entityType === 'animals') return this.deleteAnimal(parentId, entityId);
+    if (entityType === 'breedings') return this.deleteBreeding(entityId);
+    if (entityType === 'breeding-litter') return this.deleteBreedingLitter(parentId, entityId);
+    if (entityType === 'projects') return this.deleteProject(entityId);
+    if (entityType === 'project-entry') return this.deleteProjectEntry(parentId, entityId);
     if (entityType === 'assays') return this.deleteAssay(entityId);
     if (entityType === 'gel_lane') return this.deleteGelLane(parentId, Number(entityId));
     if (entityType === 'biobank') return this.deleteCryoBox(entityId);
@@ -2645,6 +2699,569 @@ export class LabStore {
     return this.updateReagent(reagentId, { stockStatus: next });
   }
 
+  // --- qPCR ΔΔCt ---
+  setPlateViewMode(mode) {
+    const plateViewMode = mode === 'qpcr' ? 'qpcr' : 'design';
+    this.setState({ plateViewMode });
+  }
+
+  async importPlateQpcrRows(assayId, rows = [], { overwrite = false } = {}) {
+    const plate = clone(this.state.assays.find((a) => a.assayId === assayId && a.type === 'plate_96'));
+    if (!plate) return false;
+    if (!Array.isArray(rows) || !rows.length) {
+      this.toast('未解析到有效的 qPCR Ct 行', 'error');
+      return false;
+    }
+
+    const allCoords = [];
+    for (let r = 0; r < plate.rows; r += 1) {
+      const rl = String.fromCharCode(65 + r);
+      for (let c = 1; c <= plate.cols; c += 1) {
+        allCoords.push(`${rl}${c}`);
+      }
+    }
+    let nextEmptyIdx = 0;
+    const pickAutoCoord = () => {
+      while (nextEmptyIdx < allCoords.length) {
+        const c = allCoords[nextEmptyIdx];
+        nextEmptyIdx += 1;
+        const w = plate.wells[c];
+        if (!w || (!w.gene && w.ct === null && !w.undetermined)) return c;
+      }
+      return null;
+    };
+
+    let imported = 0;
+    if (overwrite) {
+      for (const w of Object.values(plate.wells)) {
+        w.gene = '';
+        w.sampleName = '';
+        w.sampleGroup = '';
+        w.ct = null;
+        w.undetermined = false;
+        w.excluded = false;
+      }
+    }
+
+    for (const row of rows) {
+      const coord = row.well && allCoords.includes(row.well) ? row.well : pickAutoCoord();
+      if (!coord) break;
+      const existing = plate.wells[coord] || {
+        coord,
+        label: '',
+        groupId: '',
+        concentration: '',
+        sampleId: null,
+        animalId: null,
+        cohortId: null,
+        checked: false,
+        notes: ''
+      };
+      plate.wells[coord] = {
+        ...existing,
+        coord,
+        label: existing.label || row.sampleName || coord,
+        gene: row.gene || existing.gene || '',
+        sampleName: row.sampleName || existing.sampleName || existing.label || coord,
+        sampleGroup: row.sampleGroup || existing.sampleGroup || '',
+        ct: row.undetermined ? null : (row.ct ?? existing.ct ?? null),
+        undetermined: Boolean(row.undetermined),
+        excluded: false
+      };
+      imported += 1;
+    }
+
+    const res = validateAssay(plate);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('assays', res.data);
+    await this.reloadAll();
+    this.toast(`已导入 ${imported} 条 qPCR Ct 数据至孔板`, 'success');
+    return imported;
+  }
+
+  async updatePlateWellQpcr(assayId, coord, patch = {}) {
+    const plate = clone(this.state.assays.find((a) => a.assayId === assayId && a.type === 'plate_96'));
+    if (!plate) return false;
+    const existing = plate.wells[coord] || { coord, label: '', groupId: '', checked: false };
+    plate.wells[coord] = { ...existing, ...patch, coord };
+    const res = validateAssay(plate);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('assays', res.data);
+    await this.reloadAll();
+    return true;
+  }
+
+  async togglePlateWellExcluded(assayId, coord) {
+    const plate = this.state.assays.find((a) => a.assayId === assayId && a.type === 'plate_96');
+    const well = plate?.wells?.[coord];
+    if (!well) return false;
+    return this.updatePlateWellQpcr(assayId, coord, { excluded: !well.excluded });
+  }
+
+  async updatePlateQpcrConfig(assayId, patch = {}) {
+    const plate = clone(this.state.assays.find((a) => a.assayId === assayId && a.type === 'plate_96'));
+    if (!plate) return false;
+    plate.qpcr = {
+      refGenes: plate.qpcr?.refGenes || [],
+      controlGroup: plate.qpcr?.controlGroup || '',
+      sdThreshold: plate.qpcr?.sdThreshold ?? 0.5,
+      sampleGroups: { ...(plate.qpcr?.sampleGroups || {}) },
+      ...patch
+    };
+    const res = validateAssay(plate);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('assays', res.data);
+    await this.reloadAll();
+    return true;
+  }
+
+  async batchAssignPlateGene(assayId, { groupId = '', coords = [], gene = '' } = {}) {
+    const cleanGene = String(gene || '').trim();
+    if (!cleanGene) return false;
+    const plate = clone(this.state.assays.find((a) => a.assayId === assayId && a.type === 'plate_96'));
+    if (!plate) return false;
+    let count = 0;
+    const targetCoords = coords.length > 0
+      ? coords
+      : Object.values(plate.wells)
+          .filter((w) => groupId && w.groupId === groupId)
+          .map((w) => w.coord);
+    for (const c of targetCoords) {
+      if (!plate.wells[c]) plate.wells[c] = { coord: c, label: '', groupId: '', checked: false };
+      plate.wells[c].gene = cleanGene;
+      count += 1;
+    }
+    if (count === 0) {
+      this.toast('请先选择目标分组或孔位', 'info');
+      return false;
+    }
+    const res = validateAssay(plate);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('assays', res.data);
+    await this.reloadAll();
+    this.toast(`已将 ${count} 个孔位的基因设为「${cleanGene}」`, 'success');
+    return true;
+  }
+
+  // --- Mouse Breeding & Lightweight Weight Tracking ---
+  jumpToBreeding(breedingId) {
+    this.setState({
+      activeTab: 'animals',
+      animalsSubTab: 'breeding',
+      highlightedBreedingId: breedingId || null
+    });
+  }
+
+  async addBreeding(payload) {
+    const check = validateBreeding({
+      breedingId: uid('breed'),
+      pairedDate: toLocalDateString(new Date()),
+      ...payload,
+      litters: [],
+      updatedAt: new Date().toISOString()
+    });
+    if (!check.ok) {
+      this.toast(check.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('breedings', check.data);
+    await this.reloadAll();
+    this.setState({ highlightedBreedingId: check.data.breedingId });
+    this.toast(`已创建繁育配笼「${check.data.name}」`, 'success');
+    return check.data;
+  }
+
+  async updateBreeding(breedingId, patch) {
+    const existing = this.state.breedings.find((b) => b.breedingId === breedingId);
+    if (!existing) return false;
+    const check = validateBreeding({
+      ...existing,
+      ...patch,
+      breedingId,
+      updatedAt: new Date().toISOString()
+    });
+    if (!check.ok) {
+      this.toast(check.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('breedings', check.data);
+    await this.reloadAll();
+    this.toast(`已更新繁育配笼「${check.data.name}」`, 'success');
+    return true;
+  }
+
+  async deleteBreeding(breedingId) {
+    await this.adapter.delete('breedings', breedingId);
+    await this.reloadAll();
+    this.toast('已删除繁育配笼记录', 'info');
+    return true;
+  }
+
+  async addBreedingLitter(breedingId, payload) {
+    const existing = clone(this.state.breedings.find((b) => b.breedingId === breedingId));
+    if (!existing) return false;
+    const dob = String(payload.dob || '').trim();
+    if (!dob) {
+      this.toast('请填写出生日期 (DOB)', 'error');
+      return false;
+    }
+    const tailDays = Math.max(1, Number(existing.tailSnipDays || 14));
+    const weanDays = Math.max(1, Number(existing.weanDays || 21));
+    const tailSnipDate = addDaysToDateString(dob, tailDays);
+    const weanDate = addDaysToDateString(dob, weanDays);
+    const litterId = uid('lit');
+
+    let scheduleId = null;
+    if (payload.autoCreateSchedule !== false) {
+      const schedCandidate = validateSchedule({
+        scheduleId: uid('sched'),
+        title: `繁育里程碑 · ${existing.name} (${dob})`,
+        startDate: dob,
+        status: 'active',
+        steps: [
+          {
+            stepId: uid('step'),
+            title: `P${tailDays} 剪尾基因型鉴定 (${existing.name})`,
+            scheduledDate: tailSnipDate,
+            scheduledTime: '09:30',
+            durationMinutes: 30,
+            status: 'pending',
+            linkedCohortId: existing.cohortId || null,
+            linkedCageIds: existing.cageLabel ? [existing.cageLabel] : []
+          },
+          {
+            stepId: uid('step'),
+            title: `P${weanDays} 离乳分笼 (${existing.name})`,
+            scheduledDate: weanDate,
+            scheduledTime: '10:00',
+            durationMinutes: 30,
+            status: 'pending',
+            linkedCohortId: existing.cohortId || null,
+            linkedCageIds: existing.cageLabel ? [existing.cageLabel] : []
+          }
+        ]
+      });
+      if (schedCandidate.ok) {
+        await this.adapter.put('schedules', schedCandidate.data);
+        scheduleId = schedCandidate.data.scheduleId;
+      }
+    }
+
+    existing.litters = [
+      ...(existing.litters || []),
+      {
+        litterId,
+        dob,
+        bornCount: Math.max(0, Number(payload.bornCount) || 0),
+        aliveCount: Math.max(0, Number(payload.aliveCount ?? payload.bornCount) || 0),
+        maleCount: Math.max(0, Number(payload.maleCount) || 0),
+        femaleCount: Math.max(0, Number(payload.femaleCount) || 0),
+        tailSnipDate,
+        weanDate,
+        scheduleId,
+        weaned: false,
+        weanedAnimalIds: [],
+        notes: String(payload.notes || '').trim()
+      }
+    ];
+    existing.updatedAt = new Date().toISOString();
+
+    const check = validateBreeding(existing);
+    if (!check.ok) {
+      this.toast(check.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('breedings', check.data);
+    await this.reloadAll();
+    this.toast(
+      scheduleId
+        ? `已登记产仔 (${dob})，并自动生成 P${tailDays} 剪尾 (${tailSnipDate}) 与 P${weanDays} 离乳 (${weanDate}) 日程`
+        : `已登记产仔 (${dob})`,
+      'success'
+    );
+    return true;
+  }
+
+  async deleteBreedingLitter(breedingId, litterId) {
+    const existing = clone(this.state.breedings.find((b) => b.breedingId === breedingId));
+    if (!existing) return false;
+    existing.litters = (existing.litters || []).filter((l) => l.litterId !== litterId);
+    existing.updatedAt = new Date().toISOString();
+    const check = validateBreeding(existing);
+    if (!check.ok) {
+      this.toast(check.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('breedings', check.data);
+    await this.reloadAll();
+    this.toast('已删除该胎产仔记录', 'info');
+    return true;
+  }
+
+  async weanBreedingLitter(breedingId, litterId, options = {}) {
+    const breeding = clone(this.state.breedings.find((b) => b.breedingId === breedingId));
+    const litter = breeding?.litters?.find((l) => l.litterId === litterId);
+    const cohort = clone(
+      this.state.cohorts.find((c) => c.cohortId === (options.targetCohortId || breeding?.cohortId)) ||
+        this.state.cohorts[0]
+    );
+    if (!breeding || !litter) return false;
+    if (!cohort) {
+      this.toast('请先在「实验批次与笼位」中创建一个目标动物批次后再离乳分笼', 'error');
+      return false;
+    }
+
+    const plan = planLitterWeaning({
+      breeding,
+      litter,
+      targetCohort: cohort,
+      maleCount: options.maleCount,
+      femaleCount: options.femaleCount,
+      earTagPrefix: options.earTagPrefix,
+      maleCageId: options.maleCageId,
+      femaleCageId: options.femaleCageId,
+      maleCageLabel: options.maleCageLabel,
+      femaleCageLabel: options.femaleCageLabel
+    });
+
+    if (!plan.newAnimals.length) {
+      this.toast('公鼠和母鼠离乳数量不能同时为 0', 'error');
+      return false;
+    }
+
+    cohort.cages = [...(cohort.cages || []), ...plan.newCages];
+    cohort.animals = [...(cohort.animals || []), ...plan.newAnimals];
+    const cCheck = validateCohort(cohort);
+    if (!cCheck.ok) {
+      this.toast(cCheck.errors.join('；'), 'error');
+      return false;
+    }
+
+    litter.weaned = true;
+    litter.maleCount = Math.max(0, Number(options.maleCount) || 0);
+    litter.femaleCount = Math.max(0, Number(options.femaleCount) || 0);
+    litter.weanedAnimalIds = plan.newAnimals.map((a) => a.animalId);
+    breeding.cohortId = breeding.cohortId || cohort.cohortId;
+    breeding.updatedAt = new Date().toISOString();
+    const bCheck = validateBreeding(breeding);
+    if (!bCheck.ok) {
+      this.toast(bCheck.errors.join('；'), 'error');
+      return false;
+    }
+
+    await this.adapter.put('cohorts', cCheck.data);
+    await this.adapter.put('breedings', bCheck.data);
+    await this.reloadAll();
+    this.toast(`离乳建档完成：${plan.summary}（已写入批次「${cohort.name}」）`, 'success');
+    return true;
+  }
+
+  async recordCageWeights(cohortId, date, entries = []) {
+    const cohort = clone(this.state.cohorts.find((c) => c.cohortId === cohortId));
+    if (!cohort) return false;
+    const cleanDate = String(date || toLocalDateString(new Date())).trim();
+    let updatedCount = 0;
+
+    for (const ent of entries || []) {
+      const g = Number(ent.grams);
+      if (!Number.isFinite(g) || g <= 0) continue;
+      const animal = cohort.animals.find((a) => a.animalId === ent.animalId);
+      if (!animal) continue;
+      const list = Array.isArray(animal.weights) ? [...animal.weights] : [];
+      const existingIdx = list.findIndex((w) => w.date === cleanDate);
+      const rec = {
+        date: cleanDate,
+        grams: Math.round(g * 100) / 100,
+        note: String(ent.note || '').trim()
+      };
+      if (existingIdx >= 0) list[existingIdx] = rec;
+      else list.push(rec);
+      list.sort((a, b) => a.date.localeCompare(b.date));
+      animal.weights = list;
+      updatedCount += 1;
+    }
+
+    if (updatedCount === 0) {
+      this.toast('请至少为 1 只小鼠填写有效体重 (g)', 'info');
+      return false;
+    }
+    const check = validateCohort(cohort);
+    if (!check.ok) {
+      this.toast(check.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('cohorts', check.data);
+    await this.reloadAll();
+    this.toast(`已保存 ${updatedCount} 只小鼠 ${cleanDate} 体重记录`, 'success');
+    return true;
+  }
+
+  async addAnimalWeight(cohortId, animalId, { date, grams, note = '' }) {
+    return this.recordCageWeights(cohortId, date, [{ animalId, grams, note }]);
+  }
+
+  async deleteAnimalWeight(cohortId, animalId, weightIndex) {
+    const cohort = clone(this.state.cohorts.find((c) => c.cohortId === cohortId));
+    const animal = cohort?.animals?.find((a) => a.animalId === animalId);
+    if (!cohort || !animal || !Array.isArray(animal.weights)) return false;
+    animal.weights.splice(weightIndex, 1);
+    const check = validateCohort(cohort);
+    if (!check.ok) {
+      this.toast(check.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('cohorts', check.data);
+    await this.reloadAll();
+    this.toast('已删除体重记录', 'info');
+    return true;
+  }
+
+  // --- Projects & ELN Notebook ---
+  jumpToProjectEntry(projectId, entryId = null) {
+    this.setState({
+      activeTab: 'notebook',
+      selectedProjectId: projectId || null,
+      selectedEntryId: entryId || null
+    });
+  }
+
+  async addProject(payload) {
+    const nowIso = new Date().toISOString();
+    const check = validateProject({
+      projectId: uid('proj'),
+      ...payload,
+      entries: [],
+      createdAt: nowIso,
+      updatedAt: nowIso
+    });
+    if (!check.ok) {
+      this.toast(check.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('projects', check.data);
+    this.state.selectedProjectId = check.data.projectId;
+    await this.reloadAll();
+    this.toast(`已新建课题「${check.data.name}」`, 'success');
+    return check.data;
+  }
+
+  async updateProject(projectId, patch) {
+    const existing = this.state.projects.find((p) => p.projectId === projectId);
+    if (!existing) return false;
+    const check = validateProject({
+      ...existing,
+      ...patch,
+      projectId,
+      updatedAt: new Date().toISOString()
+    });
+    if (!check.ok) {
+      this.toast(check.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('projects', check.data);
+    await this.reloadAll();
+    this.toast(`已更新课题「${check.data.name}」`, 'success');
+    return true;
+  }
+
+  async deleteProject(projectId) {
+    await this.adapter.delete('projects', projectId);
+    if (this.state.selectedProjectId === projectId) this.state.selectedProjectId = null;
+    await this.reloadAll();
+    this.toast('已删除课题及其实验记录', 'info');
+    return true;
+  }
+
+  async addProjectEntry(projectId, payload) {
+    const project = clone(this.state.projects.find((p) => p.projectId === projectId));
+    if (!project) return false;
+    const nowIso = new Date().toISOString();
+    const entryId = uid('eln');
+    project.entries = [
+      {
+        entryId,
+        date: payload.date || toLocalDateString(new Date()),
+        title: payload.title,
+        purpose: payload.purpose || '',
+        methods: payload.methods || '',
+        results: payload.results || '',
+        conclusion: payload.conclusion || '',
+        tags: payload.tags || [],
+        linkedCohortIds: payload.linkedCohortIds || [],
+        linkedBreedingIds: payload.linkedBreedingIds || [],
+        linkedAssayIds: payload.linkedAssayIds || [],
+        linkedScheduleIds: payload.linkedScheduleIds || [],
+        createdAt: nowIso,
+        updatedAt: nowIso
+      },
+      ...(project.entries || [])
+    ];
+    project.updatedAt = nowIso;
+    const check = validateProject(project);
+    if (!check.ok) {
+      this.toast(check.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('projects', check.data);
+    this.state.selectedProjectId = projectId;
+    this.state.selectedEntryId = entryId;
+    await this.reloadAll();
+    this.toast(`已保存实验记录「${payload.title}」`, 'success');
+    return true;
+  }
+
+  async updateProjectEntry(projectId, entryId, patch) {
+    const project = clone(this.state.projects.find((p) => p.projectId === projectId));
+    if (!project) return false;
+    const idx = (project.entries || []).findIndex((e) => e.entryId === entryId);
+    if (idx === -1) return false;
+    const nowIso = new Date().toISOString();
+    project.entries[idx] = {
+      ...project.entries[idx],
+      ...patch,
+      entryId,
+      updatedAt: nowIso
+    };
+    project.updatedAt = nowIso;
+    const check = validateProject(project);
+    if (!check.ok) {
+      this.toast(check.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('projects', check.data);
+    await this.reloadAll();
+    this.toast('已更新实验记录', 'success');
+    return true;
+  }
+
+  async deleteProjectEntry(projectId, entryId) {
+    const project = clone(this.state.projects.find((p) => p.projectId === projectId));
+    if (!project) return false;
+    project.entries = (project.entries || []).filter((e) => e.entryId !== entryId);
+    project.updatedAt = new Date().toISOString();
+    const check = validateProject(project);
+    if (!check.ok) {
+      this.toast(check.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('projects', check.data);
+    await this.reloadAll();
+    this.toast('已删除该条实验记录', 'info');
+    return true;
+  }
+
   saveGoogleClientId(clientId) {
     return this.saveGoogleCredentials({ clientId });
   }
@@ -2724,7 +3341,7 @@ export class LabStore {
       await this.syncGoogleDriveNow();
     } catch (err) {
       this.setState({ driveStatus: this.syncManager.getStatus() });
-      this.toast(`授权失败：${err.message}`, 'error');
+      this.toast(`授权失败：${(err?.message || String(err))}`, 'error');
     } finally {
       this._activeConnectPromise = false;
     }
@@ -2752,7 +3369,7 @@ export class LabStore {
       await this.syncGoogleDriveNow();
       return true;
     } catch (err) {
-      this.toast(`恢复授权失败：${err.message}`, 'error');
+      this.toast(`恢复授权失败：${(err?.message || String(err))}`, 'error');
       return false;
     } finally {
       this._handlingOAuthUrl = false;
@@ -2779,7 +3396,7 @@ export class LabStore {
       await this.syncGoogleDriveNow();
       return true;
     } catch (err) {
-      this.toast(`手动回调失败：${err.message}`, 'error');
+      this.toast(`手动回调失败：${(err?.message || String(err))}`, 'error');
       return false;
     } finally {
       this._handlingOAuthUrl = false;
@@ -2811,7 +3428,7 @@ export class LabStore {
       );
       return false;
     } catch (err) {
-      this.toast(`添加小部件失败：${err.message}`, 'error');
+      this.toast(`添加小部件失败：${(err?.message || String(err))}`, 'error');
       return false;
     }
   }
@@ -2826,7 +3443,7 @@ export class LabStore {
       await LabAndroid.openAppSystemSettings();
       return true;
     } catch (err) {
-      this.toast(`无法跳转系统应用设置：${err.message}`, 'error');
+      this.toast(`无法跳转系统应用设置：${(err?.message || String(err))}`, 'error');
       return false;
     }
   }
@@ -2843,7 +3460,7 @@ export class LabStore {
       }
     } catch (err) {
       this.setState({ driveStatus: this.syncManager.getStatus() });
-      this.toast(`同步失败：${err.message}`, 'error');
+      this.toast(`同步失败：${(err?.message || String(err))}`, 'error');
     }
   }
 
@@ -2861,7 +3478,17 @@ export class LabStore {
   async clearAllData() {
     await this.adapter.clearAll();
     this.syncManager.dirtyQueue?.clear();
+    this.state.animalsSubTab = 'cohorts';
+    this.state.highlightedBreedingId = null;
+    this.state.weightCohortId = null;
+    this.state.weightGroupBy = 'group';
     this.state.selectedPlateId = null;
+    this.state.plateViewMode = 'design';
+    this.state.qpcrSelectedGene = null;
+    this.state.selectedProjectId = null;
+    this.state.selectedEntryId = null;
+    this.state.elnDateFrom = '';
+    this.state.elnDateTo = '';
     this.state.selectedGelId = null;
     this.state.selectedWbId = null;
     this.state.wbSelectedQuantStripId = null;

@@ -14,6 +14,7 @@ import {
 import { renderGelAnnotatorSection } from '../components/GelAnnotator.js';
 import { renderWbWorkbench } from '../components/WbWorkbench.js';
 import { renderCrisprQcView } from '../components/CrisprQcWorkbench.js';
+import { renderQpcrWorkbench } from '../components/QpcrWorkbench.js';
 
 function bpToPercentY(bp, minBp = 80, maxBp = 2200) {
   const clamped = Math.max(minBp, Math.min(maxBp, bp));
@@ -99,6 +100,29 @@ function renderPlateView(state, plates) {
         </div>
       </section>
 
+      <div class="lab-pill-group">
+        <button
+          type="button"
+          class="lab-pill ${state.plateViewMode !== 'qpcr' ? 'is-active' : ''}"
+          data-action="set-plate-view-mode"
+          data-mode="design"
+        >
+          孔板设计与加样
+        </button>
+        <button
+          type="button"
+          class="lab-pill ${state.plateViewMode === 'qpcr' ? 'is-active' : ''}"
+          data-action="set-plate-view-mode"
+          data-mode="qpcr"
+        >
+          qPCR ΔΔCt 定量
+        </button>
+      </div>
+
+      ${
+        state.plateViewMode === 'qpcr'
+          ? renderQpcrWorkbench(state, plate)
+          : `
       <section class="lab-card">
         <div class="lab-card-subhead lab-wrap">
           <div>
@@ -304,6 +328,8 @@ function renderPlateView(state, plates) {
           </div>
         </section>
       </div>
+      `
+      }
     </div>
   `;
 }

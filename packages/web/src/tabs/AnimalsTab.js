@@ -2,6 +2,8 @@ import { getCageCheckStatus, planEndpointHarvest, toLocalDateString } from '../.
 import { escapeHtml, formatIsoShort } from '../utils/dom.js';
 import { iconHtml } from '../components/Icons.js';
 import { renderModalShell } from '../components/Modal.js';
+import { renderBreedingModal, renderBreedingWorkbench } from '../components/BreedingWorkbench.js';
+import { renderBatchWeightModal, renderWeightTracker } from '../components/WeightTracker.js';
 
 function genotypeBadgeClass(genotype) {
   if (!genotype || genotype === '待鉴定') return 'lab-badge--neutral';
@@ -139,6 +141,15 @@ export function renderAnimalsTab(state) {
                           <button
                             type="button"
                             class="lab-btn lab-btn--ghost lab-btn--sm"
+                            data-action="open-batch-weight-modal"
+                            data-cohort-id="${escapeHtml(cohort.cohortId)}"
+                            data-cage-id="${escapeHtml(cage.cageId)}"
+                          >
+                            称重
+                          </button>
+                          <button
+                            type="button"
+                            class="lab-btn lab-btn--ghost lab-btn--sm"
                             data-action="open-cage-history-modal"
                             data-cohort-id="${escapeHtml(cohort.cohortId)}"
                             data-cage-id="${escapeHtml(cage.cageId)}"
@@ -244,8 +255,45 @@ export function renderAnimalsTab(state) {
     })
     .join('');
 
+  const subTabBar = `
+    <div class="lab-subtabs">
+      <button
+        type="button"
+        class="lab-subtab ${(state.animalsSubTab || 'cohorts') === 'cohorts' ? 'is-active' : ''}"
+        data-action="set-animals-subtab"
+        data-subtab="cohorts"
+      >
+        实验批次与笼位 (${totalCages})
+      </button>
+      <button
+        type="button"
+        class="lab-subtab ${state.animalsSubTab === 'breeding' ? 'is-active' : ''}"
+        data-action="set-animals-subtab"
+        data-subtab="breeding"
+      >
+        繁育配笼与产仔 (${(state.breedings || []).length})
+      </button>
+      <button
+        type="button"
+        class="lab-subtab ${state.animalsSubTab === 'weights' ? 'is-active' : ''}"
+        data-action="set-animals-subtab"
+        data-subtab="weights"
+      >
+        体重曲线
+      </button>
+    </div>
+  `;
+
+  if (state.animalsSubTab === 'breeding') {
+    return `<div class="lab-stack-lg">${subTabBar}${renderBreedingWorkbench(state)}</div>`;
+  }
+  if (state.animalsSubTab === 'weights') {
+    return `<div class="lab-stack-lg">${subTabBar}${renderWeightTracker(state)}</div>`;
+  }
+
   return `
     <div class="lab-stack-lg">
+      ${subTabBar}
       <section class="lab-stat-strip">
         <div class="lab-stat-card">
           <div class="lab-stat-label">当前共有小鼠笼位</div>
@@ -312,6 +360,11 @@ export function renderAnimalsTab(state) {
 export function renderAnimalsModal(state) {
   const modal = state.modal;
   if (!modal) return '';
+
+  const breedingModal = renderBreedingModal(state);
+  if (breedingModal) return breedingModal;
+  const weightModal = renderBatchWeightModal(state);
+  if (weightModal) return weightModal;
 
   if (modal.type === 'complete-check') {
     const cohort = state.cohorts.find((c) => c.cohortId === modal.cohortId);
@@ -702,6 +755,32 @@ export function renderAnimalsModal(state) {
               <input type="text" name="notes" class="lab-input lab-input--sm" value="${escapeHtml(animal.notes || '')}" />
             </label>
           </form>
+
+          <div class="lab-inset-box lab-stack-xs">
+            <div class="lab-label-sm">家系溯源与体重记录 (${(animal.weights || []).length} 条)</div>
+            <div class="lab-text-xs lab-text-muted">
+              出生日期：${escapeHtml(animal.dob || '未填')}
+              · 父本：${escapeHtml(animal.fatherId || '-')}
+              · 母本：${escapeHtml(animal.motherId || '-')}
+              ${animal.breedingId ? `· <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="eln-jump-breeding" data-breeding-id="${escapeHtml(animal.breedingId)}">查看来源繁育笼</button>` : ''}
+            </div>
+            ${
+              (animal.weights || []).length > 0
+                ? `<div class="lab-pill-group">${(animal.weights || [])
+                    .map(
+                      (w, idx) =>
+                        `<span class="lab-chip lab-mono">${escapeHtml(w.date)} · ${w.grams} g <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" style="padding: 0 4px;" data-action="animal-delete-weight" data-cohort-id="${escapeHtml(cohort.cohortId)}" data-animal-id="${escapeHtml(animal.animalId)}" data-weight-index="${idx}" title="删除">×</button></span>`
+                    )
+                    .join('')}</div>`
+                : '<div class="lab-text-xs lab-text-muted">尚无体重记录</div>'
+            }
+            <form data-form="animal-add-weight" data-cohort-id="${escapeHtml(cohort.cohortId)}" data-animal-id="${escapeHtml(animal.animalId)}" class="lab-row-inline lab-wrap" style="margin-top: 4px;">
+              <input type="date" name="date" class="lab-input lab-input--sm lab-mono" value="${escapeHtml(toLocalDateString(new Date()))}" required />
+              <input type="number" name="grams" class="lab-input lab-input--sm lab-mono" style="width: 100px;" step="0.01" min="0.1" max="200" placeholder="体重 g" required />
+              <input type="text" name="note" class="lab-input lab-input--sm" style="width: 110px;" placeholder="备注" />
+              <button type="submit" class="lab-btn lab-btn--secondary lab-btn--sm">记体重</button>
+            </form>
+          </div>
 
           <div class="lab-inset-box">
             <div class="lab-label-sm">关联 -80℃ 冻存样本 (${linkedSamples.length})</div>

@@ -21,6 +21,22 @@ import {
   validateRecipe,
   validateAuditLog,
   validateDilution,
+  validateBreeding,
+  validateProject,
+  parseQpcrTableText,
+  computeQpcrDdct,
+  computeWelchTTest,
+  renderQpcrChartSvg,
+  formatQpcrCsv,
+  computeLitterMilestones,
+  computeLitterGenotypeStats,
+  planLitterWeaning,
+  computeWeightSeries,
+  renderWeightChartSvg,
+  formatWeightCsv,
+  collectElnReportData,
+  renderElnReportHtml,
+  renderElnReportMarkdown,
   calculateMasterMix,
   scaleRecipe,
   getCageCheckStatus,
@@ -426,3 +442,179 @@ test('parseDilutionPasteText and formatDilutionCsv parse spreadsheets and emit U
   assert.match(csv, /sgRNA-1/);
   assert.match(csv, /sgRNA-2/);
 });
+
+test('qPCR parser, strict tech->bio ΔΔCt engine, Welch t-test, SVG chart, and Prism CSV', () => {
+  const bioRadRaw = [
+    'CFX Manager Export',
+    'Run Date: 2026-12-20',
+    '',
+    'Well\tSample Name\tTarget Name\tCq',
+    'A1\tCtrl-1\tGapdh\t18.0',
+    'A2\tCtrl-1\tGapdh\t18.2',
+    'A3\tCtrl-1\tIl6\t25.0',
+    'A4\tCtrl-1\tIl6\t25.1',
+    'A5\tCtrl-2\tGapdh\t18.1',
+    'A6\tCtrl-2\tGapdh\t18.1',
+    'A7\tCtrl-2\tIl6\t25.2',
+    'A8\tCtrl-2\tIl6\t25.2',
+    'B1\tKO-1\tGapdh\t18.0',
+    'B2\tKO-1\tGapdh\t18.0',
+    'B3\tKO-1\tIl6\t23.0',
+    'B4\tKO-1\tIl6\t23.1',
+    'B5\tKO-1\tIl6\t26.5', // high-SD outlier
+    'B6\tKO-2\tGapdh\t18.1',
+    'B7\tKO-2\tIl6\t23.1',
+    'B8\tKO-2\tIl6\tUndetermined'
+  ].join('\n');
+
+  const parsed = parseQpcrTableText(bioRadRaw);
+  assert.equal(parsed.skippedLines, 3);
+  assert.equal(parsed.rows.length, 16);
+  assert.equal(parsed.rows.find((r) => r.well === 'B8')?.undetermined, true);
+
+  // Verify 3-column headerless Excel paste works
+  const excel3 = parseQpcrTableText('Ctrl-1\tGapdh\t18.2\nKO-1\tGapdh\t18.0');
+  assert.equal(excel3.rows.length, 2);
+  assert.equal(excel3.rows[0].sampleName, 'Ctrl-1');
+
+  const wells = {};
+  for (const r of parsed.rows) {
+    wells[r.well] = { coord: r.well, gene: r.gene, sampleName: r.sampleName, ct: r.ct, undetermined: r.undetermined, checked: false };
+  }
+  const plateRes = validateAssay({
+    assayId: 'qpcr-1',
+    name: 'Il6 qPCR',
+    type: 'plate_96',
+    rows: 8,
+    cols: 12,
+    groups: [],
+    wells,
+    qpcr: { refGenes: ['Gapdh'], controlGroup: 'Ctrl', sdThreshold: 0.5 },
+    masterMix: { reactionVolumeUl: 20, overagePercent: 10, reagents: [] }
+  });
+  assert.equal(plateRes.ok, true);
+
+  const beforeExclude = computeQpcrDdct(plateRes.data);
+  assert.ok(beforeExclude.flaggedCount >= 2); // B5 high SD + B8 undetermined
+
+  // Exclude outlier B5 and recompute
+  plateRes.data.wells.B5.excluded = true;
+  const res = computeQpcrDdct(plateRes.data);
+  const il6 = res.targets.find((t) => t.gene === 'Il6');
+  assert.ok(il6);
+  assert.equal(il6.isNormalized, true);
+  const ctrlG = il6.groups.find((g) => g.group === 'Ctrl');
+  const koG = il6.groups.find((g) => g.group === 'KO');
+  assert.equal(ctrlG.n, 2);
+  assert.equal(koG.n, 2);
+  assert.ok(Math.abs(ctrlG.mean - 1.0) < 0.05);
+  assert.ok(koG.mean > 3.5 && koG.mean < 4.5); // ~2^2 = 4x upregulation
+  assert.ok(koG.welch && koG.welch.p < 0.05);
+
+  const directT = computeWelchTTest([1, 1.05, 0.95], [4.0, 4.1, 3.9]);
+  assert.equal(directT.stars, '***');
+
+  const svg = renderQpcrChartSvg(res, { gene: 'Il6' });
+  assert.match(svg, /<svg/);
+  assert.match(svg, /Ctrl = 1\.0/);
+  assert.match(svg, /探索性 Welch t 检验/);
+
+  const csv = formatQpcrCsv(res, 'Il6 qPCR');
+  assert.ok(csv.startsWith('\uFEFF'));
+  assert.match(csv, /\[Well Details\]/);
+  assert.match(csv, /\[Sample ΔΔCt\]/);
+  assert.match(csv, /\[Group Summary\]/);
+});
+
+test('breeding milestones, weaning planner, Mendelian stats, weight curve, and zero-script ELN reports', () => {
+  const bCheck = validateBreeding({
+    breedingId: 'breed-1',
+    name: 'HetxHet-01',
+    strain: 'C57BL/6J',
+    fatherEarTag: 'M1',
+    fatherGenotype: 'Het',
+    motherEarTag: 'F1',
+    motherGenotype: 'Het',
+    tailSnipDays: 14,
+    weanDays: 21,
+    litters: [{ litterId: 'lit-1', dob: '2026-12-01', bornCount: 4, aliveCount: 4 }]
+  });
+  assert.equal(bCheck.ok, true);
+  const ms = computeLitterMilestones(bCheck.data.litters[0], bCheck.data, '2026-12-15');
+  assert.equal(ms.ageDays, 14);
+  assert.equal(ms.tailSnipDate, '2026-12-15');
+  assert.equal(ms.weanDate, '2026-12-22');
+  assert.equal(ms.tailState, 'today');
+
+  const cohort = {
+    cohortId: 'coh-1',
+    name: 'F2 Cohort',
+    strain: 'C57BL/6J',
+    modelingMethod: 'Breeding',
+    cages: [],
+    animals: []
+  };
+  const plan = planLitterWeaning({
+    breeding: bCheck.data,
+    litter: bCheck.data.litters[0],
+    targetCohort: cohort,
+    maleCount: 2,
+    femaleCount: 2,
+    today: '2026-12-22'
+  });
+  assert.equal(plan.newCages.length, 2);
+  assert.equal(plan.newAnimals.length, 4);
+  plan.newAnimals[0].genotype = 'WT';
+  plan.newAnimals[0].weights = [{ date: '2026-12-22', grams: 10.2 }, { date: '2026-12-29', grams: 14.5 }];
+  plan.newAnimals[1].genotype = 'Het';
+  plan.newAnimals[1].weights = [{ date: '2026-12-22', grams: 10.0 }, { date: '2026-12-29', grams: 14.1 }];
+  plan.newAnimals[2].genotype = 'Het';
+  plan.newAnimals[3].genotype = 'KO';
+
+  const cohCheck = validateCohort({ ...cohort, cages: plan.newCages, animals: plan.newAnimals });
+  assert.equal(cohCheck.ok, true);
+  bCheck.data.litters[0].weanedAnimalIds = plan.newAnimals.map((a) => a.animalId);
+  const stats = computeLitterGenotypeStats(bCheck.data.litters[0], [cohCheck.data]);
+  assert.equal(stats.total, 4);
+  assert.equal(stats.counts.Het, 2);
+
+  const wSeries = computeWeightSeries(cohCheck.data, { groupBy: 'genotype' });
+  assert.equal(wSeries.dates.length, 2);
+  const wSvg = renderWeightChartSvg(wSeries, { title: 'F2 体重' });
+  assert.match(wSvg, /<path /);
+  const wCsv = formatWeightCsv(wSeries, 'F2 Cohort');
+  assert.ok(wCsv.startsWith('\uFEFF'));
+  assert.match(wCsv, /\[Individual Weights\]/);
+
+  const pCheck = validateProject({
+    projectId: 'proj-1',
+    name: 'TargetA Project',
+    status: 'active',
+    entries: [
+      {
+        entryId: 'eln-1',
+        date: '2026-12-22',
+        title: 'F2 Weaning',
+        purpose: 'Establish cohort',
+        results: '1 WT, 2 Het, 1 KO',
+        tags: ['breeding'],
+        linkedCohortIds: ['coh-1'],
+        linkedBreedingIds: ['breed-1']
+      }
+    ]
+  });
+  assert.equal(pCheck.ok, true);
+
+  const rptData = collectElnReportData({
+    state: { cohorts: [cohCheck.data], breedings: [bCheck.data], projects: [pCheck.data], assays: [], schedules: [] },
+    scope: 'project',
+    projectId: 'proj-1'
+  });
+  const html = renderElnReportHtml(rptData);
+  assert.match(html, /<svg/);
+  assert.doesNotMatch(html, /<script/i);
+  const md = renderElnReportMarkdown(rptData);
+  assert.match(md, /# TargetA Project/);
+  assert.match(md, /Het: 2 \(50%\)/);
+});
+

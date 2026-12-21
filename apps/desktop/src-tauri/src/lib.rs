@@ -15,9 +15,12 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
-const ALLOWED_COLLECTIONS: [&str; 9] = [
+const ALLOWED_COLLECTIONS: [&str; 12] = [
     "cohorts",
     "biobank",
+    "reagents",
+    "breedings",
+    "projects",
     "assays",
     "templates",
     "schedules",

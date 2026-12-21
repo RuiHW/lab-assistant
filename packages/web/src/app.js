@@ -3,6 +3,7 @@ import {
   formatDilutionCsv,
   getCageCheckStatus,
   parseDilutionPasteText,
+  parseQpcrTableText,
   toLocalDateString,
   validateGridDimensions
 } from '../../shared/src/index.js';
@@ -73,6 +74,18 @@ import {
   triggerWbQuantCsvExport
 } from './components/WbWorkbench.js';
 import {
+  getQpcrImportDraft,
+  setQpcrImportDraft,
+  triggerQpcrChartPngExport,
+  triggerQpcrChartSvgExport,
+  triggerQpcrCsvExport
+} from './components/QpcrWorkbench.js';
+import {
+  triggerWeightChartPngExport,
+  triggerWeightChartSvgExport,
+  triggerWeightCsvExport
+} from './components/WeightTracker.js';
+import {
   buildSearchItems,
   filterSearchItems,
   renderCommandPalette,
@@ -84,12 +97,19 @@ import { computeCountdownInfo, renderTodayModal, renderTodayTab } from './tabs/T
 import { renderAnimalsModal, renderAnimalsTab } from './tabs/AnimalsTab.js';
 import { renderMolecularModal, renderMolecularTab } from './tabs/MolecularTab.js';
 import { renderBiobankModal, renderBiobankTab } from './tabs/BiobankTab.js';
+import {
+  renderNotebookModal,
+  renderNotebookTab,
+  triggerElnHtmlExport,
+  triggerElnMarkdownExport
+} from './tabs/NotebookTab.js';
 
 const TABS = [
   { id: 'today', label: '今天', icon: 'today' },
   { id: 'animals', label: '动物', icon: 'animals' },
   { id: 'molecular', label: '分子', icon: 'molecular' },
-  { id: 'biobank', label: '样本库', icon: 'biobank' }
+  { id: 'biobank', label: '样本库', icon: 'biobank' },
+  { id: 'notebook', label: '记录', icon: 'book' }
 ];
 
 function countDueCages(state) {
@@ -168,6 +188,7 @@ function renderActiveModal(state) {
     renderAnimalsModal(state) ||
     renderMolecularModal(state) ||
     renderBiobankModal(state) ||
+    renderNotebookModal(state) ||
     ''
   );
 }
@@ -212,7 +233,9 @@ function renderAppShell(state) {
         ? renderAnimalsTab(state)
         : state.activeTab === 'molecular'
           ? renderMolecularTab(state)
-          : renderBiobankTab(state);
+          : state.activeTab === 'notebook'
+            ? renderNotebookTab(state)
+            : renderBiobankTab(state);
 
   const storageShortLabel =
     state.backendInfo.backend === 'tauri-fs'
@@ -456,11 +479,14 @@ export function mountLabApp(rootEl) {
       }
     }
 
-    if (preserveKey && ['search-box-slots', 'change-recipe-volume', 'change-plate-overage', 'cmd-search-input', 'reagent-search', 'wb-quant-lane-group'].includes(preserveKey)) {
+    const preserveSample = activeEl?.dataset?.sample ?? null;
+    if (preserveKey && ['search-box-slots', 'change-recipe-volume', 'change-plate-overage', 'cmd-search-input', 'reagent-search', 'wb-quant-lane-group', 'qpcr-paste-input', 'qpcr-sample-group'].includes(preserveKey)) {
       const selector =
         preserveKey === 'wb-quant-lane-group' && preserveLaneIdx !== null
           ? `[data-action="${preserveKey}"][data-lane-index="${preserveLaneIdx}"]`
-          : `[data-action="${preserveKey}"]`;
+          : preserveKey === 'qpcr-sample-group' && preserveSample !== null
+            ? `[data-action="${preserveKey}"][data-sample="${CSS.escape(preserveSample)}"]`
+            : `[data-action="${preserveKey}"]`;
       const nextInput = rootEl.querySelector(selector);
       if (nextInput) {
         nextInput.focus();
@@ -1100,7 +1126,7 @@ export function mountLabApp(rootEl) {
           await triggerWbPlannerPngExport(wb, store.state.theme === 'dark');
           store.toast('已导出 WB 规划 2× 高清 PNG (2240×1360)', 'success');
         } catch (err) {
-          store.toast(`WB 规划导出失败：${err.message}`, 'error');
+          store.toast(`WB 规划导出失败：${(err?.message || String(err))}`, 'error');
         }
         break;
       }
@@ -1126,7 +1152,7 @@ export function mountLabApp(rootEl) {
           await triggerWbMontagePngExport(wb);
           store.toast('已导出 600 DPI WB 多条带拼图 PNG', 'success');
         } catch (err) {
-          store.toast(`WB 拼图导出失败：${err.message}`, 'error');
+          store.toast(`WB 拼图导出失败：${(err?.message || String(err))}`, 'error');
         }
         break;
       }
@@ -1211,7 +1237,7 @@ export function mountLabApp(rootEl) {
           await triggerWbQuantChartPngExport(wb, actionEl.dataset.targetId || null, store.state.theme === 'dark');
           store.toast('已导出 2× WB 定量柱状图 PNG', 'success');
         } catch (err) {
-          store.toast(`导出失败：${err.message}`, 'error');
+          store.toast(`导出失败：${(err?.message || String(err))}`, 'error');
         }
         break;
       }
@@ -1339,7 +1365,7 @@ export function mountLabApp(rootEl) {
           store.setState({
             crisprDraft: { ...store.state.crisprDraft, running: false, progressText: '' }
           });
-          store.toast(`测序解析失败：${err.message}`, 'error');
+          store.toast(`测序解析失败：${(err?.message || String(err))}`, 'error');
         }
         break;
       }
@@ -1394,7 +1420,7 @@ export function mountLabApp(rootEl) {
           store.setState({
             crisprDraft: { ...store.state.crisprDraft, running: false, progressText: '' }
           });
-          store.toast(`批量解析失败：${err.message}`, 'error');
+          store.toast(`批量解析失败：${(err?.message || String(err))}`, 'error');
         }
         break;
       }
@@ -1429,7 +1455,7 @@ export function mountLabApp(rootEl) {
             triggerBlobDownload(`${safeName}_crispr_report_2x.png`, pngBlob, 'image/png');
             store.toast(`已导出高清 2× PNG (${safeName}, 2880×2000)`, 'success');
           } catch (err) {
-            store.toast(`PNG 导出失败：${err.message}`, 'error');
+            store.toast(`PNG 导出失败：${(err?.message || String(err))}`, 'error');
           }
         }
         break;
@@ -1464,7 +1490,7 @@ export function mountLabApp(rootEl) {
               triggerBlobDownload(`${baseTitle}_comparison_2x.png`, pngBlob, 'image/png');
               store.toast('已导出批量对比 2× PNG', 'success');
             } catch (err) {
-              store.toast(`对比 PNG 导出失败：${err.message}`, 'error');
+              store.toast(`对比 PNG 导出失败：${(err?.message || String(err))}`, 'error');
             }
           }
         }
@@ -1472,6 +1498,175 @@ export function mountLabApp(rootEl) {
       }
 
       // Tab 4: Biobank & Tools
+      case 'set-animals-subtab':
+        store.setState({ animalsSubTab: actionEl.dataset.subtab || 'cohorts' });
+        break;
+      case 'set-plate-view-mode':
+        store.setPlateViewMode(actionEl.dataset.mode);
+        break;
+      case 'qpcr-clear-draft':
+        setQpcrImportDraft(actionEl.dataset.assayId, { rawText: '', fileName: '', columnMap: null });
+        render();
+        break;
+      case 'qpcr-commit-import': {
+        const assayId = actionEl.dataset.assayId;
+        const draft = getQpcrImportDraft(assayId);
+        const parsed = parseQpcrTableText(draft.rawText, { columnMap: draft.columnMap });
+        await store.importPlateQpcrRows(assayId, parsed.rows, { overwrite: draft.overwrite });
+        break;
+      }
+      case 'qpcr-select-gene':
+        store.setState({ qpcrSelectedGene: actionEl.dataset.gene || null });
+        break;
+      case 'qpcr-export-svg': {
+        const plate = store.state.assays.find((a) => a.assayId === actionEl.dataset.assayId && a.type === 'plate_96');
+        if (plate) triggerQpcrChartSvgExport(plate, actionEl.dataset.gene, store.state.theme === 'dark');
+        break;
+      }
+      case 'qpcr-export-png': {
+        const plate = store.state.assays.find((a) => a.assayId === actionEl.dataset.assayId && a.type === 'plate_96');
+        if (plate) {
+          try {
+            await triggerQpcrChartPngExport(plate, actionEl.dataset.gene, store.state.theme === 'dark');
+            store.toast('已导出 qPCR 2× PNG 图表', 'success');
+          } catch (err) {
+            store.toast(`导出 PNG 失败：${err?.message || String(err)}`, 'error');
+          }
+        }
+        break;
+      }
+      case 'qpcr-export-csv': {
+        const plate = store.state.assays.find((a) => a.assayId === actionEl.dataset.assayId && a.type === 'plate_96');
+        if (plate) triggerQpcrCsvExport(plate);
+        break;
+      }
+      case 'open-new-breeding-modal':
+        store.setState({ modal: { type: 'new-breeding' } });
+        break;
+      case 'open-edit-breeding-modal':
+        store.setState({ modal: { type: 'edit-breeding', breedingId: actionEl.dataset.breedingId } });
+        break;
+      case 'open-add-litter-modal':
+        store.setState({ modal: { type: 'add-litter', breedingId: actionEl.dataset.breedingId } });
+        break;
+      case 'open-wean-litter-modal':
+        store.setState({
+          modal: {
+            type: 'wean-litter',
+            breedingId: actionEl.dataset.breedingId,
+            litterId: actionEl.dataset.litterId
+          }
+        });
+        break;
+      case 'open-batch-weight-modal':
+        store.setState({
+          modal: {
+            type: 'batch-weight',
+            cohortId: actionEl.dataset.cohortId,
+            cageId: actionEl.dataset.cageId
+          }
+        });
+        break;
+      case 'animal-delete-weight':
+        await store.deleteAnimalWeight(
+          actionEl.dataset.cohortId,
+          actionEl.dataset.animalId,
+          Number(actionEl.dataset.weightIndex)
+        );
+        break;
+      case 'weight-group-by':
+        store.setState({ weightGroupBy: actionEl.dataset.groupBy === 'genotype' ? 'genotype' : 'group' });
+        break;
+      case 'weight-export-svg': {
+        const cohort = store.state.cohorts.find((c) => c.cohortId === actionEl.dataset.cohortId);
+        if (cohort) triggerWeightChartSvgExport(cohort, store.state.weightGroupBy, store.state.theme === 'dark');
+        break;
+      }
+      case 'weight-export-png': {
+        const cohort = store.state.cohorts.find((c) => c.cohortId === actionEl.dataset.cohortId);
+        if (cohort) {
+          try {
+            await triggerWeightChartPngExport(cohort, store.state.weightGroupBy, store.state.theme === 'dark');
+            store.toast('已导出体重曲线 2× PNG', 'success');
+          } catch (err) {
+            store.toast(`导出 PNG 失败：${err?.message || String(err)}`, 'error');
+          }
+        }
+        break;
+      }
+      case 'weight-export-csv': {
+        const cohort = store.state.cohorts.find((c) => c.cohortId === actionEl.dataset.cohortId);
+        if (cohort) triggerWeightCsvExport(cohort, store.state.weightGroupBy);
+        break;
+      }
+      case 'open-new-project-modal':
+        store.setState({ modal: { type: 'new-project' } });
+        break;
+      case 'open-edit-project-modal':
+        store.setState({ modal: { type: 'edit-project', projectId: actionEl.dataset.projectId } });
+        break;
+      case 'open-new-eln-entry-modal':
+        store.setState({ modal: { type: 'new-eln-entry', projectId: actionEl.dataset.projectId } });
+        break;
+      case 'open-edit-eln-entry-modal':
+        store.setState({
+          modal: {
+            type: 'edit-eln-entry',
+            projectId: actionEl.dataset.projectId,
+            entryId: actionEl.dataset.entryId
+          }
+        });
+        break;
+      case 'open-export-eln-modal':
+        store.setState({
+          modal: {
+            type: 'export-eln-report',
+            scope: actionEl.dataset.scope || 'range',
+            projectId: actionEl.dataset.projectId || store.state.selectedProjectId || ''
+          }
+        });
+        break;
+      case 'eln-quick-export-html':
+        await triggerElnHtmlExport({
+          state: store.state,
+          adapter: store.adapter,
+          scope: 'entry',
+          projectId: actionEl.dataset.projectId,
+          entryId: actionEl.dataset.entryId
+        });
+        store.toast('已导出可打印 HTML/PDF 实验报告', 'success');
+        break;
+      case 'eln-quick-export-md':
+        triggerElnMarkdownExport({
+          state: store.state,
+          scope: 'entry',
+          projectId: actionEl.dataset.projectId,
+          entryId: actionEl.dataset.entryId
+        });
+        store.toast('已导出 Markdown 实验记录', 'success');
+        break;
+      case 'eln-jump-cohort':
+        store.setState({
+          activeTab: 'animals',
+          animalsSubTab: 'cohorts',
+          selectedCohortFilter: actionEl.dataset.cohortId || 'all'
+        });
+        break;
+      case 'eln-jump-breeding':
+        store.setState({ modal: null });
+        store.jumpToBreeding(actionEl.dataset.breedingId);
+        break;
+      case 'eln-jump-assay': {
+        const sub = actionEl.dataset.subtab || 'plate';
+        store.jumpToAssay(actionEl.dataset.assayId, sub);
+        if (sub === 'gel') {
+          store.setState({ gelCategory: actionEl.dataset.gelCategory === 'wb' ? 'wb' : 'agarose' });
+        }
+        break;
+      }
+      case 'eln-jump-schedule':
+        store.setState({ activeTab: 'today', todaySelectedDate: actionEl.dataset.date || null });
+        break;
       case 'set-biobank-subtab':
         store.setState({ biobankSubTab: actionEl.dataset.subtab });
         break;
@@ -2021,7 +2216,7 @@ export function mountLabApp(rootEl) {
         await setWbStripImageEntry(dbRecord.mediaId, dbRecord.blob);
         await store.importWbStripImage(assayId, stripId, dbRecord);
       } catch (err) {
-        store.toast(`WB 条带图片导入失败：${err.message}`, 'error');
+        store.toast(`WB 条带图片导入失败：${(err?.message || String(err))}`, 'error');
       } finally {
         target.value = '';
       }
@@ -2035,7 +2230,7 @@ export function mountLabApp(rootEl) {
         await setWbStripImageEntry(dbRecord.mediaId, dbRecord.blob);
         await store.importWbStripMarkerImage(assayId, stripId, dbRecord);
       } catch (err) {
-        store.toast(`白光 Marker 图片导入失败：${err.message}`, 'error');
+        store.toast(`白光 Marker 图片导入失败：${(err?.message || String(err))}`, 'error');
       } finally {
         target.value = '';
       }
@@ -2056,6 +2251,74 @@ export function mountLabApp(rootEl) {
         }
       }
       target.value = '';
+    } else if (action === 'qpcr-import-file') {
+      const file = target.files?.[0];
+      if (file) {
+        const text = await file.text();
+        setQpcrImportDraft(target.dataset.assayId, {
+          rawText: text,
+          fileName: file.name,
+          columnMap: null
+        });
+        render();
+        store.toast(`已载入「${file.name}」，请确认列映射后点击导入`, 'info');
+        target.value = '';
+      }
+    } else if (action === 'qpcr-col-map') {
+      const assayId = target.dataset.assayId;
+      const draft = getQpcrImportDraft(assayId);
+      const parsed = parseQpcrTableText(draft.rawText, { columnMap: draft.columnMap });
+      const nextMap = { ...parsed.detectedMap, [target.dataset.field]: Number.parseInt(target.value, 10) };
+      setQpcrImportDraft(assayId, { columnMap: nextMap });
+      render();
+    } else if (action === 'qpcr-overwrite-toggle') {
+      setQpcrImportDraft(target.dataset.assayId, { overwrite: target.checked });
+    } else if (action === 'qpcr-pick-primer') {
+      const geneVal = target.value;
+      const assayId = target.dataset.assayId;
+      if (geneVal) {
+        const grpSel = rootEl.querySelector(`[data-qpcr-primer-group="${CSS.escape(assayId)}"]`);
+        const groupId = grpSel?.value || '';
+        const coords = groupId ? [] : [store.state.selectedWellCoord || 'A1'];
+        await store.batchAssignPlateGene(assayId, { groupId, coords, gene: geneVal });
+        const statusEl = rootEl.querySelector('[data-qpcr-primer-status]');
+        if (statusEl) {
+          statusEl.textContent = `已赋值基因：${geneVal}`;
+          statusEl.hidden = false;
+        }
+      }
+      target.value = '';
+    } else if (action === 'qpcr-toggle-ref-gene') {
+      const assayId = target.dataset.assayId;
+      const gene = target.dataset.gene;
+      const plate = store.state.assays.find((a) => a.assayId === assayId && a.type === 'plate_96');
+      if (plate && gene) {
+        const cur = new Set(plate.qpcr?.refGenes || []);
+        if (target.checked) cur.add(gene);
+        else cur.delete(gene);
+        await store.updatePlateQpcrConfig(assayId, { refGenes: Array.from(cur) });
+      }
+    } else if (action === 'qpcr-control-group') {
+      await store.updatePlateQpcrConfig(target.dataset.assayId, { controlGroup: target.value });
+    } else if (action === 'qpcr-sd-threshold') {
+      const v = Number(target.value);
+      if (Number.isFinite(v) && v >= 0.1 && v <= 5) {
+        await store.updatePlateQpcrConfig(target.dataset.assayId, { sdThreshold: v });
+      }
+    } else if (action === 'qpcr-toggle-exclude') {
+      await store.togglePlateWellExcluded(target.dataset.assayId, target.dataset.coord);
+    } else if (action === 'qpcr-sample-group') {
+      const assayId = target.dataset.assayId;
+      const sample = target.dataset.sample;
+      const plate = store.state.assays.find((a) => a.assayId === assayId && a.type === 'plate_96');
+      if (plate && sample) {
+        const nextSampleGroups = { ...(plate.qpcr?.sampleGroups || {}), [sample]: target.value.trim() };
+        await store.updatePlateQpcrConfig(assayId, { sampleGroups: nextSampleGroups });
+      }
+    } else if (action === 'weight-select-cohort') {
+      store.setState({ weightCohortId: target.value || null });
+    } else if (action === 'select-project') {
+      store.setState({ selectedProjectId: target.value || null, selectedEntryId: null });
     } else if (action === 'wb-quant-control-strip') {
       await store.updateWbDensitometryConfig(target.dataset.assayId, { controlStripId: target.value || null });
     } else if (action === 'wb-quant-control-group') {
@@ -2297,7 +2560,7 @@ export function mountLabApp(rootEl) {
         store.setState({ gelNoteSelectedMarkerId: null, gelNoteSelectedTarget: null });
         store.toast(`已导入原图「${record.name}」并存入本地媒体仓`, 'success');
       } catch (err) {
-        store.toast(`胶图导入失败：${err.message}`, 'error');
+        store.toast(`胶图导入失败：${(err?.message || String(err))}`, 'error');
       } finally {
         target.value = '';
       }
@@ -2372,7 +2635,7 @@ export function mountLabApp(rootEl) {
         await store.importJsonBackup(parsed);
         store.setState({ modal: null });
       } catch (err) {
-        store.toast(`导入失败：${err.message || 'JSON 格式错误'}`, 'error');
+        store.toast(`导入失败：${(err?.message || String(err)) || 'JSON 格式错误'}`, 'error');
       }
     }
   });
@@ -2492,6 +2755,12 @@ export function mountLabApp(rootEl) {
       }
     } else if (action === 'reagent-search') {
       store.setState({ reagentSearchQuery: target.value });
+    } else if (action === 'qpcr-paste-input') {
+      setQpcrImportDraft(target.dataset.assayId, {
+        rawText: target.value,
+        columnMap: null
+      });
+      render();
     } else if (action === 'wb-montage-lanes-input') {
       const wb = store.state.assays.find((a) => a.assayId === target.dataset.assayId && a.type === 'wb_gel');
       if (wb) {
@@ -2783,6 +3052,120 @@ export function mountLabApp(rootEl) {
         notes: String(fd.get('notes') || '')
       });
       if (ok) store.setState({ modal: null });
+    } else if (formType === 'new-breeding' || formType === 'edit-breeding') {
+      const payload = {
+        name: String(fd.get('name') || ''),
+        strain: String(fd.get('strain') || ''),
+        fatherEarTag: String(fd.get('fatherEarTag') || ''),
+        fatherGenotype: String(fd.get('fatherGenotype') || ''),
+        motherEarTag: String(fd.get('motherEarTag') || ''),
+        motherGenotype: String(fd.get('motherGenotype') || ''),
+        cageLabel: String(fd.get('cageLabel') || ''),
+        pairedDate: String(fd.get('pairedDate') || ''),
+        cohortId: String(fd.get('cohortId') || '') || null,
+        tailSnipDays: Number(fd.get('tailSnipDays') || 14),
+        weanDays: Number(fd.get('weanDays') || 21),
+        status: String(fd.get('status') || 'active'),
+        notes: String(fd.get('notes') || '')
+      };
+      const ok =
+        formType === 'edit-breeding'
+          ? await store.updateBreeding(form.dataset.breedingId, payload)
+          : await store.addBreeding(payload);
+      if (ok) store.setState({ modal: null });
+    } else if (formType === 'add-litter') {
+      const ok = await store.addBreedingLitter(form.dataset.breedingId, {
+        dob: String(fd.get('dob') || ''),
+        bornCount: Number(fd.get('bornCount') || 0),
+        aliveCount: Number(fd.get('aliveCount') || 0),
+        autoCreateSchedule: Boolean(form.elements.autoCreateSchedule?.checked),
+        notes: String(fd.get('notes') || '')
+      });
+      if (ok) store.setState({ modal: null });
+    } else if (formType === 'wean-litter') {
+      const ok = await store.weanBreedingLitter(form.dataset.breedingId, form.dataset.litterId, {
+        targetCohortId: String(fd.get('targetCohortId') || ''),
+        maleCount: Number(fd.get('maleCount') || 0),
+        femaleCount: Number(fd.get('femaleCount') || 0),
+        earTagPrefix: String(fd.get('earTagPrefix') || ''),
+        maleCageId: String(fd.get('maleCageId') || ''),
+        femaleCageId: String(fd.get('femaleCageId') || '')
+      });
+      if (ok) store.setState({ modal: null });
+    } else if (formType === 'batch-weight') {
+      const date = String(fd.get('date') || toLocalDateString(new Date()));
+      const entries = [];
+      for (const inp of form.querySelectorAll('[data-weight-animal-id]')) {
+        if (String(inp.value || '').trim() !== '') {
+          entries.push({ animalId: inp.dataset.weightAnimalId, grams: Number(inp.value) });
+        }
+      }
+      const ok = await store.recordCageWeights(form.dataset.cohortId, date, entries);
+      if (ok) store.setState({ modal: null });
+    } else if (formType === 'animal-add-weight') {
+      await store.addAnimalWeight(form.dataset.cohortId, form.dataset.animalId, {
+        date: String(fd.get('date') || toLocalDateString(new Date())),
+        grams: Number(fd.get('grams') || 0),
+        note: String(fd.get('note') || '')
+      });
+    } else if (formType === 'new-project' || formType === 'edit-project') {
+      const payload = {
+        name: String(fd.get('name') || ''),
+        status: String(fd.get('status') || 'active'),
+        description: String(fd.get('description') || '')
+      };
+      const ok =
+        formType === 'edit-project'
+          ? await store.updateProject(form.dataset.projectId, payload)
+          : await store.addProject(payload);
+      if (ok) store.setState({ modal: null });
+    } else if (formType === 'new-eln-entry' || formType === 'edit-eln-entry') {
+      const tags = String(fd.get('tags') || '')
+        .split(/[,，]/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const payload = {
+        title: String(fd.get('title') || ''),
+        date: String(fd.get('date') || toLocalDateString(new Date())),
+        purpose: String(fd.get('purpose') || ''),
+        methods: String(fd.get('methods') || ''),
+        results: String(fd.get('results') || ''),
+        conclusion: String(fd.get('conclusion') || ''),
+        tags,
+        linkedCohortIds: fd.getAll('linkedCohortIds').map(String),
+        linkedBreedingIds: fd.getAll('linkedBreedingIds').map(String),
+        linkedAssayIds: fd.getAll('linkedAssayIds').map(String),
+        linkedScheduleIds: fd.getAll('linkedScheduleIds').map(String)
+      };
+      const ok =
+        formType === 'edit-eln-entry'
+          ? await store.updateProjectEntry(form.dataset.projectId, form.dataset.entryId, payload)
+          : await store.addProjectEntry(form.dataset.projectId, payload);
+      if (ok) store.setState({ modal: null });
+    } else if (formType === 'export-eln-report') {
+      const format = event.submitter?.value || fd.get('format') || 'html';
+      const scope = String(fd.get('scope') || 'range');
+      const projectId = String(fd.get('projectId') || store.state.selectedProjectId || '');
+      const dateFrom = String(fd.get('dateFrom') || '');
+      const dateTo = String(fd.get('dateTo') || '');
+      const customSummary = String(fd.get('customSummary') || '');
+      store.setState({ elnDateFrom: dateFrom, elnDateTo: dateTo });
+      if (format === 'md') {
+        triggerElnMarkdownExport({ state: store.state, scope, projectId, dateFrom, dateTo, customSummary });
+        store.toast('已导出 Markdown 汇总报告', 'success');
+      } else {
+        await triggerElnHtmlExport({
+          state: store.state,
+          adapter: store.adapter,
+          scope,
+          projectId,
+          dateFrom,
+          dateTo,
+          customSummary
+        });
+        store.toast('已导出可打印 HTML/PDF 汇总报告', 'success');
+      }
+      store.setState({ modal: null });
     } else if (formType === 'new-reagent' || formType === 'edit-reagent') {
       const payload = {
         name: String(fd.get('name') || ''),
@@ -2978,7 +3361,7 @@ export function mountLabApp(rootEl) {
 
   render();
   store.init().catch((err) => {
-    rootEl.innerHTML = `<div class="lab-app"><div class="lab-main"><div class="lab-card">初始化失败：${escapeHtml(err.message)}</div></div></div>`;
+    rootEl.innerHTML = `<div class="lab-app"><div class="lab-main"><div class="lab-card">初始化失败：${escapeHtml((err?.message || String(err)))}</div></div></div>`;
   });
 
   return store;

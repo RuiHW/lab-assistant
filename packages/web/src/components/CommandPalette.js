@@ -4,7 +4,8 @@ import { iconHtml } from './Icons.js';
 const CMD_CATEGORIES = [
   { id: 'all', label: '全部' },
   { id: 'actions', label: '快捷指令' },
-  { id: 'animals', label: '动物与笼位' },
+  { id: 'animals', label: '动物与繁育' },
+  { id: 'notebook', label: '课题与记录' },
   { id: 'biobank', label: '冻存样本' },
   { id: 'reagents', label: '抗体与试剂' },
   { id: 'molecular', label: '分子实验' },
@@ -31,6 +32,24 @@ export function buildSearchItems(state) {
       title: '新建 Western Blot 蛋白实验',
       subtitle: '创建空白 WB 胶图规划与定量表',
       keywords: 'wb western blot 蛋白 电泳 裁膜 新建'
+    },
+    {
+      id: 'act-new-breeding',
+      category: 'actions',
+      kind: 'action',
+      icon: 'gitBranch',
+      title: '新建繁育配笼',
+      subtitle: '登记亲本耳标与基因型，自动追踪 P14/P21 里程碑',
+      keywords: 'breeding 繁育 配笼 产仔 离乳 小鼠 新建'
+    },
+    {
+      id: 'act-new-eln',
+      category: 'actions',
+      kind: 'action',
+      icon: 'book',
+      title: '新建实验记录 (ELN)',
+      subtitle: '在课题时间线下记录目的/方法/结果并关联实验数据',
+      keywords: 'eln notebook 实验记录 课题 组会 报告 周报 新建'
     },
     {
       id: 'act-new-box',
@@ -237,6 +256,45 @@ export function buildSearchItems(state) {
       subtitle: `SOP 模板 · ${tpl.category || '常规'} · ${(tpl.steps || []).length} 步`,
       keywords: `${tpl.name} ${tpl.category || ''} ${tpl.description || ''} sop`
     });
+  }
+
+  // 7. Breedings & Projects / ELN Entries
+  for (const b of state.breedings || []) {
+    items.push({
+      id: `breeding-${b.breedingId}`,
+      category: 'animals',
+      kind: 'breeding',
+      icon: 'gitBranch',
+      breedingId: b.breedingId,
+      title: `繁育笼 ${b.name}`,
+      subtitle: `${b.fatherEarTag || '?'} × ${b.motherEarTag || '?'} · ${(b.litters || []).length} 胎 · ${b.status === 'retired' ? '已退役' : '繁育中'}`,
+      keywords: `${b.name} ${b.strain || ''} ${b.fatherEarTag || ''} ${b.motherEarTag || ''} ${b.cageLabel || ''} 繁育 配笼 产仔`
+    });
+  }
+  for (const proj of state.projects || []) {
+    items.push({
+      id: `proj-${proj.projectId}`,
+      category: 'notebook',
+      kind: 'project',
+      icon: 'book',
+      projectId: proj.projectId,
+      title: `课题：${proj.name}`,
+      subtitle: `${(proj.entries || []).length} 条实验记录 · ${proj.description || 'ELN 课题'}`,
+      keywords: `${proj.name} ${proj.description || ''} 课题 eln`
+    });
+    for (const entry of proj.entries || []) {
+      items.push({
+        id: `eln-${proj.projectId}-${entry.entryId}`,
+        category: 'notebook',
+        kind: 'eln-entry',
+        icon: 'fileText',
+        projectId: proj.projectId,
+        entryId: entry.entryId,
+        title: entry.title,
+        subtitle: `${proj.name} · ${entry.date} ${(entry.tags || []).slice(0, 3).join(' ')}`,
+        keywords: `${proj.name} ${entry.title} ${entry.purpose || ''} ${entry.methods || ''} ${entry.results || ''} ${entry.conclusion || ''} ${(entry.tags || []).join(' ')}`
+      });
+    }
   }
 
   return items;

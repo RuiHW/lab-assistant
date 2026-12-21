@@ -156,14 +156,32 @@ export function validateCohort(input) {
       lastCheckedAt: c.lastCheckedAt || null,
       checkHistory: Array.isArray(c.checkHistory) ? c.checkHistory : []
     })),
-    animals: input.animals.map((a) => ({
-      ...a,
-      sex: a.sex || 'M',
-      group: a.group || '',
-      genotype: a.genotype || '待鉴定',
-      status: a.status || 'alive',
-      notes: a.notes || ''
-    }))
+    animals: input.animals.map((a) => {
+      const weights = Array.isArray(a.weights)
+        ? a.weights
+            .filter((w) => isPlainObject(w) && isNonEmptyString(w.date) && isFiniteNumber(Number(w.grams)) && Number(w.grams) > 0)
+            .map((w) => ({
+              date: String(w.date).trim(),
+              grams: Math.round(Number(w.grams) * 100) / 100,
+              note: String(w.note || '').trim()
+            }))
+            .sort((x, y) => x.date.localeCompare(y.date))
+        : [];
+      return {
+        ...a,
+        sex: a.sex || 'M',
+        group: a.group || '',
+        genotype: a.genotype || '待鉴定',
+        status: a.status || 'alive',
+        dob: isNonEmptyString(a.dob) ? String(a.dob).trim() : '',
+        fatherId: isNonEmptyString(a.fatherId) ? String(a.fatherId).trim() : null,
+        motherId: isNonEmptyString(a.motherId) ? String(a.motherId).trim() : null,
+        breedingId: isNonEmptyString(a.breedingId) ? String(a.breedingId).trim() : null,
+        litterId: isNonEmptyString(a.litterId) ? String(a.litterId).trim() : null,
+        weights,
+        notes: a.notes || ''
+      };
+    })
   });
 }
 
@@ -298,6 +316,9 @@ export function validateAssay(input) {
     const normalizedWells = {};
     for (const [key, well] of Object.entries(input.wells)) {
       const parsed = parseCoord(key);
+      const ctRaw = well.ct;
+      const ctNum = ctRaw !== undefined && ctRaw !== null && String(ctRaw).trim() !== '' ? Number(ctRaw) : null;
+      const validCt = ctNum !== null && Number.isFinite(ctNum) && ctNum > 0 && ctNum <= 55 ? Math.round(ctNum * 1000) / 1000 : null;
       normalizedWells[parsed.coord] = {
         ...well,
         coord: parsed.coord,
@@ -307,9 +328,23 @@ export function validateAssay(input) {
         sampleId: well.sampleId || null,
         animalId: well.animalId || null,
         cohortId: well.cohortId || null,
+        gene: String(well.gene || '').trim(),
+        sampleName: String(well.sampleName || '').trim(),
+        sampleGroup: String(well.sampleGroup || '').trim(),
+        ct: validCt,
+        undetermined: Boolean(well.undetermined),
+        excluded: Boolean(well.excluded),
         checked: Boolean(well.checked),
         notes: well.notes || ''
       };
+    }
+
+    const qpcrCfg = isPlainObject(input.qpcr) ? input.qpcr : {};
+    const sampleGroups = {};
+    if (isPlainObject(qpcrCfg.sampleGroups)) {
+      for (const [sk, sv] of Object.entries(qpcrCfg.sampleGroups)) {
+        if (isNonEmptyString(sk)) sampleGroups[sk.trim()] = String(sv || '').trim();
+      }
     }
 
     return pass({
@@ -320,6 +355,12 @@ export function validateAssay(input) {
       assaySubtype: input.assaySubtype || 'qPCR',
       date: input.date || '',
       notes: input.notes || '',
+      qpcr: {
+        refGenes: Array.isArray(qpcrCfg.refGenes) ? qpcrCfg.refGenes.map((g) => String(g || '').trim()).filter(Boolean) : [],
+        controlGroup: String(qpcrCfg.controlGroup || '').trim(),
+        sdThreshold: clampNum(qpcrCfg.sdThreshold ?? 0.5, 0.1, 5),
+        sampleGroups
+      },
       wells: normalizedWells
     });
   }
@@ -820,4 +861,152 @@ export function validateReagent(input) {
     updatedAt: isNonEmptyString(input.updatedAt) ? input.updatedAt : new Date().toISOString()
   });
 }
+
+/**
+ * 9. 小鼠繁育配笼与产仔 (breedings/{breedingId}.json)
+ */
+export function validateBreeding(input) {
+  const errors = [];
+  if (!isPlainObject(input)) return fail(['breeding 必须为对象']);
+
+  if (!isNonEmptyString(input.breedingId)) errors.push('breedingId 不能为空');
+  if (!isNonEmptyString(input.name)) errors.push('配笼名称 name 不能为空');
+  if (!isNonEmptyString(input.fatherEarTag) && !isNonEmptyString(input.motherEarTag)) {
+    errors.push('至少填写父本或母本耳标号');
+  }
+  const status = input.status === 'retired' ? 'retired' : 'active';
+  const tailSnipDays = Math.round(clampNum(input.tailSnipDays ?? 14, 1, 60));
+  const weanDays = Math.round(clampNum(input.weanDays ?? 21, 1, 90));
+
+  const littersRaw = input.litters === undefined ? [] : input.litters;
+  if (!Array.isArray(littersRaw)) {
+    errors.push('litters 必须为数组');
+  } else {
+    littersRaw.forEach((l, idx) => {
+      if (!isPlainObject(l)) {
+        errors.push(`litters[${idx}] 必须为对象`);
+        return;
+      }
+      if (!isNonEmptyString(l.litterId)) errors.push(`litters[${idx}].litterId 不能为空`);
+      if (!isNonEmptyString(l.dob)) errors.push(`litters[${idx}].dob 不能为空`);
+    });
+  }
+
+  if (errors.length > 0) return fail(errors);
+
+  const litters = littersRaw
+    .map((l) => {
+      const bornCount = l.bornCount !== undefined && l.bornCount !== null && l.bornCount !== ''
+        ? Math.max(0, Math.round(Number(l.bornCount) || 0))
+        : 0;
+      const aliveCount = l.aliveCount !== undefined && l.aliveCount !== null && l.aliveCount !== ''
+        ? Math.max(0, Math.round(Number(l.aliveCount) || 0))
+        : bornCount;
+      return {
+        litterId: String(l.litterId).trim(),
+        dob: String(l.dob).trim(),
+        bornCount,
+        aliveCount,
+        maleCount: Math.max(0, Math.round(Number(l.maleCount) || 0)),
+        femaleCount: Math.max(0, Math.round(Number(l.femaleCount) || 0)),
+        tailSnipDate: String(l.tailSnipDate || '').trim(),
+        weanDate: String(l.weanDate || '').trim(),
+        scheduleId: isNonEmptyString(l.scheduleId) ? String(l.scheduleId).trim() : null,
+        weaned: Boolean(l.weaned),
+        weanedAnimalIds: Array.isArray(l.weanedAnimalIds)
+          ? l.weanedAnimalIds.map((x) => String(x || '').trim()).filter(Boolean)
+          : [],
+        notes: String(l.notes || '').trim()
+      };
+    })
+    .sort((a, b) => (b.dob || '').localeCompare(a.dob || ''));
+
+  return pass({
+    breedingId: input.breedingId.trim(),
+    name: input.name.trim(),
+    strain: String(input.strain || '').trim(),
+    cohortId: isNonEmptyString(input.cohortId) ? input.cohortId.trim() : null,
+    cageLabel: String(input.cageLabel || '').trim(),
+    fatherEarTag: String(input.fatherEarTag || '').trim(),
+    fatherGenotype: String(input.fatherGenotype || '').trim(),
+    fatherAnimalId: isNonEmptyString(input.fatherAnimalId) ? input.fatherAnimalId.trim() : null,
+    motherEarTag: String(input.motherEarTag || '').trim(),
+    motherGenotype: String(input.motherGenotype || '').trim(),
+    motherAnimalId: isNonEmptyString(input.motherAnimalId) ? input.motherAnimalId.trim() : null,
+    pairedDate: String(input.pairedDate || '').trim(),
+    status,
+    tailSnipDays,
+    weanDays,
+    notes: String(input.notes || '').trim(),
+    litters,
+    updatedAt: isNonEmptyString(input.updatedAt) ? input.updatedAt : new Date().toISOString()
+  });
+}
+
+/**
+ * 10. 课题与实验记录 ELN (projects/{projectId}.json)
+ */
+export function validateProject(input) {
+  const errors = [];
+  if (!isPlainObject(input)) return fail(['project 必须为对象']);
+
+  if (!isNonEmptyString(input.projectId)) errors.push('projectId 不能为空');
+  if (!isNonEmptyString(input.name)) errors.push('课题名称 name 不能为空');
+
+  const validStatuses = ['active', 'paused', 'completed', 'archived'];
+  const status = validStatuses.includes(input.status) ? input.status : 'active';
+
+  const entriesRaw = input.entries === undefined ? [] : input.entries;
+  if (!Array.isArray(entriesRaw)) {
+    errors.push('entries 必须为数组');
+  } else {
+    entriesRaw.forEach((e, idx) => {
+      if (!isPlainObject(e)) {
+        errors.push(`entries[${idx}] 必须为对象`);
+        return;
+      }
+      if (!isNonEmptyString(e.entryId)) errors.push(`entries[${idx}].entryId 不能为空`);
+      if (!isNonEmptyString(e.title)) errors.push(`entries[${idx}].title 不能为空`);
+      if (!isNonEmptyString(e.date)) errors.push(`entries[${idx}].date 不能为空`);
+    });
+  }
+
+  if (errors.length > 0) return fail(errors);
+
+  const strArr = (arr) =>
+    Array.isArray(arr)
+      ? Array.from(new Set(arr.map((x) => String(x || '').trim()).filter(Boolean)))
+      : [];
+
+  const nowIso = new Date().toISOString();
+  const entries = entriesRaw
+    .map((e) => ({
+      entryId: String(e.entryId).trim(),
+      date: String(e.date).trim(),
+      title: String(e.title).trim(),
+      purpose: String(e.purpose || '').trim(),
+      methods: String(e.methods || '').trim(),
+      results: String(e.results || '').trim(),
+      conclusion: String(e.conclusion || '').trim(),
+      tags: strArr(e.tags),
+      linkedCohortIds: strArr(e.linkedCohortIds),
+      linkedBreedingIds: strArr(e.linkedBreedingIds),
+      linkedAssayIds: strArr(e.linkedAssayIds),
+      linkedScheduleIds: strArr(e.linkedScheduleIds),
+      createdAt: isNonEmptyString(e.createdAt) ? e.createdAt : nowIso,
+      updatedAt: isNonEmptyString(e.updatedAt) ? e.updatedAt : nowIso
+    }))
+    .sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || '').localeCompare(a.createdAt || ''));
+
+  return pass({
+    projectId: input.projectId.trim(),
+    name: input.name.trim(),
+    status,
+    description: String(input.description || '').trim(),
+    entries,
+    createdAt: isNonEmptyString(input.createdAt) ? input.createdAt : nowIso,
+    updatedAt: isNonEmptyString(input.updatedAt) ? input.updatedAt : nowIso
+  });
+}
+
 

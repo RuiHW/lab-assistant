@@ -397,7 +397,7 @@ test('Stdio JSON-RPC 2.0 MCP process handles initialize, tools/list (15 tools), 
 
     const listRes = await sendAndWait({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
     assert.equal(listRes.result.tools.length, TOOL_DEFINITIONS.length);
-    assert.equal(listRes.result.tools.length, 15);
+    assert.equal(listRes.result.tools.length, 17);
 
     const dilRes = await sendAndWait({
       jsonrpc: '2.0',
@@ -497,6 +497,76 @@ test('Stdio JSON-RPC 2.0 MCP process handles initialize, tools/list (15 tools), 
       params: { name: 'get_entity', arguments: { collection: 'reagents', entityId: 'reag-stdio-01' } }
     });
     assert.equal(JSON.parse(reagAfterRollback.result.content[0].text).stockStatus, 'ok');
+
+    const breedCreate = await sendAndWait({
+      jsonrpc: '2.0',
+      id: 10,
+      method: 'tools/call',
+      params: {
+        name: 'save_breeding',
+        arguments: {
+          breeding: {
+            breedingId: 'breed-stdio-01',
+            name: 'B6-Pair-01',
+            strain: 'C57BL/6J',
+            fatherEarTag: 'M1',
+            motherEarTag: 'F1',
+            litters: [{ litterId: 'l1', dob: '2026-12-01', bornCount: 6, aliveCount: 6 }]
+          }
+        }
+      }
+    });
+    assert.equal(breedCreate.result.isError, false);
+
+    const projCreate = await sendAndWait({
+      jsonrpc: '2.0',
+      id: 11,
+      method: 'tools/call',
+      params: {
+        name: 'save_project',
+        arguments: {
+          project: {
+            projectId: 'proj-stdio-01',
+            name: 'Project Alpha',
+            status: 'active',
+            entries: [{ entryId: 'e1', date: '2026-12-20', title: 'Initial run', results: 'OK' }]
+          }
+        }
+      }
+    });
+    assert.equal(projCreate.result.isError, false);
+
+    const projUpdate = await sendAndWait({
+      jsonrpc: '2.0',
+      id: 12,
+      method: 'tools/call',
+      params: {
+        name: 'save_project',
+        arguments: {
+          project: {
+            projectId: 'proj-stdio-01',
+            name: 'Project Alpha',
+            status: 'paused',
+            entries: [{ entryId: 'e1', date: '2026-12-20', title: 'Initial run', results: 'OK' }]
+          }
+        }
+      }
+    });
+    const projUpdPayload = JSON.parse(projUpdate.result.content[0].text);
+    assert.ok(projUpdPayload.auditLogId);
+    await sendAndWait({
+      jsonrpc: '2.0',
+      id: 13,
+      method: 'tools/call',
+      params: { name: 'rollback_audit_log', arguments: { logId: projUpdPayload.auditLogId } }
+    });
+    const projRolled = await sendAndWait({
+      jsonrpc: '2.0',
+      id: 14,
+      method: 'tools/call',
+      params: { name: 'get_entity', arguments: { collection: 'projects', entityId: 'proj-stdio-01' } }
+    });
+    assert.equal(JSON.parse(projRolled.result.content[0].text).status, 'active');
 
     child.stdin.end();
     await new Promise((resolve) => child.once('close', resolve));

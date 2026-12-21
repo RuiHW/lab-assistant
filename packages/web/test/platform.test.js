@@ -315,7 +315,7 @@ test('prepareWebDist & configureAndroidProject bundle dist/web and patch Android
       assert.equal(bundleJs.includes(forbidden), false, `Bundle must not include forbidden string: ${forbidden}`);
     }
 
-    assert.equal(computeAndroidVersionCode('0.8.0'), 800);
+    assert.equal(computeAndroidVersionCode('0.9.0'), 900);
     assert.equal(computeAndroidVersionCode('1.2.3'), 10203);
 
     const mobileDir = path.join(tmpDir, 'mobile');
@@ -346,13 +346,13 @@ test('prepareWebDist & configureAndroidProject bundle dist/web and patch Android
     await configureAndroidProject(mobileDir, {
       reversedClientId: 'com.googleusercontent.apps.999-test',
       repoRoot,
-      versionName: '0.8.0'
+      versionName: '0.9.0'
     });
     // Run twice to ensure idempotency
     await configureAndroidProject(mobileDir, {
       reversedClientId: 'com.googleusercontent.apps.999-test',
       repoRoot,
-      versionName: '0.8.0'
+      versionName: '0.9.0'
     });
 
     const patchedManifest = await fs.readFile(path.join(manifestDir, 'AndroidManifest.xml'), 'utf8');
@@ -373,8 +373,8 @@ test('prepareWebDist & configureAndroidProject bundle dist/web and patch Android
 
     const patchedGradle = await fs.readFile(path.join(mobileDir, 'android/app/build.gradle'), 'utf8');
     assert.match(patchedGradle, /ANDROID_KEYSTORE_PATH/);
-    assert.match(patchedGradle, /versionCode 800/);
-    assert.match(patchedGradle, /versionName "0\.8\.0"/);
+    assert.match(patchedGradle, /versionCode 900/);
+    assert.match(patchedGradle, /versionName "0\.9\.0"/);
 
     const directGradle = patchAppBuildGradle(
       'android { defaultConfig { versionCode 2\n versionName "0.2" } buildTypes { release { minifyEnabled false } } }',
@@ -676,3 +676,45 @@ test('buildTodayWidgetSnapshot and syncAndroidTodayWidget generate 2x4 Xiaomi wi
   assert.equal(ok, true);
   assert.deepEqual(sentPayload, snapshot);
 });
+
+test('Rust ALLOWED_COLLECTIONS and MCP COLLECTIONS stay strictly in sync with web adapter COLLECTIONS', async () => {
+  const { COLLECTIONS } = await import('../src/storage/adapter.js');
+  const { COLLECTIONS: MCP_COLLECTIONS } = await import('../../mcp-server/src/storage.js');
+  const libRsPath = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../../../apps/desktop/src-tauri/src/lib.rs');
+  const libRs = await fs.readFile(libRsPath, 'utf8');
+  const match = libRs.match(/const\s+ALLOWED_COLLECTIONS:\s*\[&str;\s*(\d+)\]\s*=\s*\[([\s\S]*?)\];/);
+  assert.ok(match, 'ALLOWED_COLLECTIONS array declaration not found in lib.rs');
+  const declaredLen = Number(match[1]);
+  const rustCols = Array.from(match[2].matchAll(/"([^"]+)"/g)).map((m) => m[1]);
+  assert.equal(rustCols.length, declaredLen, 'Rust ALLOWED_COLLECTIONS length annotation mismatch');
+  for (const col of COLLECTIONS) {
+    assert.ok(rustCols.includes(col), `Rust ALLOWED_COLLECTIONS missing collection: ${col}`);
+    assert.ok(MCP_COLLECTIONS.includes(col), `MCP COLLECTIONS missing collection: ${col}`);
+  }
+  assert.ok(rustCols.includes('meta'), 'Rust ALLOWED_COLLECTIONS must include meta');
+});
+
+test('buildTodayWidgetSnapshot includes active un-weaned breeding P14/P21 milestones when not already scheduled', () => {
+  const now = new Date(2026, 11, 16, 9, 0, 0);
+  const breedings = [
+    {
+      breedingId: 'b1',
+      name: 'B6-Het-01',
+      cageLabel: 'IVC-A1',
+      status: 'active',
+      tailSnipDays: 14,
+      weanDays: 21,
+      litters: [
+        { litterId: 'l1', dob: '2026-12-02', tailSnipDate: '2026-12-16', weanDate: '2026-12-23', weaned: false, scheduleId: null },
+        { litterId: 'l2', dob: '2026-12-01', tailSnipDate: '2026-12-15', weanDate: '2026-12-22', weaned: false, scheduleId: 'sched-linked' },
+        { litterId: 'l3', dob: '2026-11-01', tailSnipDate: '2026-11-15', weanDate: '2026-11-22', weaned: true, scheduleId: null }
+      ]
+    }
+  ];
+  const schedules = [{ scheduleId: 'sched-linked', title: 'linked', steps: [] }];
+  const snap = buildTodayWidgetSnapshot({ schedules, cohorts: [], breedings, now });
+  assert.equal(snap.cages.length, 2);
+  assert.match(snap.cages[0].checkPurpose, /P14 剪尾/);
+  assert.match(snap.cages[1].checkPurpose, /P21 离乳/);
+});
+

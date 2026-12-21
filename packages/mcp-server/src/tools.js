@@ -6,9 +6,11 @@ import {
   planEndpointHarvest,
   toLocalDateString,
   validateAssay,
+  validateBreeding,
   validateCohort,
   validateCryoBox,
   validateDilution,
+  validateProject,
   validateReagent,
   validateSchedule
 } from '../../shared/src/index.js';
@@ -28,13 +30,13 @@ export const TOOL_DEFINITIONS = [
   {
     name: 'list_entities',
     description:
-      '列出指定集合中的全部实体（cohorts / biobank / reagents / assays / templates / schedules / recipes / dilutions / audit_logs）。只读操作。',
+      '列出指定集合中的全部实体（cohorts / biobank / reagents / breedings / projects / assays / templates / schedules / recipes / dilutions / audit_logs）。只读操作。',
     inputSchema: {
       type: 'object',
       properties: {
         collection: {
           type: 'string',
-          enum: ['cohorts', 'biobank', 'reagents', 'assays', 'templates', 'schedules', 'recipes', 'dilutions', 'audit_logs']
+          enum: ['cohorts', 'biobank', 'reagents', 'breedings', 'projects', 'assays', 'templates', 'schedules', 'recipes', 'dilutions', 'audit_logs']
         },
         summaryOnly: { type: 'boolean', description: '为 true 时只返回核心摘要字段' }
       },
@@ -49,7 +51,7 @@ export const TOOL_DEFINITIONS = [
       properties: {
         collection: {
           type: 'string',
-          enum: ['cohorts', 'biobank', 'reagents', 'assays', 'templates', 'schedules', 'recipes', 'dilutions', 'audit_logs']
+          enum: ['cohorts', 'biobank', 'reagents', 'breedings', 'projects', 'assays', 'templates', 'schedules', 'recipes', 'dilutions', 'audit_logs']
         },
         entityId: { type: 'string' }
       },
@@ -187,6 +189,30 @@ export const TOOL_DEFINITIONS = [
         summary: { type: 'string' }
       },
       required: ['reagent']
+    }
+  },
+  {
+    name: 'save_breeding',
+    description: '创建或更新小鼠繁育配笼与产仔记录（breedings/{breedingId}.json），强制通过 Schema 校验并在覆盖前写快照到 audit_logs/。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        breeding: { type: 'object', description: '完整 breeding 对象（包含 breedingId, name, fatherEarTag/motherEarTag, litters 等）' },
+        summary: { type: 'string' }
+      },
+      required: ['breeding']
+    }
+  },
+  {
+    name: 'save_project',
+    description: '创建或更新课题与 ELN 实验记录（projects/{projectId}.json），强制通过 Schema 校验并在覆盖前写快照到 audit_logs/。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project: { type: 'object', description: '完整 project 对象（包含 projectId, name, entries 等）' },
+        summary: { type: 'string' }
+      },
+      required: ['project']
     }
   },
   {
@@ -336,6 +362,25 @@ export function createToolExecutor(storage) {
               catalogNo: item.catalogNo,
               storageZone: item.storageZone,
               stockStatus: item.stockStatus
+            };
+          }
+          if (col === 'breedings') {
+            return {
+              breedingId: item.breedingId,
+              name: item.name,
+              strain: item.strain,
+              status: item.status,
+              litterCount: item.litters?.length || 0,
+              updatedAt: item.updatedAt
+            };
+          }
+          if (col === 'projects') {
+            return {
+              projectId: item.projectId,
+              name: item.name,
+              status: item.status,
+              entryCount: item.entries?.length || 0,
+              updatedAt: item.updatedAt
             };
           }
           if (col === 'assays') {
@@ -586,6 +631,32 @@ export function createToolExecutor(storage) {
           toolName: 'save_reagent',
           summary: args.summary || `保存抗体/试剂 ${check.data.name}`,
           afterSummary: `${check.data.category} · ${check.data.storageZone} · ${check.data.stockStatus}`
+        });
+      }
+
+      case 'save_breeding': {
+        storage.assertWritable('save_breeding');
+        const check = validateBreeding(args.breeding);
+        if (!check.ok) {
+          throw new Error(`Breeding 数据校验失败: ${check.errors.join('; ')}`);
+        }
+        return storage.putWithAudit('breedings', check.data, {
+          toolName: 'save_breeding',
+          summary: args.summary || `保存繁育配笼 ${check.data.name}`,
+          afterSummary: `${check.data.status} · ${check.data.litters.length} 胎`
+        });
+      }
+
+      case 'save_project': {
+        storage.assertWritable('save_project');
+        const check = validateProject(args.project);
+        if (!check.ok) {
+          throw new Error(`Project 数据校验失败: ${check.errors.join('; ')}`);
+        }
+        return storage.putWithAudit('projects', check.data, {
+          toolName: 'save_project',
+          summary: args.summary || `保存课题 ${check.data.name}`,
+          afterSummary: `${check.data.status} · ${check.data.entries.length} 条记录`
         });
       }
 

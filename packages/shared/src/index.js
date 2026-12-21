@@ -29,7 +29,9 @@ export {
   validateSchedule,
   validateRecipe,
   validateAuditLog,
-  validateDilution
+  validateDilution,
+  validateBreeding,
+  validateProject
 } from './schemas.js';
 
 export {
@@ -54,3 +56,26 @@ export {
   parseSopStepsText
 } from './calculations.js';
 
+export {
+  parseQpcrTableText,
+  inferSampleGroupName,
+  computeWelchTTest,
+  computeQpcrDdct,
+  renderQpcrChartSvg,
+  formatQpcrCsv
+} from './qpcr.js';
+
+export {
+  computeLitterMilestones,
+  computeLitterGenotypeStats,
+  planLitterWeaning,
+  computeWeightSeries,
+  renderWeightChartSvg,
+  formatWeightCsv
+} from './breeding-weight.js';
+
+export {
+  collectElnReportData,
+  renderElnReportHtml,
+  renderElnReportMarkdown
+} from './eln-report.js';
