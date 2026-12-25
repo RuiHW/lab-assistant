@@ -24,6 +24,11 @@ import {
 import { createDefaultDilutionDraft } from '../components/DilutionCalculator.js';
 import { createDefaultCrisprDraft } from '../components/CrisprQcWorkbench.js';
 import { uid } from '../utils/dom.js';
+import {
+  getThemeMeta,
+  getToggledThemeId,
+  normalizeThemeId
+} from '../utils/themes.js';
 import { animalMethods } from './store-animals.js';
 import { molecularMethods } from './store-molecular.js';
 import { biobankMethods } from './store-biobank.js';
@@ -34,9 +39,9 @@ const LS_THEME_KEY = 'lab_assistant_theme_v1';
 function safeReadTheme() {
   try {
     const val = typeof localStorage !== 'undefined' ? localStorage.getItem(LS_THEME_KEY) : null;
-    return val === 'dark' ? 'dark' : 'light';
+    return normalizeThemeId(val);
   } catch (_err) {
-    return 'light';
+    return normalizeThemeId('');
   }
 }
 
@@ -84,10 +89,10 @@ export class LabStore {
       backendInfo: { backend: 'memory', label: '初始化中...', persistent: false },
       desktopDataDir: '',
       mcpConfigSnippet: '',
-      theme: safeReadTheme(), // 'light' | 'dark'
+      theme: safeReadTheme(), // 7-theme ID, default 'tongji-light'
       activeTab: 'today', // 'today' | 'animals' | 'molecular' | 'biobank' | 'notebook'
       animalsSubTab: 'cohorts', // 'cohorts' | 'breeding' | 'weights'
-      molecularSubTab: 'plate', // 'plate' | 'gel' | 'crispr'
+      molecularSubTab: 'gel', // 'gel' | 'crispr' | 'qpcr' | 'plate'
       gelCategory: 'agarose', // 'agarose' | 'wb'
       biobankSubTab: 'cryobox', // 'cryobox' | 'reagents' | 'dilution' | 'recipes' | 'sop_audit'
 
@@ -109,6 +114,7 @@ export class LabStore {
       todayCalendarMode: 'month', // 'month' | 'week'
       todayCalendarCursor: null,
       todayCalendarFilter: 'all', // 'all' | 'step' | 'cage_check' | 'breeding_milestone'
+      todaySchedulesExpanded: false,
       animalFilter: 'all', // 'all' | 'due'
       selectedCohortFilter: 'all',
       highlightedCageId: null,
@@ -118,7 +124,10 @@ export class LabStore {
       weightGroupBy: 'group', // 'group' | 'genotype'
 
       selectedPlateId: null,
-      plateViewMode: 'design', // 'design' | 'qpcr'
+      selectedQpcrPlateId: null,
+      qpcrStep: 'design', // 'design' | 'bench' | 'analyze'
+      plateListFilter: 'general', // 'general' | 'all'
+      plateViewMode: 'design', // legacy fallback
       qpcrSelectedGene: null,
       selectedWellCoord: null,
       platePaintGroupId: null, // null = inspect/edit mode, string = quick group paint
@@ -337,14 +346,22 @@ export class LabStore {
     loaded.projects.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
 
     const plates = loaded.assays.filter((a) => a.type === 'plate_96');
+    const qpcrPlates = plates.filter((p) => p.assaySubtype === 'qPCR');
+    const generalPlates = plates.filter((p) => p.assaySubtype !== 'qPCR');
     const gels = loaded.assays.filter((a) => a.type === 'dna_gel');
     const wbs = loaded.assays.filter((a) => a.type === 'wb_gel');
     const crisprs = loaded.assays.filter((a) => a.type === 'crispr_qc');
 
+    const platePool = this.state.plateListFilter === 'all' ? plates : generalPlates;
     const selectedPlateId =
-      plates.some((p) => p.assayId === this.state.selectedPlateId)
+      platePool.some((p) => p.assayId === this.state.selectedPlateId)
         ? this.state.selectedPlateId
-        : plates[0]?.assayId || null;
+        : platePool[0]?.assayId || null;
+
+    const selectedQpcrPlateId =
+      qpcrPlates.some((p) => p.assayId === this.state.selectedQpcrPlateId)
+        ? this.state.selectedQpcrPlateId
+        : qpcrPlates[0]?.assayId || null;
 
     const selectedGelId =
       gels.some((g) => g.assayId === this.state.selectedGelId)
@@ -395,6 +412,7 @@ export class LabStore {
     this.setState({
       ...loaded,
       selectedPlateId,
+      selectedQpcrPlateId,
       selectedGelId,
       selectedWbId,
       selectedCrisprId,
@@ -420,20 +438,26 @@ export class LabStore {
 
   // --- Theme & Navigation ---
   setTheme(nextTheme) {
-    const theme = nextTheme === 'dark' ? 'dark' : 'light';
+    const theme = normalizeThemeId(nextTheme);
+    const meta = getThemeMeta(theme);
     try {
       if (typeof localStorage !== 'undefined') localStorage.setItem(LS_THEME_KEY, theme);
     } catch (_err) {
       // Ignore storage quota errors
     }
-    if (typeof document !== 'undefined' && document.documentElement) {
-      document.documentElement.dataset.theme = theme;
+    if (typeof document !== 'undefined') {
+      if (document.documentElement) {
+        document.documentElement.dataset.theme = theme;
+        document.documentElement.dataset.scheme = meta.scheme;
+      }
+      const metaTheme = document.querySelector('meta[name="theme-color"]');
+      if (metaTheme) metaTheme.setAttribute('content', meta.metaColor);
     }
     this.setState({ theme });
   }
 
   toggleTheme() {
-    this.setTheme(this.state.theme === 'dark' ? 'light' : 'dark');
+    this.setTheme(getToggledThemeId(this.state.theme));
   }
 
   setGelCategory(category) {
@@ -481,6 +505,12 @@ export class LabStore {
         this.setState({ activeTab: 'today', modal: { type: 'new-schedule', scheduleId: '' } });
       } else if (item.id === 'act-toggle-theme') {
         this.toggleTheme();
+      } else if (item.id === 'act-open-theme-picker') {
+        this.setState({ modal: { type: 'theme-picker' } });
+      } else if (item.id === 'act-theme-tongji-light') {
+        this.setTheme('tongji-light');
+      } else if (item.id === 'act-theme-tongji-dark') {
+        this.setTheme('tongji-dark');
       }
       return;
     }
@@ -592,13 +622,19 @@ export class LabStore {
   }
 
   jumpToAssay(assayId, subTab = 'plate') {
+    const targetAssay = (this.state.assays || []).find((a) => a.assayId === assayId);
+    const resolvedSubTab =
+      subTab === 'plate' && targetAssay?.type === 'plate_96' && targetAssay?.assaySubtype === 'qPCR'
+        ? 'qpcr'
+        : subTab;
     const patch = {
       activeTab: 'molecular',
-      molecularSubTab: subTab,
+      molecularSubTab: resolvedSubTab,
       plateBenchMode: false
     };
-    if (subTab === 'plate') patch.selectedPlateId = assayId;
-    if (subTab === 'gel') patch.selectedGelId = assayId;
+    if (resolvedSubTab === 'qpcr') patch.selectedQpcrPlateId = assayId;
+    if (resolvedSubTab === 'plate') patch.selectedPlateId = assayId;
+    if (resolvedSubTab === 'gel') patch.selectedGelId = assayId;
     this.setState(patch);
   }
 

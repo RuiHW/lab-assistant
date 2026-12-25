@@ -8,6 +8,7 @@
  */
 
 import { renderScatterBarChartSvg } from './charts.js';
+import { formatCoord } from './grid.js';
 import { calcMean, calcSampleSd, clamp, csvCell, escXml, inferGroupName, roundNum } from './utils.js';
 
 function normalizeWellCoord(raw) {
@@ -921,3 +922,268 @@ export function formatQpcrCsv(result, plateName = 'qPCR') {
 
   return '\uFEFF' + lines.join('\r\n');
 }
+
+const QPCR_GENE_COLORS = [
+  '#005BAC',
+  '#386650',
+  '#C27A2C',
+  '#5B46A8',
+  '#B93829',
+  '#0E7490',
+  '#4F6296',
+  '#7A5632'
+];
+
+function uniqueStrings(list) {
+  const out = [];
+  const seen = new Set();
+  for (const raw of list || []) {
+    const s = String(raw || '').trim();
+    if (!s || seen.has(s)) continue;
+    seen.add(s);
+    out.push(s);
+  }
+  return out;
+}
+
+/**
+ * Automatically lay out a qPCR plate given samples, target/reference genes,
+ * technical replicates, and optional NTC wells.
+ */
+export function buildQpcrAutoLayout({
+  rows = 8,
+  cols = 12,
+  samples = [],
+  targetGenes = [],
+  refGenes = [],
+  techReps = 3,
+  includeNtc = true,
+  layoutMode = 'by_gene_row',
+  controlGroup = ''
+} = {}) {
+  const safeRows = Math.max(1, Math.min(16, Number.parseInt(rows, 10) || 8));
+  const safeCols = Math.max(1, Math.min(24, Number.parseInt(cols, 10) || 12));
+  const reps = Math.max(1, Math.min(6, Number.parseInt(techReps, 10) || 3));
+
+  const cleanRefs = uniqueStrings(refGenes);
+  const cleanTargets = uniqueStrings(targetGenes).filter((g) => !cleanRefs.includes(g));
+  const allGenes = [...cleanRefs, ...cleanTargets];
+
+  const cleanSamples = [];
+  const seenSamples = new Set();
+  for (const raw of samples || []) {
+    const entry = typeof raw === 'string' ? { name: raw, group: '' } : raw || {};
+    const name = String(entry.name || entry.sampleName || '').trim();
+    if (!name || seenSamples.has(name)) continue;
+    seenSamples.add(name);
+    cleanSamples.push({
+      name,
+      group: String(entry.group || entry.sampleGroup || '').trim() || inferSampleGroupName(name),
+      animalId: entry.animalId ? String(entry.animalId).trim() : null,
+      cohortId: entry.cohortId ? String(entry.cohortId).trim() : null
+    });
+  }
+
+  const errors = [];
+  if (cleanSamples.length === 0) errors.push('请至少输入或选择 1 个样本');
+  if (allGenes.length === 0) errors.push('请至少填写 1 个基因（内参基因或目的基因）');
+  if (errors.length > 0) return { ok: false, errors };
+
+  const sampleList = includeNtc
+    ? [...cleanSamples, { name: 'NTC', group: 'NTC', animalId: null, cohortId: null, isNtc: true }]
+    : cleanSamples;
+
+  const wellsPerGene = sampleList.length * reps;
+  const totalWells = allGenes.length * wellsPerGene;
+  const capacity = safeRows * safeCols;
+  if (totalWells > capacity) {
+    return {
+      ok: false,
+      errors: [`孔位容量不足：需要 ${totalWells} 孔（${allGenes.length} 基因 × ${sampleList.length} 样本 × ${reps} 复孔），但当前孔板仅 ${capacity} 孔`]
+    };
+  }
+
+  const groups = allGenes.map((gene, idx) => ({
+    groupId: `grp-gene-${idx + 1}`,
+    name: gene,
+    color: QPCR_GENE_COLORS[idx % QPCR_GENE_COLORS.length]
+  }));
+  const groupIdByGene = new Map(allGenes.map((gene, idx) => [gene, groups[idx].groupId]));
+
+  const sampleGroups = {};
+  for (const s of cleanSamples) {
+    if (s.group && !isNtcSampleName(s.name)) {
+      sampleGroups[s.name] = s.group;
+    }
+  }
+  const resolvedControl =
+    String(controlGroup || '').trim() ||
+    Object.values(sampleGroups).find((g) => /ctrl|control|wt|对照|blank/i.test(g)) ||
+    Object.values(sampleGroups)[0] ||
+    '';
+
+  const wells = {};
+  let cursor = 0;
+  let rowCursor = 0;
+
+  for (const gene of allGenes) {
+    const groupId = groupIdByGene.get(gene);
+    if (layoutMode === 'by_gene_row') {
+      let colCursor = 0;
+      for (const sample of sampleList) {
+        for (let rep = 1; rep <= reps; rep += 1) {
+          if (colCursor >= safeCols) {
+            rowCursor += 1;
+            colCursor = 0;
+          }
+          if (rowCursor >= safeRows) {
+            return {
+              ok: false,
+              errors: [`按基因分行排布超出孔板行数上限（${safeRows} 行），请切换为「连续排布」或增大孔板规格`]
+            };
+          }
+          const coord = formatCoord(rowCursor, colCursor);
+          const isNtc = Boolean(sample.isNtc || isNtcSampleName(sample.name));
+          wells[coord] = {
+            coord,
+            label: `${sample.name} · ${gene}`,
+            groupId,
+            concentration: '',
+            sampleId: null,
+            animalId: sample.animalId || null,
+            cohortId: sample.cohortId || null,
+            gene,
+            sampleName: sample.name,
+            sampleGroup: isNtc ? 'NTC' : sample.group,
+            ct: null,
+            undetermined: false,
+            excluded: false,
+            checked: false,
+            notes: isNtc ? 'NTC 无模板对照' : `复孔 #${rep}`
+          };
+          colCursor += 1;
+        }
+      }
+      rowCursor += 1;
+    } else {
+      for (const sample of sampleList) {
+        for (let rep = 1; rep <= reps; rep += 1) {
+          const r = Math.floor(cursor / safeCols);
+          const c = cursor % safeCols;
+          const coord = formatCoord(r, c);
+          const isNtc = Boolean(sample.isNtc || isNtcSampleName(sample.name));
+          wells[coord] = {
+            coord,
+            label: `${sample.name} · ${gene}`,
+            groupId,
+            concentration: '',
+            sampleId: null,
+            animalId: sample.animalId || null,
+            cohortId: sample.cohortId || null,
+            gene,
+            sampleName: sample.name,
+            sampleGroup: isNtc ? 'NTC' : sample.group,
+            ct: null,
+            undetermined: false,
+            excluded: false,
+            checked: false,
+            notes: isNtc ? 'NTC 无模板对照' : `复孔 #${rep}`
+          };
+          cursor += 1;
+        }
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    errors: [],
+    wells,
+    groups,
+    qpcrPatch: {
+      refGenes: cleanRefs,
+      controlGroup: resolvedControl,
+      sampleGroups
+    },
+    summary: {
+      totalWells,
+      geneCount: allGenes.length,
+      sampleCount: cleanSamples.length,
+      techReps: reps,
+      includeNtc: Boolean(includeNtc),
+      allGenes
+    }
+  };
+}
+
+/**
+ * Compute per-gene Master Mix pipetting volumes (one tube per target/ref gene).
+ */
+export function calculatePerGeneMasterMix(plate, overageOverride = null) {
+  const mix = plate?.masterMix || { reactionVolumeUl: 20, overagePercent: 10, reagents: [] };
+  const overagePercent =
+    overageOverride !== null && overageOverride !== undefined && Number.isFinite(Number(overageOverride))
+      ? Math.max(0, Number(overageOverride))
+      : Math.max(0, Number(mix.overagePercent ?? 10));
+  const groupsById = new Map((plate?.groups || []).map((g) => [g.groupId, g]));
+  const buckets = new Map();
+
+  for (const well of Object.values(plate?.wells || {})) {
+    const isOccupied = Boolean(well && (well.label || well.groupId || well.sampleId || well.animalId || well.gene));
+    if (!isOccupied) continue;
+    const grp = well.groupId ? groupsById.get(well.groupId) : null;
+    const geneKey = String(well.gene || grp?.name || '通用体系').trim() || '通用体系';
+    if (!buckets.has(geneKey)) {
+      buckets.set(geneKey, {
+        gene: geneKey,
+        groupId: grp?.groupId || '',
+        color: grp?.color || '#005BAC',
+        wellCount: 0,
+        checkedCount: 0
+      });
+    }
+    const bucket = buckets.get(geneKey);
+    bucket.wellCount += 1;
+    if (well.checked) bucket.checkedCount += 1;
+  }
+
+  const baseReagents = Array.isArray(mix.reagents) ? mix.reagents : [];
+  const reactionVolumeUl = Number(mix.reactionVolumeUl || 20);
+  const items = [];
+  for (const bucket of buckets.values()) {
+    const multiplier = bucket.wellCount * (1 + overagePercent / 100);
+    const effectiveReactions = Math.ceil(multiplier * 10) / 10;
+    const reagents = baseReagents.map((r) => {
+      const perReactionUl = Number(r.perReactionUl || 0);
+      return {
+        ...r,
+        perReactionUl,
+        totalUl: roundNum(perReactionUl * multiplier, 1)
+      };
+    });
+    const sumPerReactionUl = roundNum(
+      reagents.reduce((acc, r) => acc + r.perReactionUl, 0),
+      2
+    );
+    const totalMixUl = roundNum(reagents.reduce((acc, r) => acc + r.totalUl, 0), 1);
+    items.push({
+      ...bucket,
+      overagePercent,
+      effectiveReactions,
+      reactionVolumeUl,
+      sumPerReactionUl,
+      totalMixUl,
+      reagents
+    });
+  }
+
+  return {
+    overagePercent,
+    reactionVolumeUl,
+    geneCount: items.length,
+    totalWells: items.reduce((acc, it) => acc + it.wellCount, 0),
+    totalChecked: items.reduce((acc, it) => acc + it.checkedCount, 0),
+    items
+  };
+}
+

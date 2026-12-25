@@ -263,7 +263,8 @@ async function verifyZeroDemoAndResponsive(page, label) {
       title: document.title,
       forbiddenHits,
       animalsZero: counts.animals.includes('全部笼位 (0)'),
-      molecularPlateZero: counts.molecular.includes('孔板视图与加样打卡 (0)'),
+      molecularPlateZero: counts.molecular.includes('孔板加样 (0)'),
+      molecularQpcrZero: counts.molecular.includes('qPCR 定量 (0)'),
       molecularGelZero: counts.molecular.includes('跑胶分析 (0)'),
       molecularCrisprZero: counts.molecular.includes('CRISPR 测序质控 (0)'),
       biobankBoxZero: counts.biobank.includes('空间冻存库 (0)'),
@@ -278,7 +279,7 @@ async function verifyZeroDemoAndResponsive(page, label) {
   assert.deepEqual(state.forbiddenHits, [], `${label}: found forbidden demo strings`);
   assert.ok(state.todayEmpty, `${label}: Today tab not clean empty`);
   assert.ok(state.animalsZero, `${label}: Animals tab not 0`);
-  assert.ok(state.molecularPlateZero && state.molecularGelZero && state.molecularCrisprZero, `${label}: Molecular tab not 0`);
+  assert.ok(state.molecularPlateZero && state.molecularQpcrZero && state.molecularGelZero && state.molecularCrisprZero, `${label}: Molecular tab not 0`);
   assert.ok(
     state.biobankBoxZero && state.biobankReagentsZero && state.biobankDilZero && state.biobankRecZero && state.biobankSopZero,
     `${label}: Biobank subtabs not 0`
@@ -316,6 +317,10 @@ async function verifyZeroDemoAndResponsive(page, label) {
         await new Promise((r) => setTimeout(r, 30));
       }
       if (t === 'molecular') {
+        const subtabOrder = [...document.querySelectorAll('[data-action="set-molecular-subtab"]')].map((el) => el.dataset.subtab);
+        if (JSON.stringify(subtabOrder) !== JSON.stringify(['gel', 'crispr', 'qpcr', 'plate'])) {
+          throw new Error('Unexpected molecular subtab order: ' + JSON.stringify(subtabOrder));
+        }
         document.querySelector('[data-action="set-molecular-subtab"][data-subtab="gel"]')?.click();
         await new Promise((r) => setTimeout(r, 50));
         overflows.gel_agarose = {
@@ -328,25 +333,43 @@ async function verifyZeroDemoAndResponsive(page, label) {
           sw: document.documentElement.scrollWidth,
           cw: document.documentElement.clientWidth
         };
-        // Toggle to Eye-Care Dark theme and verify state + mobile WB overflow
-        document.querySelector('[data-action="toggle-theme"]')?.click();
+        // Open 7-theme picker, verify default tongji-light -> switch tongji-dark -> check dark scheme -> restore tongji-light
+        const defaultOk =
+          document.querySelector('.lab-app')?.getAttribute('data-theme') === 'tongji-light' &&
+          document.querySelector('.lab-app')?.getAttribute('data-scheme') === 'light';
+        document.querySelector('[data-action="open-theme-modal"]')?.click();
+        await new Promise((r) => setTimeout(r, 60));
+        const themeCardCount = document.querySelectorAll('[data-action="select-theme"]').length;
+        document.querySelector('[data-action="select-theme"][data-theme-id="tongji-dark"]')?.click();
         await new Promise((r) => setTimeout(r, 60));
         overflows.dark_theme_ok =
-          document.documentElement.dataset.theme === 'dark' &&
-          document.querySelector('.lab-app')?.getAttribute('data-theme') === 'dark';
+          defaultOk &&
+          themeCardCount === 7 &&
+          document.documentElement.dataset.theme === 'tongji-dark' &&
+          document.documentElement.dataset.scheme === 'dark' &&
+          document.querySelector('.lab-app')?.getAttribute('data-theme') === 'tongji-dark';
         overflows.gel_wb_dark = {
           sw: document.documentElement.scrollWidth,
           cw: document.documentElement.clientWidth
         };
-        document.querySelector('[data-action="toggle-theme"]')?.click();
+        document.querySelector('[data-action="select-theme"][data-theme-id="tongji-light"]')?.click();
+        await new Promise((r) => setTimeout(r, 40));
+        document.querySelector('[data-action="close-modal"]')?.click();
         await new Promise((r) => setTimeout(r, 40));
         overflows.light_restore_ok =
-          document.documentElement.dataset.theme === 'light' &&
-          document.querySelector('.lab-app')?.getAttribute('data-theme') === 'light';
+          document.documentElement.dataset.theme === 'tongji-light' &&
+          document.documentElement.dataset.scheme === 'light' &&
+          document.querySelector('.lab-app')?.getAttribute('data-theme') === 'tongji-light';
         document.querySelector('[data-action="set-gel-category"][data-category="agarose"]')?.click();
         document.querySelector('[data-action="set-molecular-subtab"][data-subtab="crispr"]')?.click();
         await new Promise((r) => setTimeout(r, 50));
         overflows.crispr = {
+          sw: document.documentElement.scrollWidth,
+          cw: document.documentElement.clientWidth
+        };
+        document.querySelector('[data-action="set-molecular-subtab"][data-subtab="qpcr"]')?.click();
+        await new Promise((r) => setTimeout(r, 50));
+        overflows.qpcr = {
           sw: document.documentElement.scrollWidth,
           cw: document.documentElement.clientWidth
         };
@@ -444,6 +467,16 @@ async function runFullFeatureWorkflow(page, label) {
     await new Promise((r) => setTimeout(r, 150));
 
     const createdOk = document.body.innerText.includes('实验流程 A') && document.body.innerText.includes('配制工作液');
+    const samplingTitleOk = document.body.innerText.includes('取样清单') && !document.body.innerText.includes('-80℃ 取样清单');
+    const collapsedByDefaultOk =
+      document.querySelector('[data-action="toggle-today-schedules"]')?.getAttribute('aria-expanded') === 'false' &&
+      !document.querySelector('.lab-schedule-card');
+    document.querySelector('[data-action="toggle-today-schedules"]')?.click();
+    await new Promise((r) => setTimeout(r, 60));
+    const expandedOk =
+      document.querySelector('[data-action="toggle-today-schedules"]')?.getAttribute('aria-expanded') === 'true' &&
+      Boolean(document.querySelector('.lab-schedule-card'));
+
     document.querySelector('[data-action="start-step"]')?.click();
     await new Promise((r) => setTimeout(r, 100));
     const timerOk = document.body.innerText.includes('正在计时') || document.body.innerText.includes('配制工作液');
@@ -460,11 +493,13 @@ async function runFullFeatureWorkflow(page, label) {
     document.querySelector('[data-action="confirm-delete-submit"]').click();
     await new Promise((r) => setTimeout(r, 150));
     const deletedOk = !document.body.innerText.includes('实验流程 A');
-    return { dateCount, weekCardCount, prefilledDateOk, createdOk, timerOk, editedOk, deletedOk };
+    return { dateCount, weekCardCount, prefilledDateOk, samplingTitleOk, collapsedByDefaultOk, expandedOk, createdOk, timerOk, editedOk, deletedOk };
   `);
   assert.ok(todayRes.dateCount >= 28, `${label} Today month calendar count`);
   assert.equal(todayRes.weekCardCount, 7, `${label} Today week calendar count`);
   assert.ok(todayRes.prefilledDateOk, `${label} Today new-schedule prefill date failed`);
+  assert.ok(todayRes.samplingTitleOk, `${label} Today sampling checklist rename failed`);
+  assert.ok(todayRes.collapsedByDefaultOk && todayRes.expandedOk, `${label} Today collapsible schedules failed: ${JSON.stringify(todayRes)}`);
   assert.ok(todayRes.createdOk && todayRes.timerOk && todayRes.editedOk && todayRes.deletedOk, `${label} Today CRUD failed: ${JSON.stringify(todayRes)}`);
 
   // 2. Animals: cohort/cage/animal CRUD + Bug #1 regression checks
@@ -502,6 +537,29 @@ async function runFullFeatureWorkflow(page, label) {
       document.body.innerText.includes('C-201-REN') &&
       document.body.innerText.includes('改名后巡检');
 
+    // Verify 1-day advance + immediate dismissal after checking today
+    const dTmr = new Date();
+    dTmr.setDate(dTmr.getDate() + 1);
+    const tmrStr = dTmr.getFullYear() + '-' + String(dTmr.getMonth() + 1).padStart(2, '0') + '-' + String(dTmr.getDate()).padStart(2, '0');
+    document.querySelector('[data-action="open-edit-cage-modal"]').click();
+    await new Promise((r) => setTimeout(r, 50));
+    const feg2 = document.querySelector('form[data-form="edit-cage"]');
+    feg2.querySelector('[name="nextCheckAt"]').value = tmrStr;
+    feg2.querySelector('[name="checkIntervalDays"]').value = '1';
+    feg2.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 150));
+
+    document.querySelector('[data-action="switch-tab"][data-tab="today"]').click();
+    await new Promise((r) => setTimeout(r, 100));
+    const tmrShownOk =
+      Boolean(document.querySelector('[data-action="quick-check-cage"][data-cage-id="C-201-REN"]')) &&
+      document.body.innerText.includes('明天需检查');
+    document.querySelector('[data-action="quick-check-cage"][data-cage-id="C-201-REN"]')?.click();
+    await new Promise((r) => setTimeout(r, 150));
+    const dismissedTodayOk = !document.querySelector('[data-action="quick-check-cage"][data-cage-id="C-201-REN"]');
+    document.querySelector('[data-action="switch-tab"][data-tab="animals"]').click();
+    await new Promise((r) => setTimeout(r, 100));
+
     const beforeAnimalBtns = document.querySelectorAll('[data-action="open-animal-detail"]').length;
     document.querySelector('[data-action="open-animal-detail"]').click();
     const fad = document.querySelector('form[data-form="edit-animal"]');
@@ -527,6 +585,8 @@ async function runFullFeatureWorkflow(page, label) {
       cageUpdated: document.body.innerText.includes('B2-R3'),
       cageModalSurvived,
       cageRenamedOk,
+      tmrShownOk,
+      dismissedTodayOk,
       animalDraftPreserved,
       genotypeUpdated: document.body.innerText.includes('sgRNA+/+'),
       beforeAnimalBtns,
@@ -535,6 +595,7 @@ async function runFullFeatureWorkflow(page, label) {
   `);
   assert.ok(animalRes.cohortUpdated && animalRes.cageUpdated && animalRes.genotypeUpdated, `${label} Animals update failed: ${JSON.stringify(animalRes)}`);
   assert.ok(animalRes.cageModalSurvived && animalRes.cageRenamedOk, `${label} Cage modal protection/rename failed: ${JSON.stringify(animalRes)}`);
+  assert.ok(animalRes.tmrShownOk && animalRes.dismissedTodayOk, `${label} Cage 1-day advance / auto-dismiss failed: ${JSON.stringify(animalRes)}`);
   assert.ok(animalRes.animalDraftPreserved, `${label} Animal detail draft preservation failed: ${JSON.stringify(animalRes)}`);
   assert.equal(animalRes.beforeAnimalBtns, 3);
   assert.equal(animalRes.afterAnimalBtns, 2);
@@ -582,14 +643,61 @@ async function runFullFeatureWorkflow(page, label) {
     await new Promise((r) => setTimeout(r, 150));
 
     const spatialOk =
-      document.body.innerText.includes('-20℃ 低温冰箱') &&
-      document.body.innerText.includes('2号 -20℃') &&
-      Boolean(document.querySelector('.lab-heat-fill'));
-    if (!spatialOk) throw new Error('Spatial Biobank -20℃ hierarchy or heat bar missing');
+      Boolean(document.querySelector('.lab-spatial-name-card')) &&
+      document.body.innerText.includes('Box-sgRNA-1') &&
+      document.body.innerText.includes('-20℃') &&
+      !document.querySelector('.lab-heat-fill');
+    if (!spatialOk) throw new Error('Minimalist Spatial Biobank name card check failed');
     document.querySelector('[data-action="open-spatial-box"]')?.click();
     await new Promise((r) => setTimeout(r, 100));
-    const enteredGridOk = Boolean(document.querySelector('[data-action="select-box"]'));
-    if (!enteredGridOk) throw new Error('Clicking spatial box card did not switch to grid view');
+    const enteredGridOk =
+      Boolean(document.querySelector('[data-action="select-box"]')) &&
+      document.body.innerText.includes('返回空间总览');
+    if (!enteredGridOk) throw new Error('Clicking spatial box card did not switch to dedicated grid page');
+    document.querySelector('[data-action="set-biobank-view"][data-mode="spatial"]')?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const backOk = Boolean(document.querySelector('.lab-spatial-name-card'));
+    if (!backOk) throw new Error('Back to spatial overview failed');
+    // Test offline photo-import modal creation path
+    document.querySelector('[data-action="open-cryo-photo-modal"][data-mode="new"]')?.click();
+    await new Promise((r) => setTimeout(r, 60));
+    document.querySelector('[data-action="cryo-photo-enter-manual"]')?.click();
+    await new Promise((r) => setTimeout(r, 60));
+    const boxNameInput = document.querySelector('[data-action="cryo-photo-meta"][data-field="boxName"]');
+    if (boxNameInput) {
+      boxNameInput.value = 'Photo-Box-E2E';
+      boxNameInput.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    const cellLabelInput = document.querySelector('[data-action="cryo-photo-cell-input"][data-field="label"]');
+    if (cellLabelInput) {
+      cellLabelInput.value = 'M-01 Liver';
+      cellLabelInput.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    document.querySelector('[data-action="cryo-photo-commit"]')?.click();
+    await new Promise((r) => setTimeout(r, 150));
+    if (!document.body.innerText.includes('Photo-Box-E2E')) {
+      throw new Error('Cryo photo offline manual import commit failed');
+    }
+
+    // Verify Vision AI API key stays strictly in localStorage and never enters JSON backup export
+    document.querySelector('[data-action="open-settings-modal"]')?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const vForm = document.querySelector('form[data-form="save-vision-ai-config"]');
+    if (!vForm) throw new Error('Vision AI config form missing in Settings modal');
+    vForm.querySelector('[name="apiKey"]').value = 'test-local-only-vision-key-xyz';
+    vForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 120));
+    window.__capturedDownloads = [];
+    document.querySelector('[data-action="export-backup"]')?.click();
+    await new Promise((r) => setTimeout(r, 200));
+    const backupDl = window.__capturedDownloads.find((d) => d.type.includes('json') || d.text.includes('biobank'));
+    if (!backupDl || backupDl.text.includes('test-local-only-vision-key-xyz')) {
+      throw new Error('Vision AI key leaked into JSON backup or backup export missing');
+    }
+    document.querySelector('[data-action="clear-vision-ai-config"]')?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    document.querySelector('[data-action="close-modal"]')?.click();
+    await new Promise((r) => setTimeout(r, 60));
 
     // Reagent & Antibody Inventory: add p-ERK1/2 primary_ab, cycle stock ok -> low, verify search
     document.querySelector('[data-action="set-biobank-subtab"][data-subtab="reagents"]').click();
@@ -732,6 +840,9 @@ async function runFullFeatureWorkflow(page, label) {
   // 4. Molecular: plate groups/mix/delete + gel CRUD + customizable genotype datalist + PNG upload + LUT + text annotation
   await page.evalJs(`
     document.querySelector('[data-action="switch-tab"][data-tab="molecular"]').click();
+    await new Promise((r) => setTimeout(r, 60));
+    document.querySelector('[data-action="set-molecular-subtab"][data-subtab="plate"]').click();
+    await new Promise((r) => setTimeout(r, 60));
     document.querySelector('[data-action="open-new-plate-modal"]').click();
     document.querySelector('form[data-form="new-plate"]').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await new Promise((r) => setTimeout(r, 150));
@@ -1154,10 +1265,10 @@ async function runFullFeatureWorkflow(page, label) {
     rf.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await new Promise((r) => setTimeout(r, 150));
 
-    // qPCR MIQE 2.0 flow inside Molecular -> Plate (3-group + NTC + outlier)
+    // qPCR one-stop 3-step flow inside Molecular -> qPCR (auto-layout -> bench -> MIQE 2.0 Ct analysis)
     document.querySelector('[data-action="switch-tab"][data-tab="molecular"]').click();
     await new Promise((r) => setTimeout(r, 80));
-    document.querySelector('[data-action="set-molecular-subtab"][data-subtab="plate"]').click();
+    document.querySelector('[data-action="set-molecular-subtab"][data-subtab="qpcr"]').click();
     await new Promise((r) => setTimeout(r, 80));
     document.querySelector('[data-action="open-new-plate-modal"]').click();
     await new Promise((r) => setTimeout(r, 60));
@@ -1166,7 +1277,27 @@ async function runFullFeatureWorkflow(page, label) {
     npf.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await new Promise((r) => setTimeout(r, 150));
 
-    document.querySelector('[data-action="set-plate-view-mode"][data-mode="qpcr"]').click();
+    // Step 1: auto-layout wizard
+    document.querySelector('[data-action="open-qpcr-auto-layout-modal"]')?.click();
+    await new Promise((r) => setTimeout(r, 60));
+    const alf = document.querySelector('form[data-form="qpcr-auto-layout"]');
+    if (!alf) throw new Error('qPCR auto-layout modal did not open');
+    alf.querySelector('[name="samplesText"]').value = 'Ctrl-1, Control\\nKO-1, KO';
+    alf.querySelector('[name="refGenesText"]').value = 'Gapdh';
+    alf.querySelector('[name="targetGenesText"]').value = 'Il6';
+    alf.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 150));
+    const geneMixCards = document.querySelectorAll('.lab-qpcr-mix-card').length;
+    if (geneMixCards !== 2) throw new Error('Expected 2 per-gene Master Mix cards, got ' + geneMixCards);
+
+    // Step 2: bench check
+    document.querySelector('[data-action="set-qpcr-step"][data-step="bench"]')?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    document.querySelector('[data-grid-id="bench-grid"][data-coord="A1"]')?.click();
+    await new Promise((r) => setTimeout(r, 100));
+
+    // Step 3: MIQE 2.0 Ct import & analysis (overwrite auto-layout placeholder wells)
+    document.querySelector('[data-action="set-qpcr-step"][data-step="analyze"]')?.click();
     await new Promise((r) => setTimeout(r, 100));
     const ta = document.querySelector('[data-action="qpcr-paste-input"]');
     ta.value = [
@@ -1189,6 +1320,11 @@ async function runFullFeatureWorkflow(page, label) {
     ].join('\\n');
     ta.dispatchEvent(new Event('input', { bubbles: true }));
     await new Promise((r) => setTimeout(r, 100));
+    const owCb = document.querySelector('[data-action="qpcr-overwrite-toggle"]');
+    if (owCb) {
+      owCb.checked = true;
+      owCb.dispatchEvent(new Event('change', { bubbles: true }));
+    }
     document.querySelector('[data-action="qpcr-commit-import"]').click();
     await new Promise((r) => setTimeout(r, 180));
 

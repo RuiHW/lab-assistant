@@ -1,5 +1,103 @@
-/* Scoped under .lab-app so host theme variables are never overridden */
-.lab-app {
+/* Scoped under .lab-app so host theme variables are never overridden.
+ * Default palette: tongji-light (同济蓝白). */
+.lab-app,
+.lab-app[data-theme="tongji-light"] {
+  --lab-bg: #F4F7FB;
+  --lab-rail-bg: #FFFFFF;
+  --lab-header-bg: rgba(244, 247, 251, 0.9);
+  --lab-mobile-nav-bg: rgba(255, 255, 255, 0.96);
+  --lab-surface: #FFFFFF;
+  --lab-surface-alt: #EAF0F7;
+  --lab-surface-subtle: #F7FAFD;
+  --lab-border: rgba(13, 43, 82, 0.1);
+  --lab-border-strong: rgba(13, 43, 82, 0.18);
+  --lab-text: #102033;
+  --lab-text-secondary: #43576E;
+  --lab-text-muted: #6C7F95;
+  --lab-primary-btn: #005BAC;
+  --lab-primary-btn-hover: #00478A;
+  --lab-primary-btn-text: #FFFFFF;
+  --lab-sage: #005BAC;
+  --lab-sage-hover: #00478A;
+  --lab-sage-soft: #EAF3FC;
+  --lab-sage-border: #BBD5F0;
+  --lab-checked-bg: #E3F0FC;
+  --lab-amber: #B46917;
+  --lab-amber-soft: #FEF6EA;
+  --lab-amber-border: #F1D3A7;
+  --lab-danger: #B93829;
+  --lab-danger-soft: #FDF0EE;
+  --lab-danger-hover: #FADCD8;
+  --lab-danger-border: #F0C2BC;
+  --lab-info: #0E6BA8;
+  --lab-info-soft: #EBF5FC;
+  --lab-info-border: #BAD8EC;
+  --lab-active-step-bg: linear-gradient(180deg, #F6FAFF 0%, #FFFFFF 100%);
+  --lab-backdrop: rgba(10, 22, 38, 0.44);
+  --lab-toast-bg: #0D233D;
+  --lab-toast-info-bg: #004B8D;
+  --lab-viewport-bg: #EEF4FA;
+  --lab-radius-sm: 10px;
+  --lab-radius-md: 14px;
+  --lab-radius-lg: 18px;
+  --lab-shadow-sm: 0 1px 2px rgba(13, 43, 82, 0.05), 0 1px 4px rgba(13, 43, 82, 0.03);
+  --lab-shadow-md: 0 8px 28px rgba(13, 43, 82, 0.09);
+  --lab-font-sans: "PingFang SC", "Noto Sans SC", "Hiragino Sans GB", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --lab-font-mono: "JetBrains Mono", "SFMono-Regular", ui-monospace, Menlo, Consolas, monospace;
+
+  min-height: 100vh;
+  background: var(--lab-bg);
+  color: var(--lab-text);
+  font-family: var(--lab-font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  transition: background 0.18s ease, color 0.18s ease;
+}
+
+/* Midnight Tongji Deep Blue (午夜同济深蓝) */
+.lab-app[data-theme="tongji-dark"] {
+  --lab-bg: #0D1520;
+  --lab-rail-bg: #111B29;
+  --lab-header-bg: rgba(13, 21, 32, 0.9);
+  --lab-mobile-nav-bg: rgba(17, 27, 41, 0.96);
+  --lab-surface: #152030;
+  --lab-surface-alt: #1C2B40;
+  --lab-surface-subtle: #121D2B;
+  --lab-border: rgba(190, 216, 245, 0.11);
+  --lab-border-strong: rgba(190, 216, 245, 0.22);
+  --lab-text: #E9F1FA;
+  --lab-text-secondary: #ADC2DA;
+  --lab-text-muted: #7F98B4;
+  --lab-primary-btn: #4EA1F3;
+  --lab-primary-btn-hover: #6DB5F8;
+  --lab-primary-btn-text: #091320;
+  --lab-sage: #58A6FF;
+  --lab-sage-hover: #7DBBFF;
+  --lab-sage-soft: rgba(78, 161, 243, 0.16);
+  --lab-sage-border: rgba(78, 161, 243, 0.36);
+  --lab-checked-bg: rgba(78, 161, 243, 0.22);
+  --lab-amber: #E5A755;
+  --lab-amber-soft: rgba(229, 167, 85, 0.14);
+  --lab-amber-border: rgba(229, 167, 85, 0.34);
+  --lab-danger: #EE7E73;
+  --lab-danger-soft: rgba(238, 126, 115, 0.14);
+  --lab-danger-hover: rgba(238, 126, 115, 0.24);
+  --lab-danger-border: rgba(238, 126, 115, 0.36);
+  --lab-info: #78C0F0;
+  --lab-info-soft: rgba(120, 192, 240, 0.15);
+  --lab-info-border: rgba(120, 192, 240, 0.34);
+  --lab-active-step-bg: linear-gradient(180deg, #19283D 0%, #152030 100%);
+  --lab-backdrop: rgba(4, 9, 16, 0.68);
+  --lab-toast-bg: #1D2D42;
+  --lab-toast-info-bg: #154273;
+  --lab-viewport-bg: #101A28;
+  --lab-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --lab-shadow-md: 0 10px 30px rgba(0, 0, 0, 0.44);
+}
+
+/* Classic Quiet Sage (静谧鼠尾草) */
+.lab-app[data-theme="light"] {
   --lab-bg: #F6F6F2;
   --lab-rail-bg: #FBFBFA;
   --lab-header-bg: rgba(246, 246, 242, 0.88);
@@ -35,25 +133,11 @@
   --lab-toast-bg: #181B19;
   --lab-toast-info-bg: #2C4337;
   --lab-viewport-bg: #F8FAFC;
-  --lab-radius-sm: 10px;
-  --lab-radius-md: 14px;
-  --lab-radius-lg: 18px;
   --lab-shadow-sm: 0 1px 2px rgba(20, 26, 22, 0.04), 0 1px 4px rgba(20, 26, 22, 0.02);
   --lab-shadow-md: 0 8px 28px rgba(20, 26, 22, 0.08);
-  --lab-font-sans: "PingFang SC", "Noto Sans SC", "Hiragino Sans GB", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --lab-font-mono: "JetBrains Mono", "SFMono-Regular", ui-monospace, Menlo, Consolas, monospace;
-
-  min-height: 100vh;
-  background: var(--lab-bg);
-  color: var(--lab-text);
-  font-family: var(--lab-font-sans);
-  font-size: 14px;
-  line-height: 1.5;
-  -webkit-font-smoothing: antialiased;
-  transition: background 0.18s ease, color 0.18s ease;
 }
 
-/* Eye-Care Dark Theme */
+/* Eye-Care Dark Sage (护眼暗绿) */
 .lab-app[data-theme="dark"] {
   --lab-bg: #141816;
   --lab-rail-bg: #181D1A;
@@ -94,8 +178,118 @@
   --lab-shadow-md: 0 10px 30px rgba(0, 0, 0, 0.38);
 }
 
-html[data-theme="light"] {
+/* Minimalist Graphite Paper (极简石墨黑白) */
+.lab-app[data-theme="mono-paper"] {
+  --lab-bg: #F6F6F7;
+  --lab-rail-bg: #FFFFFF;
+  --lab-header-bg: rgba(246, 246, 247, 0.9);
+  --lab-mobile-nav-bg: rgba(255, 255, 255, 0.96);
+  --lab-surface: #FFFFFF;
+  --lab-surface-alt: #ECECEF;
+  --lab-surface-subtle: #FAFAFB;
+  --lab-border: rgba(24, 24, 27, 0.09);
+  --lab-border-strong: rgba(24, 24, 27, 0.18);
+  --lab-text: #18181B;
+  --lab-text-secondary: #52525B;
+  --lab-text-muted: #71717A;
+  --lab-primary-btn: #18181B;
+  --lab-primary-btn-hover: #27272A;
+  --lab-primary-btn-text: #FFFFFF;
+  --lab-sage: #27272A;
+  --lab-sage-hover: #18181B;
+  --lab-sage-soft: #F1F1F4;
+  --lab-sage-border: #D4D4D8;
+  --lab-checked-bg: #EAEAEF;
+  --lab-info: #3F5E78;
+  --lab-info-soft: #F0F4F8;
+  --lab-info-border: #CBD5E1;
+  --lab-active-step-bg: linear-gradient(180deg, #FAFAFB 0%, #FFFFFF 100%);
+  --lab-backdrop: rgba(9, 9, 11, 0.42);
+  --lab-toast-bg: #18181B;
+  --lab-toast-info-bg: #27272A;
+  --lab-viewport-bg: #F4F4F5;
+  --lab-shadow-sm: 0 1px 2px rgba(24, 24, 27, 0.05);
+  --lab-shadow-md: 0 8px 26px rgba(24, 24, 27, 0.09);
+}
+
+/* Academic Violet (清雅科研紫) */
+.lab-app[data-theme="academic-violet"] {
+  --lab-bg: #F6F5FB;
+  --lab-rail-bg: #FFFFFF;
+  --lab-header-bg: rgba(246, 245, 251, 0.9);
+  --lab-mobile-nav-bg: rgba(255, 255, 255, 0.96);
+  --lab-surface: #FFFFFF;
+  --lab-surface-alt: #EDEAF7;
+  --lab-surface-subtle: #F9F8FD;
+  --lab-border: rgba(48, 36, 98, 0.09);
+  --lab-border-strong: rgba(48, 36, 98, 0.17);
+  --lab-text: #1F1B33;
+  --lab-text-secondary: #534C70;
+  --lab-text-muted: #787194;
+  --lab-primary-btn: #5B46A8;
+  --lab-primary-btn-hover: #48358E;
+  --lab-primary-btn-text: #FFFFFF;
+  --lab-sage: #5B46A8;
+  --lab-sage-hover: #48358E;
+  --lab-sage-soft: #F0ECFA;
+  --lab-sage-border: #CFC5EC;
+  --lab-checked-bg: #ECE7FA;
+  --lab-info: #3D6799;
+  --lab-info-soft: #EEF4FA;
+  --lab-info-border: #C3D5EA;
+  --lab-active-step-bg: linear-gradient(180deg, #F8F6FE 0%, #FFFFFF 100%);
+  --lab-backdrop: rgba(26, 20, 48, 0.42);
+  --lab-toast-bg: #261F42;
+  --lab-toast-info-bg: #4B3991;
+  --lab-viewport-bg: #F3F1FA;
+  --lab-shadow-sm: 0 1px 2px rgba(48, 36, 98, 0.05);
+  --lab-shadow-md: 0 8px 28px rgba(48, 36, 98, 0.09);
+}
+
+/* Warm Sepia Paper (暖杏护眼纸) */
+.lab-app[data-theme="warm-sepia"] {
+  --lab-bg: #F7F1E5;
+  --lab-rail-bg: #FCF8F0;
+  --lab-header-bg: rgba(247, 241, 229, 0.9);
+  --lab-mobile-nav-bg: rgba(252, 248, 240, 0.96);
+  --lab-surface: #FFFDF8;
+  --lab-surface-alt: #EFE6D5;
+  --lab-surface-subtle: #FAF5EB;
+  --lab-border: rgba(74, 53, 30, 0.11);
+  --lab-border-strong: rgba(74, 53, 30, 0.2);
+  --lab-text: #2E241A;
+  --lab-text-secondary: #5E4E3D;
+  --lab-text-muted: #84735F;
+  --lab-primary-btn: #7A5632;
+  --lab-primary-btn-hover: #624324;
+  --lab-primary-btn-text: #FFFDF8;
+  --lab-sage: #4F6B4E;
+  --lab-sage-hover: #3D563C;
+  --lab-sage-soft: #EDF2E9;
+  --lab-sage-border: #C4D2BC;
+  --lab-checked-bg: #E6EFE1;
+  --lab-amber: #A65E14;
+  --lab-amber-soft: #FCF1DF;
+  --lab-amber-border: #E8C89B;
+  --lab-info: #46647B;
+  --lab-info-soft: #EEF2F5;
+  --lab-info-border: #C4CFD8;
+  --lab-active-step-bg: linear-gradient(180deg, #FDF9F0 0%, #FFFDF8 100%);
+  --lab-backdrop: rgba(46, 36, 26, 0.42);
+  --lab-toast-bg: #362A1F;
+  --lab-toast-info-bg: #5E442A;
+  --lab-viewport-bg: #F3ECDF;
+  --lab-shadow-sm: 0 1px 2px rgba(74, 53, 30, 0.05);
+  --lab-shadow-md: 0 8px 26px rgba(74, 53, 30, 0.09);
+}
+
+html[data-scheme="light"] {
   color-scheme: light;
+}
+html[data-scheme="dark"],
+html[data-scheme="dark"] body {
+  background: #0D1520;
+  color-scheme: dark;
 }
 html[data-theme="dark"],
 html[data-theme="dark"] body {
@@ -1545,7 +1739,7 @@ textarea.lab-input {
 .lab-table tr.is-flagged {
   background: rgba(180, 105, 23, 0.12);
 }
-[data-theme="dark"] .lab-table tr.is-flagged {
+[data-scheme="dark"] .lab-table tr.is-flagged {
   background: rgba(224, 159, 82, 0.14);
 }
 .lab-table tr.is-excluded {
@@ -2439,7 +2633,7 @@ textarea.lab-input {
   background: rgba(79, 98, 150, 0.14);
   color: #4F6296;
 }
-[data-theme="dark"] .lab-cal-pill.is-breeding {
+[data-scheme="dark"] .lab-cal-pill.is-breeding {
   background: rgba(129, 153, 219, 0.2);
   color: #B4C5F5;
 }
@@ -2465,7 +2659,7 @@ textarea.lab-input {
 .lab-cal-dot.is-step { background: var(--lab-sage); }
 .lab-cal-dot.is-cage { background: var(--lab-amber); }
 .lab-cal-dot.is-breeding { background: #4F6296; }
-[data-theme="dark"] .lab-cal-dot.is-breeding { background: #9CB2EE; }
+[data-scheme="dark"] .lab-cal-dot.is-breeding { background: #9CB2EE; }
 
 .lab-cal-week-grid {
   display: grid;
@@ -2671,6 +2865,306 @@ textarea.lab-input {
 @media (max-width: 780px) {
   .lab-dilution-simple-grid,
   .lab-dilution-step-flow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Collapsible card (e.g. All Schedules & Steps) */
+.lab-collapsible-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  cursor: pointer;
+  flex: 1;
+  min-width: 220px;
+}
+.lab-collapsible-trigger:hover .lab-title-md {
+  color: var(--lab-sage);
+}
+.lab-collapsible-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: var(--lab-surface-alt);
+  color: var(--lab-text-secondary);
+  flex-shrink: 0;
+}
+
+/* 7-Theme Picker & Settings Swatches */
+.lab-theme-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.lab-theme-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1.5px solid var(--lab-border);
+  background: var(--lab-surface);
+  color: var(--lab-text);
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+}
+.lab-theme-card:hover {
+  border-color: var(--lab-sage);
+  transform: translateY(-1px);
+}
+.lab-theme-card.is-active {
+  border-color: var(--lab-sage);
+  background: var(--lab-sage-soft);
+  box-shadow: 0 0 0 1px var(--lab-sage-border);
+}
+.lab-theme-swatches {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+}
+.lab-theme-swatch {
+  height: 16px;
+  flex: 1;
+  border-radius: 5px;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+}
+.lab-theme-pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.lab-theme-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--lab-border);
+  background: var(--lab-surface);
+  color: var(--lab-text);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.lab-theme-pill:hover {
+  border-color: var(--lab-sage);
+}
+.lab-theme-pill.is-active {
+  border-color: var(--lab-sage);
+  background: var(--lab-sage-soft);
+  color: var(--lab-sage);
+  font-weight: 700;
+}
+.lab-theme-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(15, 23, 42, 0.18);
+  flex-shrink: 0;
+}
+
+/* Minimalist Flat Spatial Biobank Name Cards */
+.lab-spatial-name-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+}
+.lab-spatial-name-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 16px;
+  border-radius: var(--lab-radius-md);
+  border: 1px solid var(--lab-border);
+  background: var(--lab-surface);
+  color: var(--lab-text);
+  text-align: left;
+  cursor: pointer;
+  box-shadow: var(--lab-shadow-sm);
+  transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+}
+.lab-spatial-name-card:hover {
+  border-color: var(--lab-sage);
+  transform: translateY(-2px);
+  box-shadow: var(--lab-shadow-md);
+}
+.lab-spatial-box-name {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--lab-text);
+  word-break: break-word;
+}
+.lab-spatial-zone-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+.lab-spatial-zone-dot.is-info { background: var(--lab-info); }
+.lab-spatial-zone-dot.is-sage { background: var(--lab-sage); }
+.lab-spatial-zone-dot.is-amber { background: var(--lab-amber); }
+.lab-spatial-zone-dot.is-danger { background: var(--lab-danger); }
+
+/* One-Stop qPCR 3-Step Stepper & Per-Gene Master Mix */
+.lab-qpcr-stepper {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.lab-qpcr-step-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--lab-border);
+  background: var(--lab-surface);
+  color: var(--lab-text-secondary);
+  cursor: pointer;
+  text-align: left;
+  transition: all 0.15s ease;
+}
+.lab-qpcr-step-btn:hover {
+  border-color: var(--lab-sage);
+}
+.lab-qpcr-step-btn.is-active {
+  border-color: var(--lab-sage);
+  background: var(--lab-sage-soft);
+  color: var(--lab-text);
+}
+.lab-qpcr-step-num {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--lab-surface-alt);
+  color: var(--lab-text-secondary);
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.lab-qpcr-step-btn.is-active .lab-qpcr-step-num {
+  background: var(--lab-sage);
+  color: #FFFFFF;
+}
+.lab-qpcr-mix-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+}
+.lab-qpcr-mix-card {
+  border: 1px solid var(--lab-border);
+  border-radius: 12px;
+  padding: 12px;
+  background: var(--lab-surface-subtle);
+}
+
+/* CryoBox Photo Import Modal */
+.lab-cryo-photo-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  gap: 14px;
+  align-items: start;
+}
+.lab-cryo-photo-frame {
+  border: 1px solid var(--lab-border);
+  border-radius: 12px;
+  background: var(--lab-surface-alt);
+  overflow: auto;
+  max-height: 380px;
+}
+.lab-cryo-photo-frame img {
+  display: block;
+  width: 100%;
+  height: auto;
+  object-fit: contain;
+}
+.lab-cryo-photo-frame.is-zoomed img {
+  width: 185%;
+  max-width: none;
+}
+.lab-cryo-mini-scroll {
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+.lab-cryo-mini-grid {
+  display: grid;
+  gap: 3px;
+  min-width: max-content;
+}
+.lab-cryo-mini-head {
+  font-size: 10px;
+  color: var(--lab-text-muted);
+  text-align: center;
+  padding: 2px;
+  font-family: var(--lab-font-mono);
+}
+.lab-cryo-mini-cell {
+  width: 44px;
+  height: 38px;
+  border-radius: 6px;
+  border: 1px solid var(--lab-border);
+  background: var(--lab-surface);
+  color: var(--lab-text);
+  padding: 2px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 9px;
+  line-height: 1.1;
+  overflow: hidden;
+}
+.lab-cryo-mini-cell.is-filled {
+  background: var(--lab-sage-soft);
+  border-color: var(--lab-sage-border);
+}
+.lab-cryo-mini-cell.is-low-conf {
+  background: var(--lab-amber-soft);
+  border-color: var(--lab-amber-border);
+}
+.lab-cryo-mini-cell.is-selected {
+  outline: 2px solid var(--lab-sage);
+  outline-offset: 1px;
+}
+.lab-cryo-mini-cell-txt {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+@media (max-width: 820px) {
+  .lab-cryo-photo-layout,
+  .lab-qpcr-stepper {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lab-theme-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lab-spatial-name-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+}
+@media (max-width: 420px) {
+  .lab-spatial-name-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }

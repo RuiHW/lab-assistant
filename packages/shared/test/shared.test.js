@@ -68,7 +68,9 @@ import {
   getWeekStartDate,
   buildMonthCalendarDays,
   buildWeekCalendarDays,
-  collectCalendarEvents
+  collectCalendarEvents,
+  buildQpcrAutoLayout,
+  calculatePerGeneMasterMix
 } from '../src/index.js';
 
 function createSampleFixture() {
@@ -310,14 +312,19 @@ test('scaleRecipe scales buffer amounts and adds readable unit helpers', () => {
   assert.equal(smallTae.components[0].helperNote, '≈ 400 µL');
 });
 
-test('getCageCheckStatus handles overdue, today, and upcoming checks', () => {
+test('getCageCheckStatus handles overdue, today, checked_today, 1-day upcoming, and ok checks', () => {
   const today = toLocalDateString(new Date('2026-12-15T09:00:00'));
   const yesterday = addDaysToDateString(today, -1);
+  const tomorrow = addDaysToDateString(today, 1);
   const inTwoDays = addDaysToDateString(today, 2);
 
   assert.equal(getCageCheckStatus({ nextCheckAt: yesterday }, today).state, 'overdue');
   assert.equal(getCageCheckStatus({ nextCheckAt: today }, today).state, 'today');
-  assert.equal(getCageCheckStatus({ nextCheckAt: inTwoDays }, today).state, 'upcoming');
+  assert.equal(getCageCheckStatus({ nextCheckAt: today, lastCheckedAt: today }, today).state, 'today');
+  assert.equal(getCageCheckStatus({ nextCheckAt: tomorrow }, today).state, 'upcoming');
+  assert.equal(getCageCheckStatus({ nextCheckAt: tomorrow }, today).label, '明天需检查');
+  assert.equal(getCageCheckStatus({ nextCheckAt: tomorrow, lastCheckedAt: today }, today).state, 'checked_today');
+  assert.equal(getCageCheckStatus({ nextCheckAt: inTwoDays }, today).state, 'ok');
 });
 
 test('instantiateSopTemplate & parseSopStepsText work accurately', () => {
@@ -939,6 +946,56 @@ test('dilution mM -> uM recommends two-step when stock volume < minPipetteUl and
   assert.equal(gel.data.ladderSpec, '未指定 Marker');
   assert.equal(gel.data.lanes[1].markerProfileId, 'profile-standard-dl2000');
 });
+
+test('buildQpcrAutoLayout and calculatePerGeneMasterMix generate gene-grouped plates and reagent volumes', () => {
+  const layout = buildQpcrAutoLayout({
+    rows: 8,
+    cols: 12,
+    samples: [
+      { name: 'Ctrl-1', group: 'Control' },
+      { name: 'Treat-1', group: 'Treatment' }
+    ],
+    refGenes: ['Gapdh'],
+    targetGenes: ['Il6'],
+    techReps: 3,
+    includeNtc: true,
+    layoutMode: 'by_gene_row'
+  });
+  assert.equal(layout.ok, true, layout.errors?.join('; '));
+  assert.equal(layout.summary.totalWells, 18); // 2 genes * (2 samples + NTC) * 3 reps
+  assert.equal(layout.groups.length, 2);
+  assert.equal(layout.wells.A1.gene, 'Gapdh');
+  assert.equal(layout.wells.B1.gene, 'Il6');
+  assert.equal(layout.qpcrPatch.controlGroup, 'Control');
+  assert.equal(layout.wells.A7.sampleName, 'NTC');
+
+  const overflow = buildQpcrAutoLayout({
+    rows: 2,
+    cols: 2,
+    samples: [{ name: 'S1' }, { name: 'S2' }],
+    refGenes: ['Gapdh'],
+    targetGenes: [],
+    techReps: 3,
+    includeNtc: false
+  });
+  assert.equal(overflow.ok, false);
+
+  const plate = {
+    groups: layout.groups,
+    wells: layout.wells,
+    masterMix: {
+      reactionVolumeUl: 20,
+      overagePercent: 10,
+      reagents: [{ name: 'SYBR Mix', perReactionUl: 10 }]
+    }
+  };
+  const geneMix = calculatePerGeneMasterMix(plate);
+  assert.equal(geneMix.geneCount, 2);
+  assert.equal(geneMix.totalWells, 18);
+  assert.equal(geneMix.items[0].wellCount, 9);
+  assert.equal(geneMix.items[0].reagents[0].totalUl, 99);
+});
+
 
 
 

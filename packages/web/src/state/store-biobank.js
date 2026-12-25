@@ -60,6 +60,121 @@ export const biobankMethods = {
     return true;
   },
 
+  async commitCryoPhotoImport(draft) {
+    if (!draft) return false;
+    const today = toLocalDateString(new Date());
+    const defaultTissue = String(draft.defaultTissueType || '').trim() || '冻存样本';
+    const rawSlots = Object.values(draft.slots || {}).filter(
+      (s) => s && s.coord && (String(s.label || '').trim() || String(s.tissueType || '').trim() || String(s.animalId || '').trim())
+    );
+
+    if (draft.mode === 'append') {
+      const box = clone(this.state.biobank.find((b) => b.boxId === draft.targetBoxId));
+      if (!box) {
+        this.toast('未找到目标冻存盒', 'error');
+        return false;
+      }
+      let added = 0;
+      let skipped = 0;
+      const strategy = draft.mergeStrategy === 'overwrite' ? 'overwrite' : 'fill_empty';
+      for (const s of rawSlots) {
+        const existing = box.slots?.[s.coord];
+        if (existing && existing.status !== 'used' && strategy === 'fill_empty') {
+          skipped += 1;
+          continue;
+        }
+        const tissueType = String(s.tissueType || '').trim() || defaultTissue;
+        const animalId = String(s.animalId || '').trim() || null;
+        box.slots[s.coord] = {
+          sampleId: existing?.sampleId || uid('smp'),
+          coord: s.coord,
+          label: String(s.label || '').trim() || `${animalId || ''} ${tissueType}`.trim(),
+          cohortId: existing?.cohortId || null,
+          animalId,
+          tissueType,
+          harvestDate: String(s.harvestDate || '').trim() || existing?.harvestDate || today,
+          color: existing?.color || '#005BAC',
+          status: 'stored',
+          notes: String(s.notes || '').trim()
+        };
+        added += 1;
+      }
+      box.updatedAt = today;
+      const res = validateCryoBox(box);
+      if (!res.ok) {
+        this.toast(res.errors.join('；'), 'error');
+        return false;
+      }
+      await this.adapter.put('biobank', res.data);
+      this.state.selectedBoxId = box.boxId;
+      this.state.biobankViewMode = 'grid';
+      await this.reloadAll();
+      this.toast(`已补充导入 ${added} 个样本${skipped > 0 ? `（保留原有 ${skipped} 格）` : ''}`, 'success');
+      return true;
+    }
+
+    // mode === 'new'
+    const rows = Number(draft.rows || 9);
+    const cols = Number(draft.cols || 9);
+    const dim = validateGridDimensions(rows, cols);
+    if (!dim.ok) {
+      this.toast(dim.errors.join('；'), 'error');
+      return false;
+    }
+    const storageZone = draft.storageZone || '-80℃';
+    const freezerName = String(draft.freezerName || '').trim();
+    const shelfRack = String(draft.shelfRack || '').trim();
+    const composedLoc = formatFreezerLocation({ storageZone, freezerName, shelfRack });
+    const parsed = parseFreezerLocation(composedLoc, { storageZone, freezerName, shelfRack });
+    const boxId = uid('box');
+    const slots = {};
+    for (const s of rawSlots) {
+      const tissueType = String(s.tissueType || '').trim() || defaultTissue;
+      const animalId = String(s.animalId || '').trim() || null;
+      slots[s.coord] = {
+        sampleId: uid('smp'),
+        coord: s.coord,
+        label: String(s.label || '').trim() || `${animalId || ''} ${tissueType}`.trim(),
+        cohortId: null,
+        animalId,
+        tissueType,
+        harvestDate: String(s.harvestDate || '').trim() || today,
+        color: '#005BAC',
+        status: 'stored',
+        notes: String(s.notes || '').trim()
+      };
+    }
+    const box = {
+      boxId,
+      name: String(draft.boxName || '').trim() || `拍照导入冻存盒 (${dim.data.rows}×${dim.data.cols})`,
+      freezerLocation: composedLoc,
+      storageZone: parsed.storageZone,
+      freezerName: parsed.freezerName,
+      shelfRack: parsed.shelfRack,
+      rows: dim.data.rows,
+      cols: dim.data.cols,
+      specLabel: `${dim.data.rows}×${dim.data.cols}`,
+      createdAt: today,
+      updatedAt: today,
+      notes: String(draft.notes || '').trim(),
+      slots
+    };
+    const res = validateCryoBox(box);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('biobank', res.data);
+    this.state.selectedBoxId = boxId;
+    this.state.biobankViewMode = 'grid';
+    this.state.selectedSlotCoord = Object.keys(slots)[0] || 'A1';
+    this.state.highlightedSlotCoords = [];
+    this.state.boxSelectedCoords = [];
+    await this.reloadAll();
+    this.toast(`已创建冻存盒「${res.data.name}」并导入 ${Object.keys(slots).length} 个样本`, 'success');
+    return true;
+  },
+
   async updateCryoSlot(boxId, coord, payload) {
     const box = clone(this.state.biobank.find((b) => b.boxId === boxId));
     if (!box) return false;

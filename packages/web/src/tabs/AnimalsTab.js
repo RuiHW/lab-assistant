@@ -323,7 +323,7 @@ export function renderAnimalsTab(state) {
           <div class="lab-stat-value lab-mono">${dueNowCages} <span class="lab-stat-unit">笼</span></div>
         </div>
         <div class="lab-stat-card">
-          <div class="lab-stat-label">未来 2 天待查</div>
+          <div class="lab-stat-label">明天待查</div>
           <div class="lab-stat-value lab-mono">${upcomingCages} <span class="lab-stat-unit">笼</span></div>
         </div>
       </section>

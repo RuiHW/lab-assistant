@@ -9,6 +9,7 @@ import {
   triggerElnMarkdownExport
 } from '../tabs/NotebookTab.js';
 import { readAnimalDetailDraft } from '../tabs/AnimalsTab.js';
+import { saveVisionConfig } from '../utils/vision-ai.js';
 
 export function bindSubmitHandlers(ctx) {
   const { rootEl, store, updateGelSidecar } = ctx;
@@ -199,15 +200,62 @@ export function bindSubmitHandlers(ctx) {
       });
       if (ok) store.setState({ modal: null });
     } else if (formType === 'edit-plate-well') {
-      const ok = await store.paintOrUpdateWell(form.dataset.assayId, form.dataset.coord, {
+      const patch = {
         label: String(fd.get('label') || '').trim(),
         groupId: String(fd.get('groupId') || ''),
         animalId: String(fd.get('animalId') || '') || null,
         sampleId: String(fd.get('sampleId') || '') || null,
         concentration: String(fd.get('concentration') || '').trim(),
         notes: String(fd.get('notes') || '').trim()
-      });
+      };
+      if (fd.has('sampleName')) patch.sampleName = String(fd.get('sampleName') || '').trim();
+      if (fd.has('sampleGroup')) patch.sampleGroup = String(fd.get('sampleGroup') || '').trim();
+      if (fd.has('gene')) patch.gene = String(fd.get('gene') || '').trim();
+      if (fd.has('ct')) {
+        const rawCt = String(fd.get('ct') || '').trim();
+        patch.ct = rawCt === '' ? null : Number(rawCt);
+      }
+      if (!patch.label && patch.sampleName && patch.gene) {
+        patch.label = `${patch.sampleName} · ${patch.gene}`;
+      }
+      const ok = await store.paintOrUpdateWell(form.dataset.assayId, form.dataset.coord, patch);
       if (ok) store.toast(`孔位 ${form.dataset.coord} 已更新`, 'success');
+    } else if (formType === 'qpcr-auto-layout') {
+      const sampleLines = String(fd.get('samplesText') || '')
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      const samples = sampleLines.map((line) => {
+        const parts = line.split(/[,，\t]+/).map((s) => s.trim());
+        return { name: parts[0] || '', group: parts[1] || '' };
+      }).filter((s) => s.name);
+      const splitGenes = (raw) =>
+        String(raw || '')
+          .split(/[,，\s;；]+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+      const refGenes = splitGenes(fd.get('refGenesText'));
+      const targetGenes = splitGenes(fd.get('targetGenesText'));
+      const geneEfficiencies = {};
+      for (const r of store.state.reagents || []) {
+        if (r.category !== 'primer_sgrna') continue;
+        const gName = String(r.targetProtein || r.name || '').trim();
+        const eff = Number(r.primerEfficiency);
+        if (gName && Number.isFinite(eff) && eff >= 50 && eff <= 130 && (refGenes.includes(gName) || targetGenes.includes(gName))) {
+          geneEfficiencies[gName] = eff;
+        }
+      }
+      const ok = await store.applyQpcrAutoLayout(form.dataset.assayId, {
+        samples,
+        refGenes,
+        targetGenes,
+        techReps: Number(fd.get('techReps') || 3),
+        includeNtc: Boolean(form.elements.includeNtc?.checked),
+        layoutMode: String(fd.get('layoutMode') || 'by_gene_row'),
+        controlGroup: String(fd.get('controlGroup') || '').trim(),
+        geneEfficiencies
+      });
+      if (ok) store.setState({ modal: null });
     } else if (formType === 'new-gel') {
       const ok = await store.createCustomGel({
         name: String(fd.get('name') || ''),
@@ -484,6 +532,15 @@ export function bindSubmitHandlers(ctx) {
         clientId: String(fd.get('clientId') || ''),
         clientSecret: String(fd.get('clientSecret') || '')
       });
+    } else if (formType === 'save-vision-ai-config') {
+      saveVisionConfig({
+        provider: String(fd.get('provider') || 'gemini'),
+        baseUrl: String(fd.get('baseUrl') || '').trim(),
+        model: String(fd.get('model') || '').trim(),
+        apiKey: String(fd.get('apiKey') || '').trim()
+      });
+      store.toast('已保存视觉 AI 配置（仅存本机，不上传云端）', 'success');
+      store.setState({ modal: { type: 'settings', rev: Date.now() } });
     } else if (formType === 'android-oauth-manual-callback') {
       await store.completeManualOAuthCallback(String(fd.get('callbackUrl') || ''));
     } else if (formType === 'save-notification-prefs') {

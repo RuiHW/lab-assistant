@@ -62,7 +62,7 @@ export async function startMcpServer({
           capabilities: { tools: {} },
           serverInfo: {
             name: 'lab-assistant-mcp',
-            version: '1.1.0'
+            version: '1.2.0'
           }
         });
       } else if (method === 'ping') {

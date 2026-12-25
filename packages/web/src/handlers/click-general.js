@@ -18,6 +18,17 @@ import {
   filterSearchItems
 } from '../components/CommandPalette.js';
 import { readAnimalDetailDraft } from '../tabs/AnimalsTab.js';
+import {
+  getCryoPhotoDraft,
+  resetCryoPhotoDraft,
+  setCryoPhotoDraft
+} from '../components/CryoPhotoImport.js';
+import {
+  clearVisionConfig,
+  loadVisionConfig,
+  recognizeCryoboxPhoto
+} from '../utils/vision-ai.js';
+import { isDarkTheme } from '../utils/themes.js';
 
 export async function handleGeneralClick(ctx, action, actionEl) {
   const { rootEl, store, render } = ctx;
@@ -29,6 +40,104 @@ export async function handleGeneralClick(ctx, action, actionEl) {
       case 'toggle-theme':
         store.toggleTheme();
         break;
+      case 'open-theme-modal':
+        store.setState({ modal: { type: 'theme-picker' } });
+        break;
+      case 'select-theme':
+        store.setTheme(actionEl.dataset.themeId);
+        break;
+      case 'toggle-today-schedules':
+        store.setState({ todaySchedulesExpanded: !store.state.todaySchedulesExpanded });
+        break;
+      case 'clear-vision-ai-config':
+        clearVisionConfig();
+        store.toast('已清除本机视觉 AI API Key', 'info');
+        store.setState({ modal: { type: 'settings', rev: Date.now() } });
+        break;
+      case 'open-cryo-photo-modal': {
+        const mode = actionEl.dataset.mode === 'append' ? 'append' : 'new';
+        const targetBox = mode === 'append'
+          ? (store.state.biobank || []).find((b) => b.boxId === (actionEl.dataset.boxId || store.state.selectedBoxId)) || null
+          : null;
+        resetCryoPhotoDraft({ mode, targetBox });
+        store.setState({ modal: { type: 'cryo-photo-import', rev: Date.now() } });
+        break;
+      }
+      case 'cryo-photo-enter-manual':
+        setCryoPhotoDraft({ manualStage: true, error: '' });
+        store.setState({ modal: { type: 'cryo-photo-import', rev: Date.now() } });
+        break;
+      case 'cryo-photo-toggle-zoom': {
+        const draft = getCryoPhotoDraft();
+        setCryoPhotoDraft({ photoZoomed: !draft.photoZoomed });
+        store.setState({ modal: { type: 'cryo-photo-import', rev: Date.now() } });
+        break;
+      }
+      case 'cryo-photo-view-tab':
+        setCryoPhotoDraft({ viewTab: actionEl.dataset.tab === 'table' ? 'table' : 'grid' });
+        store.setState({ modal: { type: 'cryo-photo-import', rev: Date.now() } });
+        break;
+      case 'cryo-photo-select-cell':
+        setCryoPhotoDraft({ selectedCoord: actionEl.dataset.coord || 'A1' });
+        store.setState({ modal: { type: 'cryo-photo-import', rev: Date.now() } });
+        break;
+      case 'cryo-photo-clear-cell': {
+        const coord = actionEl.dataset.coord || getCryoPhotoDraft().selectedCoord || 'A1';
+        const nextSlots = { ...(getCryoPhotoDraft().slots || {}) };
+        delete nextSlots[coord];
+        setCryoPhotoDraft({ slots: nextSlots });
+        store.setState({ modal: { type: 'cryo-photo-import', rev: Date.now() } });
+        break;
+      }
+      case 'cryo-photo-run-ai': {
+        const draft = getCryoPhotoDraft();
+        setCryoPhotoDraft({ recognizing: true, error: '' });
+        store.setState({ modal: { type: 'cryo-photo-import', rev: Date.now() } });
+        const cfg = loadVisionConfig();
+        const res = await recognizeCryoboxPhoto({
+          base64Jpeg: draft.base64Jpeg,
+          config: cfg,
+          mode: draft.mode,
+          rows: Number(draft.rows || 9),
+          cols: Number(draft.cols || 9),
+          existingBoxName: draft.boxName || ''
+        });
+        if (!res.ok) {
+          setCryoPhotoDraft({ recognizing: false, error: res.error || '识别失败' });
+          store.setState({ modal: { type: 'cryo-photo-import', rev: Date.now() } });
+          store.toast(res.error || 'AI 识别失败，可直接使用右侧网格手动对照录入', 'error');
+        } else {
+          const cur = getCryoPhotoDraft();
+          const firstCoord = Object.keys(res.slots || {})[0] || cur.selectedCoord || 'A1';
+          setCryoPhotoDraft({
+            recognizing: false,
+            error: '',
+            usedAi: true,
+            recognizedCount: res.count,
+            boxName: cur.mode === 'new' ? (res.boxName || cur.boxName) : cur.boxName,
+            storageZone: cur.mode === 'new' ? (res.storageZone || cur.storageZone) : cur.storageZone,
+            freezerName: cur.mode === 'new' ? (res.freezerName || cur.freezerName) : cur.freezerName,
+            shelfRack: cur.mode === 'new' ? (res.shelfRack || cur.shelfRack) : cur.shelfRack,
+            rows: cur.mode === 'new' ? (res.rows || cur.rows) : cur.rows,
+            cols: cur.mode === 'new' ? (res.cols || cur.cols) : cur.cols,
+            notes: res.notes || cur.notes,
+            slots: res.slots || {},
+            selectedCoord: firstCoord
+          });
+          store.setState({ modal: { type: 'cryo-photo-import', rev: Date.now() } });
+          store.toast(`AI 已识别 ${res.count} 个槽位，请核对后点击「确认导入」`, 'success');
+        }
+        break;
+      }
+      case 'cryo-photo-commit': {
+        const draft = getCryoPhotoDraft();
+        const ok = await store.commitCryoPhotoImport(draft);
+        if (ok) {
+          resetCryoPhotoDraft();
+          store.setState({ modal: null });
+        }
+        break;
+      }
       case 'open-command-palette':
         store.openCommandPalette();
         break;
@@ -337,14 +446,14 @@ export async function handleGeneralClick(ctx, action, actionEl) {
         break;
       case 'weight-export-svg': {
         const cohort = store.state.cohorts.find((c) => c.cohortId === actionEl.dataset.cohortId);
-        if (cohort) triggerWeightChartSvgExport(cohort, store.state.weightGroupBy, store.state.theme === 'dark');
+        if (cohort) triggerWeightChartSvgExport(cohort, store.state.weightGroupBy, isDarkTheme(store.state.theme));
         break;
       }
       case 'weight-export-png': {
         const cohort = store.state.cohorts.find((c) => c.cohortId === actionEl.dataset.cohortId);
         if (cohort) {
           try {
-            await triggerWeightChartPngExport(cohort, store.state.weightGroupBy, store.state.theme === 'dark');
+            await triggerWeightChartPngExport(cohort, store.state.weightGroupBy, isDarkTheme(store.state.theme));
             store.toast('已导出体重曲线 2× PNG', 'success');
           } catch (err) {
             store.toast(`导出 PNG 失败：${err?.message || String(err)}`, 'error');

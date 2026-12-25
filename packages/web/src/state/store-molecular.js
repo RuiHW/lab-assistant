@@ -1,4 +1,5 @@
 import {
+  buildQpcrAutoLayout,
   calculateBatchDilution,
   calculateDilutionItem,
   deepClone,
@@ -28,21 +29,22 @@ export const molecularMethods = {
       this.toast(dim.errors.join('；'), 'error');
       return false;
     }
+    const subtype = assaySubtype || 'PCR';
     const assayId = uid('assay-plate');
     const plate = {
       assayId,
       type: 'plate_96',
-      name: (name || '').trim() || `自定义孔板 (${dim.data.rows}×${dim.data.cols})`,
-      assaySubtype: assaySubtype || 'qPCR',
+      name: (name || '').trim() || `${subtype === 'qPCR' ? 'qPCR 板' : '自定义孔板'} (${dim.data.rows}×${dim.data.cols})`,
+      assaySubtype: subtype,
       rows: dim.data.rows,
       cols: dim.data.cols,
       specLabel: `${dim.data.rows}×${dim.data.cols}`,
       date: toLocalDateString(new Date()),
       notes: `自定义规格 ${dim.data.rows} 行 × ${dim.data.cols} 列（共 ${dim.data.rows * dim.data.cols} 孔）`,
       groups: [
-        { groupId: 'grp-ctrl', name: 'Control', color: '#3F6F58' },
+        { groupId: 'grp-ctrl', name: 'Control', color: '#005BAC' },
         { groupId: 'grp-treat', name: 'Treatment', color: '#C27A2C' },
-        { groupId: 'grp-std', name: '标准品 / Pos', color: '#3B6E8C' },
+        { groupId: 'grp-std', name: '标准品 / Pos', color: '#386650' },
         { groupId: 'grp-ntc', name: 'NTC 对照', color: '#78756E' }
       ],
       wells: {},
@@ -63,11 +65,90 @@ export const molecularMethods = {
       return false;
     }
     await this.adapter.put('assays', res.data);
-    this.state.selectedPlateId = assayId;
+    if (subtype === 'qPCR') {
+      this.state.selectedQpcrPlateId = assayId;
+      this.state.molecularSubTab = 'qpcr';
+      this.state.qpcrStep = 'design';
+    } else {
+      this.state.selectedPlateId = assayId;
+    }
     this.state.selectedWellCoord = 'A1';
     this.state.plateOverageOverride = null;
     await this.reloadAll();
-    this.toast(`已新建 ${dim.data.rows}×${dim.data.cols} 孔板「${res.data.name}」`, 'success');
+    this.toast(`已新建 ${dim.data.rows}×${dim.data.cols} ${subtype === 'qPCR' ? 'qPCR 实验板' : '孔板'}「${res.data.name}」`, 'success');
+    return true;
+  },
+
+  async convertPlateSubtype(assayId, nextSubtype = 'qPCR') {
+    const plate = clone(this.state.assays.find((a) => a.assayId === assayId && a.type === 'plate_96'));
+    if (!plate) return false;
+    plate.assaySubtype = nextSubtype;
+    const res = validateAssay(plate);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('assays', res.data);
+    if (nextSubtype === 'qPCR') {
+      this.state.selectedQpcrPlateId = assayId;
+      this.state.molecularSubTab = 'qpcr';
+      this.state.qpcrStep = 'design';
+    } else {
+      this.state.selectedPlateId = assayId;
+      this.state.molecularSubTab = 'plate';
+    }
+    await this.reloadAll();
+    this.toast(`已将「${res.data.name}」转至${nextSubtype === 'qPCR' ? ' qPCR 工作台' : '通用孔板加样'}`, 'success');
+    return true;
+  },
+
+  async applyQpcrAutoLayout(assayId, options = {}) {
+    const plate = clone(this.state.assays.find((a) => a.assayId === assayId && a.type === 'plate_96'));
+    if (!plate) return false;
+    const layout = buildQpcrAutoLayout({
+      rows: plate.rows,
+      cols: plate.cols,
+      samples: options.samples || [],
+      targetGenes: options.targetGenes || [],
+      refGenes: options.refGenes || [],
+      techReps: options.techReps ?? 3,
+      includeNtc: options.includeNtc !== false,
+      layoutMode: options.layoutMode || 'by_gene_row',
+      controlGroup: options.controlGroup || ''
+    });
+    if (!layout.ok) {
+      this.toast(layout.errors.join('；'), 'error');
+      return false;
+    }
+
+    plate.assaySubtype = 'qPCR';
+    plate.groups = layout.groups;
+    plate.wells = layout.wells;
+    plate.qpcr = {
+      ...(plate.qpcr || {}),
+      refGenes: layout.qpcrPatch.refGenes,
+      controlGroup: layout.qpcrPatch.controlGroup,
+      sampleGroups: layout.qpcrPatch.sampleGroups,
+      geneEfficiencies: {
+        ...(plate.qpcr?.geneEfficiencies || {}),
+        ...(options.geneEfficiencies || {})
+      }
+    };
+
+    const res = validateAssay(plate);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('assays', res.data);
+    this.state.selectedQpcrPlateId = assayId;
+    this.state.selectedWellCoord = Object.keys(layout.wells)[0] || 'A1';
+    this.state.qpcrStep = 'design';
+    await this.reloadAll();
+    this.toast(
+      `已自动排布 ${layout.summary.totalWells} 孔（${layout.summary.geneCount} 基因 × ${layout.summary.sampleCount} 样本${layout.summary.includeNtc ? ' + NTC' : ''} × ${layout.summary.techReps} 复孔）`,
+      'success'
+    );
     return true;
   },
 
@@ -1329,6 +1410,10 @@ export const molecularMethods = {
         w.ct = null;
         w.undetermined = false;
         w.excluded = false;
+      }
+      if (plate.qpcr) {
+        plate.qpcr.sampleGroups = {};
+        plate.qpcr.controlGroup = '';
       }
     }
 

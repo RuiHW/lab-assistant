@@ -26,6 +26,7 @@ import {
   renderCrisprReportSvg
 } from '../../../crispr-qc-core/src/index.js';
 import { uid } from '../utils/dom.js';
+import { isDarkTheme } from '../utils/themes.js';
 import { rasterizeSvgToPngBlob, toSafeFilename, triggerBlobDownload } from '../utils/export.js';
 import {
   applyGelGeometryOp,
@@ -69,8 +70,39 @@ export async function handleMolecularClick(ctx, action, actionEl, event) {
         store.setState({ molecularSubTab: actionEl.dataset.subtab });
         break;
       case 'open-new-plate-modal':
-        store.setState({ modal: { type: 'new-plate', rows: 8, cols: 12 } });
+        store.setState({
+          modal: {
+            type: 'new-plate',
+            rows: 8,
+            cols: 12,
+            defaultSubtype: actionEl.dataset.defaultSubtype || (store.state.molecularSubTab === 'qpcr' ? 'qPCR' : 'PCR')
+          }
+        });
         break;
+      case 'set-plate-list-filter':
+        store.setState({ plateListFilter: actionEl.dataset.filter === 'all' ? 'all' : 'general' });
+        break;
+      case 'convert-plate-subtype':
+        await store.convertPlateSubtype(actionEl.dataset.assayId, actionEl.dataset.subtype || 'qPCR');
+        break;
+      case 'set-qpcr-step':
+        store.setState({ qpcrStep: ['design', 'bench', 'analyze'].includes(actionEl.dataset.step) ? actionEl.dataset.step : 'design' });
+        break;
+      case 'open-qpcr-auto-layout-modal':
+        store.setState({ modal: { type: 'qpcr-auto-layout', assayId: actionEl.dataset.assayId } });
+        break;
+      case 'qpcr-wizard-add-gene': {
+        const gene = String(actionEl.dataset.gene || '').trim();
+        const input = rootEl.querySelector('form[data-form="qpcr-auto-layout"] input[name="targetGenesText"]');
+        if (gene && input) {
+          const cur = input.value.split(/[,，\s;；]+/).map((s) => s.trim()).filter(Boolean);
+          if (!cur.includes(gene)) {
+            cur.push(gene);
+            input.value = cur.join(', ');
+          }
+        }
+        break;
+      }
       case 'open-edit-plate-groups-modal':
         store.setState({ modal: { type: 'edit-plate-groups', assayId: actionEl.dataset.assayId } });
         break;
@@ -99,7 +131,8 @@ export async function handleMolecularClick(ctx, action, actionEl, event) {
         store.setState({ plateBenchMode: false });
         break;
       case 'set-bench-filter':
-        store.setState({ benchGroupFilter: actionEl.dataset.groupId });
+      case 'set-bench-group-filter':
+        store.setState({ benchGroupFilter: actionEl.dataset.groupId || 'all' });
         break;
       case 'open-new-gel-modal':
         store.setState({ modal: { type: 'new-gel' } });
@@ -131,7 +164,7 @@ export async function handleMolecularClick(ctx, action, actionEl, event) {
       case 'wb-export-planner-svg': {
         const wb = store.state.assays.find((a) => a.assayId === actionEl.dataset.assayId && a.type === 'wb_gel');
         if (wb) {
-          triggerWbPlannerSvgExport(wb, store.state.theme === 'dark');
+          triggerWbPlannerSvgExport(wb, isDarkTheme(store.state.theme));
           store.toast('已导出 WB 规划矢量 SVG', 'success');
         }
         break;
@@ -140,7 +173,7 @@ export async function handleMolecularClick(ctx, action, actionEl, event) {
         const wb = store.state.assays.find((a) => a.assayId === actionEl.dataset.assayId && a.type === 'wb_gel');
         if (!wb) break;
         try {
-          await triggerWbPlannerPngExport(wb, store.state.theme === 'dark');
+          await triggerWbPlannerPngExport(wb, isDarkTheme(store.state.theme));
           store.toast('已导出 WB 规划 2× 高清 PNG (2240×1360)', 'success');
         } catch (err) {
           store.toast(`WB 规划导出失败：${(err?.message || String(err))}`, 'error');
@@ -242,7 +275,7 @@ export async function handleMolecularClick(ctx, action, actionEl, event) {
       case 'wb-export-quant-svg': {
         const wb = store.state.assays.find((a) => a.assayId === actionEl.dataset.assayId && a.type === 'wb_gel');
         if (wb) {
-          triggerWbQuantChartSvgExport(wb, actionEl.dataset.targetId || null, store.state.theme === 'dark');
+          triggerWbQuantChartSvgExport(wb, actionEl.dataset.targetId || null, isDarkTheme(store.state.theme));
           store.toast('已导出 WB 定量柱状图 SVG', 'success');
         }
         break;
@@ -251,7 +284,7 @@ export async function handleMolecularClick(ctx, action, actionEl, event) {
         const wb = store.state.assays.find((a) => a.assayId === actionEl.dataset.assayId && a.type === 'wb_gel');
         if (!wb) break;
         try {
-          await triggerWbQuantChartPngExport(wb, actionEl.dataset.targetId || null, store.state.theme === 'dark');
+          await triggerWbQuantChartPngExport(wb, actionEl.dataset.targetId || null, isDarkTheme(store.state.theme));
           store.toast('已导出 2× WB 定量柱状图 PNG', 'success');
         } catch (err) {
           store.toast(`导出失败：${(err?.message || String(err))}`, 'error');
@@ -561,14 +594,14 @@ export async function handleMolecularClick(ctx, action, actionEl, event) {
         break;
       case 'qpcr-export-svg': {
         const plate = store.state.assays.find((a) => a.assayId === actionEl.dataset.assayId && a.type === 'plate_96');
-        if (plate) triggerQpcrChartSvgExport(plate, actionEl.dataset.gene, store.state.theme === 'dark', actionEl.dataset.scale || null);
+        if (plate) triggerQpcrChartSvgExport(plate, actionEl.dataset.gene, isDarkTheme(store.state.theme), actionEl.dataset.scale || null);
         break;
       }
       case 'qpcr-export-png': {
         const plate = store.state.assays.find((a) => a.assayId === actionEl.dataset.assayId && a.type === 'plate_96');
         if (plate) {
           try {
-            await triggerQpcrChartPngExport(plate, actionEl.dataset.gene, store.state.theme === 'dark', actionEl.dataset.scale || null);
+            await triggerQpcrChartPngExport(plate, actionEl.dataset.gene, isDarkTheme(store.state.theme), actionEl.dataset.scale || null);
             store.toast('已导出 qPCR 2× PNG 图表', 'success');
           } catch (err) {
             store.toast(`导出 PNG 失败：${err?.message || String(err)}`, 'error');

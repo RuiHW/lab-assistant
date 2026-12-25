@@ -50,7 +50,7 @@ export function renderLabGrid({
       if (mode === 'plate' || mode === 'bench-check') {
         const group = item && item.groupId ? groupsById[item.groupId] : null;
         const color = group?.color || (item ? '#3F6F58' : '');
-        const isOccupied = Boolean(item && (item.label || item.groupId || item.sampleId || item.animalId));
+        const isOccupied = Boolean(item && (item.label || item.groupId || item.sampleId || item.animalId || item.gene));
         const isChecked = Boolean(item && item.checked);
 
         let isFilteredOut = false;
@@ -71,7 +71,8 @@ export function renderLabGrid({
           .join(' ');
 
         const dotStyle = color ? `style="--cell-accent: ${escapeHtml(color)};"` : '';
-        const shortText = item?.label ? escapeHtml(item.label) : '';
+        const mainText = item?.gene ? (item.sampleName || item.label || '') : (item?.label || '');
+        const subText = item?.gene ? String(item.gene) : '';
 
         cells += `
           <button
@@ -80,12 +81,13 @@ export function renderLabGrid({
             data-grid-id="${escapeHtml(gridId)}"
             data-coord="${coord}"
             ${dotStyle}
-            title="${coord}${item?.label ? ' · ' + escapeHtml(item.label) : ' (空孔)'}"
+            title="${coord}${item?.label ? ' · ' + escapeHtml(item.label) : ' (空孔)'}${item?.ct != null ? ' · Ct ' + escapeHtml(String(item.ct)) : ''}"
           >
             <span class="lab-cell-coord">${coord}</span>
             ${isChecked ? `<span class="lab-cell-check">${iconHtml('check', 'w-3 h-3')}</span>` : ''}
             ${color ? `<span class="lab-cell-dot"></span>` : ''}
-            <span class="lab-cell-label">${shortText || (isOccupied ? '已设' : '')}</span>
+            <span class="lab-cell-label">${escapeHtml(mainText) || (isOccupied ? '已设' : '')}</span>
+            ${subText ? `<span class="lab-cell-sub">${escapeHtml(subText)}</span>` : ''}
           </button>
         `;
       } else {

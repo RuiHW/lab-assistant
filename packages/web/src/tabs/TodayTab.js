@@ -253,7 +253,7 @@ export function renderTodayTab(state) {
             `;
           })
           .join('')
-      : `<div class="lab-empty-inline">近期（2 天内）暂无待检查笼位</div>`;
+      : `<div class="lab-empty-inline">今明两天暂无待检查笼位</div>`;
 
   // Aggregate samples needed today or in current active step
   const boxMap = new Map(state.biobank.map((b) => [b.boxId, b]));
@@ -673,7 +673,7 @@ export function renderTodayTab(state) {
           <div class="lab-card-subhead">
             <div>
               <h3 class="lab-title-md">今日需处理动物笼位</h3>
-              <p class="lab-help-text">自动汇总已逾期、今天到期及未来 2 天巡检任务</p>
+              <p class="lab-help-text">自动汇总已逾期、今天到期及明天巡检任务（处理完成当日立即消除）</p>
             </div>
             <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="switch-tab" data-tab="animals">
               全部笼位 ${iconHtml('arrowRight', 'w-3 h-3')}
@@ -685,8 +685,8 @@ export function renderTodayTab(state) {
         <section class="lab-card">
           <div class="lab-card-subhead">
             <div>
-              <h3 class="lab-title-md">${selectedDate === today ? '今日' : escapeHtml(selectedDate)} -80℃ 取样清单</h3>
-              <p class="lab-help-text">点击任意坐标直接跳转至冻存盒并高亮格子</p>
+              <h3 class="lab-title-md">${selectedDate === today ? '今日' : escapeHtml(selectedDate)} 取样清单</h3>
+              <p class="lab-help-text">点击任意坐标直接跳转至对应冻存盒并高亮格子</p>
             </div>
             <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="switch-tab" data-tab="biobank">
               查看冻存盒 ${iconHtml('arrowRight', 'w-3 h-3')}
@@ -756,19 +756,34 @@ export function renderTodayTab(state) {
         </div>
       </section>
 
-      <section class="lab-card">
-        <div class="lab-card-subhead lab-wrap">
-          <div>
-            <h3 class="lab-title-md">全部排期与步骤管理 (${state.schedules.length})</h3>
-            <p class="lab-help-text">集中查看所有日期的排期计划，支持向已有排期追加步骤或删除。</p>
-          </div>
-          <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="open-new-schedule-modal">
-            ${iconHtml('plus', 'w-3 h-3')} 新建排期
+      <section class="lab-card lab-collapsible-card ${state.todaySchedulesExpanded ? 'is-expanded' : ''}">
+        <div class="lab-card-subhead lab-wrap" style="margin-bottom: ${state.todaySchedulesExpanded ? '14px' : '0'};">
+          <button
+            type="button"
+            class="lab-collapsible-trigger"
+            data-action="toggle-today-schedules"
+            aria-expanded="${state.todaySchedulesExpanded ? 'true' : 'false'}"
+          >
+            <span class="lab-collapsible-chevron">${iconHtml(state.todaySchedulesExpanded ? 'chevronDown' : 'chevronRight', 'w-4 h-4')}</span>
+            <span style="text-align: left;">
+              <span class="lab-title-md" style="display: block;">全部排期与步骤管理 (${state.schedules.length} 排期 · ${allSteps.length} 步骤)</span>
+              <span class="lab-help-text" style="display: block;">点击${state.todaySchedulesExpanded ? '收起' : '展开'}全部日期的排期计划，支持追加步骤或删除。</span>
+            </span>
           </button>
+          <div class="lab-btn-row-tight">
+            <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="toggle-today-schedules">
+              ${state.todaySchedulesExpanded ? '收起' : '展开管理'}
+            </button>
+            <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="open-new-schedule-modal">
+              ${iconHtml('plus', 'w-3 h-3')} 新建排期
+            </button>
+          </div>
         </div>
-        <div class="lab-stack-sm">
-          ${schedulesManageHtml}
-        </div>
+        ${
+          state.todaySchedulesExpanded
+            ? `<div class="lab-stack-sm">${schedulesManageHtml}</div>`
+            : ''
+        }
       </section>
     </div>
   `;

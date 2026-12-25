@@ -65,7 +65,9 @@ export {
   computeWelchTTest,
   computeQpcrDdct,
   renderQpcrChartSvg,
-  formatQpcrCsv
+  formatQpcrCsv,
+  buildQpcrAutoLayout,
+  calculatePerGeneMasterMix
 } from './qpcr.js';
 
 export {

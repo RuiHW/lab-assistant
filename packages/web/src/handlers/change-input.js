@@ -35,6 +35,8 @@ import {
   renderCommandResultsHtml
 } from '../components/CommandPalette.js';
 import { refreshDilutionResultsDom } from '../components/DilutionCalculator.js';
+import { getCryoPhotoDraft, setCryoPhotoDraft } from '../components/CryoPhotoImport.js';
+import { compressImageFileToJpegDataUrl, getVisionProviderPreset } from '../utils/vision-ai.js';
 
 export function bindChangeAndInputHandlers(ctx) {
   const {
@@ -66,6 +68,19 @@ export function bindChangeAndInputHandlers(ctx) {
       store.setState({ modal: { ...store.state.modal, markHarvested: target.checked } });
     } else if (action === 'select-plate') {
       store.setState({ selectedPlateId: target.value, selectedWellCoord: 'A1', plateOverageOverride: null });
+    } else if (action === 'select-qpcr-plate') {
+      store.setState({ selectedQpcrPlateId: target.value, selectedWellCoord: 'A1', plateOverageOverride: null });
+    } else if (action === 'qpcr-wizard-pick-cohort') {
+      const cohort = (store.state.cohorts || []).find((c) => c.cohortId === target.value);
+      const ta = rootEl.querySelector('form[data-form="qpcr-auto-layout"] textarea[name="samplesText"]');
+      if (cohort && ta) {
+        const lines = (cohort.animals || [])
+          .filter((a) => a.status === 'alive')
+          .map((a) => `${a.animalId}, ${a.group || 'Control'}`);
+        ta.value = lines.join('\n');
+        store.toast(`已填入批次「${cohort.name}」的 ${lines.length} 只存活小鼠`, 'info');
+      }
+      target.value = '';
     } else if (action === 'select-gel') {
       store.setState({ selectedGelId: target.value });
     } else if (action === 'select-wb') {
@@ -537,6 +552,42 @@ export function bindChangeAndInputHandlers(ctx) {
         if (!gel.gelNote) return;
         gel.gelNote.syncImageToCloud = syncImageToCloud;
       });
+    } else if (action === 'vision-provider-preset') {
+      const preset = getVisionProviderPreset(target.value);
+      const form = target.closest('form[data-form="save-vision-ai-config"]');
+      if (form && preset) {
+        if (form.elements.baseUrl) form.elements.baseUrl.value = preset.baseUrl;
+        if (form.elements.model) form.elements.model.value = preset.model;
+        if (form.elements.apiKey) form.elements.apiKey.placeholder = preset.keyPlaceholder || 'API Key';
+      }
+    } else if (action === 'cryo-photo-pick') {
+      const file = target.files?.[0];
+      if (!file) return;
+      try {
+        const compressed = await compressImageFileToJpegDataUrl(file);
+        setCryoPhotoDraft({
+          imageDataUrl: compressed.dataUrl,
+          base64Jpeg: compressed.base64Jpeg,
+          imageName: file.name || 'cryobox.jpg',
+          error: '',
+          usedAi: false,
+          manualStage: true
+        });
+        store.setState({ modal: { type: 'cryo-photo-import', rev: Date.now() } });
+        store.toast(`已载入照片「${file.name || 'photo'}」，可点击 AI 自动识别或直接对照录入`, 'success');
+      } catch (err) {
+        store.toast(`照片读取失败：${err?.message || String(err)}`, 'error');
+      } finally {
+        target.value = '';
+      }
+    } else if (action === 'cryo-photo-meta') {
+      const field = target.dataset.field;
+      const numeric = field === 'rows' || field === 'cols';
+      const val = numeric ? Math.max(1, Math.min(field === 'rows' ? 16 : 24, Number.parseInt(target.value, 10) || 9)) : target.value;
+      setCryoPhotoDraft({ [field]: val });
+      if (numeric) {
+        store.setState({ modal: { type: 'cryo-photo-import', rev: Date.now() } });
+      }
     } else if (action === 'import-backup') {
       const file = target.files?.[0];
       if (!file) return;
@@ -559,6 +610,47 @@ export function bindChangeAndInputHandlers(ctx) {
 
     if (action === 'search-box-slots') {
       store.setState({ boxSearchQuery: target.value, highlightedSlotCoords: [] });
+    } else if (action === 'cryo-photo-meta') {
+      const field = target.dataset.field;
+      if (field && field !== 'rows' && field !== 'cols') {
+        setCryoPhotoDraft({ [field]: target.value });
+      }
+    } else if (action === 'cryo-photo-cell-input') {
+      const coord = target.dataset.coord || getCryoPhotoDraft().selectedCoord || 'A1';
+      const field = target.dataset.field;
+      const draft = getCryoPhotoDraft();
+      const prev = draft.slots?.[coord] || { coord, label: '', animalId: '', tissueType: '', notes: '', confidence: 1 };
+      const updated = { ...prev, coord, [field]: target.value, confidence: 1 };
+      const nextSlots = { ...(draft.slots || {}) };
+      const hasVal = String(updated.label || '').trim() || String(updated.tissueType || '').trim() || String(updated.animalId || '').trim();
+      if (hasVal) {
+        nextSlots[coord] = updated;
+      } else {
+        delete nextSlots[coord];
+      }
+      setCryoPhotoDraft({ slots: nextSlots });
+      const cellBtn = rootEl.querySelector(`[data-action="cryo-photo-select-cell"][data-coord="${coord}"]`);
+      if (cellBtn) {
+        cellBtn.classList.toggle('is-filled', Boolean(hasVal));
+        cellBtn.classList.remove('is-low-conf');
+        const txt = hasVal ? (updated.label || updated.animalId || updated.tissueType) : '';
+        let txtSpan = cellBtn.querySelector('.lab-cryo-mini-cell-txt');
+        if (txt) {
+          if (!txtSpan) {
+            txtSpan = document.createElement('span');
+            txtSpan.className = 'lab-cryo-mini-cell-txt';
+            cellBtn.appendChild(txtSpan);
+          }
+          txtSpan.textContent = txt;
+        } else if (txtSpan) {
+          txtSpan.remove();
+        }
+      }
+      const commitBtn = rootEl.querySelector('[data-action="cryo-photo-commit"]');
+      if (commitBtn) {
+        const cnt = Object.values(nextSlots).filter((s) => s && (s.label || s.tissueType || s.animalId)).length;
+        commitBtn.textContent = `确认导入（${cnt} 个样本）`;
+      }
     } else if (action === 'dilution-param-input') {
       const field = target.dataset.field;
       const numericFields = ['targetConc', 'fixedStockUl', 'fixedFinalUl', 'minPipetteUl', 'lengthNt', 'customMwKda'];

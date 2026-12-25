@@ -114,7 +114,7 @@ public class TodayWidgetProvider extends AppWidgetProvider {
                 items.add(new TaskItem("计时 · " + title, tag, R.drawable.widget_dot_live));
             }
 
-            // 2. Due / Overdue animal cages (evaluated locally against today's date)
+            // 2. Overdue, today, and tomorrow animal cages (hide cages already checked today)
             JSONArray cages = snap.optJSONArray("cages");
             if (cages != null) {
                 Date todayMidnight = dateFmt.parse(todayStr);
@@ -122,23 +122,29 @@ public class TodayWidgetProvider extends AppWidgetProvider {
                     JSONObject c = cages.optJSONObject(i);
                     if (c == null) continue;
                     String nextCheckAt = c.optString("nextCheckAt", "");
-                    if (nextCheckAt.isEmpty() || nextCheckAt.compareTo(todayStr) > 0) {
+                    if (nextCheckAt.isEmpty()) continue;
+                    String lastCheckedAt = c.optString("lastCheckedAt", "");
+                    if (lastCheckedAt.length() > 10) lastCheckedAt = lastCheckedAt.substring(0, 10);
+                    long daysDiff = 0L;
+                    try {
+                        Date targetDate = dateFmt.parse(nextCheckAt.length() > 10 ? nextCheckAt.substring(0, 10) : nextCheckAt);
+                        if (todayMidnight != null && targetDate != null) {
+                            daysDiff = TimeUnit.MILLISECONDS.toDays(targetDate.getTime() - todayMidnight.getTime());
+                        }
+                    } catch (Exception ignored) {
+                        continue;
+                    }
+                    if (daysDiff > 1L || (daysDiff > 0L && todayStr.equals(lastCheckedAt))) {
                         continue;
                     }
                     cageDueCount += 1;
                     String cageId = c.optString("cageId", "");
                     String purpose = c.optString("checkPurpose", "");
-                    long daysDiff = 0L;
-                    try {
-                        Date targetDate = dateFmt.parse(nextCheckAt);
-                        if (todayMidnight != null && targetDate != null) {
-                            daysDiff = TimeUnit.MILLISECONDS.toDays(targetDate.getTime() - todayMidnight.getTime());
-                        }
-                    } catch (Exception ignored) {}
 
-                    String tag = daysDiff < 0L ? ("逾期" + Math.abs(daysDiff) + "天") : "今日巡检";
+                    String tag = daysDiff < 0L ? ("逾期" + Math.abs(daysDiff) + "天") : (daysDiff == 1L ? "明日巡检" : "今日巡检");
+                    int dotRes = daysDiff <= 0L ? R.drawable.widget_dot_urgent : R.drawable.widget_dot_normal;
                     String label = "笼位 " + cageId + (purpose.isEmpty() ? "" : " · " + purpose);
-                    items.add(new TaskItem(label, tag, R.drawable.widget_dot_urgent));
+                    items.add(new TaskItem(label, tag, dotRes));
                 }
             }
 

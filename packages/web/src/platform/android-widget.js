@@ -29,10 +29,14 @@ export function buildTodayWidgetSnapshot({ schedules = [], cohorts = [], breedin
   for (const cohort of cohorts || []) {
     for (const cage of cohort.cages || []) {
       if (!cage.nextCheckAt) continue;
+      const lastCheckedDate = String(cage.lastCheckedAt || '').slice(0, 10);
+      const nextDate = String(cage.nextCheckAt || '').slice(0, 10);
+      if (lastCheckedDate === today && nextDate > today) continue;
       cages.push({
         cageId: cage.cageId || '',
         cohortName: cohort.name || '',
         nextCheckAt: cage.nextCheckAt,
+        lastCheckedAt: lastCheckedDate,
         checkPurpose: cage.checkPurpose || ''
       });
     }

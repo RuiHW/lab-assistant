@@ -10,6 +10,12 @@ import {
 } from '../../gelnote-core/src/index.js';
 import { LabStore } from './state/store.js';
 import { escapeHtml, formatTimeClock } from './utils/dom.js';
+import {
+  THEME_CATALOG,
+  getThemeMeta,
+  isDarkTheme,
+  normalizeThemeId
+} from './utils/themes.js';
 import { iconHtml } from './components/Icons.js';
 import { renderModalShell } from './components/Modal.js';
 import {
@@ -51,7 +57,7 @@ function countDueCages(state) {
   for (const cohort of state.cohorts) {
     for (const cage of cohort.cages || []) {
       const st = getCageCheckStatus(cage, today);
-      if (st.state === 'overdue' || st.state === 'today') n += 1;
+      if (st.state === 'overdue' || st.state === 'today' || st.state === 'upcoming') n += 1;
     }
   }
   return n;
@@ -60,6 +66,42 @@ function countDueCages(state) {
 function renderActiveModal(state) {
   if (!state.modal) return '';
   if (state.modal.type === 'settings') return renderSettingsModal(state);
+  if (state.modal.type === 'theme-picker') {
+    const activeTheme = normalizeThemeId(state.theme);
+    const activeMeta = getThemeMeta(activeTheme);
+    return renderModalShell({
+      title: '切换配色主题',
+      subtitle: `当前：${activeMeta.name} · 共内置 ${THEME_CATALOG.length} 套科研护眼与经典主题`,
+      size: 'md',
+      bodyHtml: `
+        <div class="lab-theme-grid">
+          ${THEME_CATALOG.map(
+            (t) => `
+              <button
+                type="button"
+                class="lab-theme-card ${activeTheme === t.id ? 'is-active' : ''}"
+                data-action="select-theme"
+                data-theme-id="${escapeHtml(t.id)}"
+              >
+                <div class="lab-theme-swatches" aria-hidden="true">
+                  ${t.swatches.map((hex) => `<span class="lab-theme-swatch" style="background: ${hex};"></span>`).join('')}
+                </div>
+                <div class="lab-row-between" style="width: 100%; gap: 6px;">
+                  <span class="lab-text-strong lab-text-sm">${escapeHtml(t.name)}</span>
+                  ${activeTheme === t.id ? `<span class="lab-badge lab-badge--sage">当前</span>` : `<span class="lab-badge lab-badge--neutral">${t.scheme === 'dark' ? '深色' : '浅色'}</span>`}
+                </div>
+                <div class="lab-text-xs lab-text-muted" style="text-align: left;">${escapeHtml(t.subtitle)}</div>
+              </button>
+            `
+          ).join('')}
+        </div>
+      `,
+      footerHtml: `
+        <button type="button" class="lab-btn lab-btn--secondary" data-action="toggle-theme">明暗快速切换</button>
+        <button type="button" class="lab-btn lab-btn--primary" data-action="close-modal">完成</button>
+      `
+    });
+  }
   if (state.modal.type === 'confirm-clear-all') {
     return renderModalShell({
       title: '确认清空全部本地数据',
@@ -147,7 +189,8 @@ function renderToastsHtml(state) {
 }
 
 function renderAppShellInner(state) {
-  const theme = state.theme === 'dark' ? 'dark' : 'light';
+  const themeMeta = getThemeMeta(state.theme);
+  const theme = themeMeta.id;
   if (!state.ready) {
     return `
       <div class="lab-main" style="text-align: center; padding-top: 80px;">
@@ -226,11 +269,11 @@ function renderAppShellInner(state) {
             <button
               type="button"
               class="lab-icon-btn"
-              data-action="toggle-theme"
-              title="${theme === 'dark' ? '切换浅色静谧模式' : '切换深色护眼模式'}"
-              aria-label="${theme === 'dark' ? '切换浅色模式' : '切换深色模式'}"
+              data-action="open-theme-modal"
+              title="切换配色主题（当前：${escapeHtml(themeMeta.name)}）"
+              aria-label="切换配色主题"
             >
-              ${iconHtml(theme === 'dark' ? 'sun' : 'moon', 'w-4 h-4')}
+              ${iconHtml('palette', 'w-4 h-4')}
             </button>
             <button
               type="button"
@@ -251,7 +294,7 @@ function renderAppShellInner(state) {
                 <span class="lab-brand-mark lab-brand-mark--mobile">${iconHtml('flask', 'w-5 h-5')}</span>
                 <div>
                   <h1 class="lab-brand-title">${escapeHtml(currentTabMeta.label)}</h1>
-                  <div class="lab-brand-sub">湿实验科学助手 · 动物 / 冻存 / 孔板 / 跑胶 / 测序</div>
+                  <div class="lab-brand-sub">湿实验科学助手 · 动物 / 冻存 / 跑胶 / qPCR / 测序</div>
                 </div>
               </div>
 
@@ -290,11 +333,11 @@ function renderAppShellInner(state) {
                 <button
                   type="button"
                   class="lab-icon-btn"
-                  data-action="toggle-theme"
-                  title="${theme === 'dark' ? '切换浅色静谧模式' : '切换深色护眼模式'}"
+                  data-action="open-theme-modal"
+                  title="切换配色主题（当前：${escapeHtml(themeMeta.name)}）"
                   aria-label="切换主题"
                 >
-                  ${iconHtml(theme === 'dark' ? 'sun' : 'moon', 'w-4 h-4')}
+                  ${iconHtml('palette', 'w-4 h-4')}
                 </button>
                 <button
                   type="button"
@@ -342,9 +385,9 @@ export function mountLabApp(rootEl) {
   let wbRoiDragState = null;
   let wbRoiRafId = null;
 
-  const initialTheme = store.state.theme === 'dark' ? 'dark' : 'light';
+  const initialMeta = getThemeMeta(store.state.theme);
   rootEl.innerHTML = `
-    <div class="lab-app" data-theme="${initialTheme}">
+    <div class="lab-app" data-theme="${initialMeta.id}" data-scheme="${initialMeta.scheme}">
       <div id="lab-shell-root"></div>
       <div id="lab-modal-root"></div>
       <div id="lab-cmd-root"></div>
@@ -420,12 +463,14 @@ export function mountLabApp(rootEl) {
   };
 
   const renderShell = () => {
-    const theme = store.state.theme === 'dark' ? 'dark' : 'light';
+    const themeMeta = getThemeMeta(store.state.theme);
     if (typeof document !== 'undefined' && document.documentElement) {
-      document.documentElement.dataset.theme = theme;
+      document.documentElement.dataset.theme = themeMeta.id;
+      document.documentElement.dataset.scheme = themeMeta.scheme;
     }
     if (appEl) {
-      appEl.dataset.theme = theme;
+      appEl.dataset.theme = themeMeta.id;
+      appEl.dataset.scheme = themeMeta.scheme;
     }
 
     const activeEl = document.activeElement;
@@ -566,20 +611,35 @@ export function mountLabApp(rootEl) {
     if (cellBtn) {
       const gridId = cellBtn.dataset.gridId;
       const coord = cellBtn.dataset.coord;
-      if (gridId === 'bench-plate-grid') {
-        await store.toggleWellChecked(store.state.selectedPlateId, coord);
+      const resolveActivePlate = () => {
+        const allPlates = store.state.assays.filter((a) => a.type === 'plate_96');
+        if (store.state.molecularSubTab === 'qpcr') {
+          const qpcrPlates = allPlates.filter((p) => p.assaySubtype === 'qPCR');
+          return qpcrPlates.find((p) => p.assayId === store.state.selectedQpcrPlateId) || qpcrPlates[0] || null;
+        }
+        const generalPlates = allPlates.filter((p) => p.assaySubtype !== 'qPCR');
+        const list = store.state.plateListFilter === 'all' ? allPlates : generalPlates;
+        return list.find((p) => p.assayId === store.state.selectedPlateId) || list[0] || null;
+      };
+      if (gridId === 'bench-plate-grid' || gridId === 'bench-grid') {
+        const activePlate = resolveActivePlate();
+        if (activePlate) await store.toggleWellChecked(activePlate.assayId, coord);
         return;
       }
       if (gridId === 'plate-grid') {
-        const plate = store.state.assays.find((a) => a.assayId === store.state.selectedPlateId);
+        const plate = resolveActivePlate();
         if (!plate) return;
         if (store.state.platePaintGroupId) {
           const grp = plate.groups.find((g) => g.groupId === store.state.platePaintGroupId);
           const existing = plate.wells[coord];
-          await store.paintOrUpdateWell(plate.assayId, coord, {
+          const patch = {
             groupId: store.state.platePaintGroupId,
             label: existing?.label || `${grp?.name || 'Group'}-${coord}`
-          });
+          };
+          if (plate.assaySubtype === 'qPCR') {
+            patch.gene = existing?.gene || grp?.name || '';
+          }
+          await store.paintOrUpdateWell(plate.assayId, coord, patch);
           store.setState({ selectedWellCoord: coord });
         } else {
           store.setState({ selectedWellCoord: coord });

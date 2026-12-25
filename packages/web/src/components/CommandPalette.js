@@ -79,13 +79,40 @@ export function buildSearchItems(state) {
       keywords: 'schedule 日程 排期 计划 新建'
     },
     {
+      id: 'act-open-theme-picker',
+      category: 'actions',
+      kind: 'action',
+      icon: 'palette',
+      title: '切换配色主题（7 套科研配色）',
+      subtitle: '同济蓝白 / 午夜同济深蓝 / 鼠尾草 / 护眼暗绿 / 石墨 / 科研紫 / 暖杏',
+      keywords: 'theme palette 主题 配色 同济蓝 深色 浅色 护眼 紫 暖杏 黑白'
+    },
+    {
       id: 'act-toggle-theme',
       category: 'actions',
       kind: 'action',
-      icon: state.theme === 'dark' ? 'sun' : 'moon',
-      title: state.theme === 'dark' ? '切换至浅色静谧模式' : '切换至深色护眼模式',
-      subtitle: '即时切换工作台配色主题',
-      keywords: 'theme dark light 主题 深色 浅色 护眼'
+      icon: state.theme === 'dark' || state.theme === 'tongji-dark' ? 'sun' : 'moon',
+      title: '明暗主题快速切换',
+      subtitle: '在当前浅色 / 深色配色之间一键切换',
+      keywords: 'theme dark light 主题 深色 浅色 护眼 明暗'
+    },
+    {
+      id: 'act-theme-tongji-light',
+      category: 'actions',
+      kind: 'action',
+      icon: 'palette',
+      title: '主题：同济蓝白',
+      subtitle: '纯白卡片 + 浅冰蓝底 + 同济蓝主色',
+      keywords: 'tongji blue light 同济 同济蓝 蓝白 浅色'
+    },
+    {
+      id: 'act-theme-tongji-dark',
+      category: 'actions',
+      kind: 'action',
+      icon: 'moon',
+      title: '主题：午夜同济深蓝',
+      subtitle: '深海蓝黑 + 亮冰蓝高亮（暗室护眼）',
+      keywords: 'tongji dark blue 同济 深蓝 暗色 护眼'
     }
   );
 

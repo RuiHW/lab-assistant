@@ -123,7 +123,7 @@ export function scaleRecipe(recipe, targetVolumeMl) {
 
 /**
  * Determine cage check urgency relative to todayIso (YYYY-MM-DD).
- * Returns { state: 'overdue'|'today'|'upcoming'|'ok', daysDiff, label }.
+ * Returns { state: 'overdue'|'today'|'checked_today'|'upcoming'|'ok', daysDiff, label }.
  */
 export function getCageCheckStatus(cage, todayIso = toLocalDateString(new Date())) {
   if (!cage || !cage.nextCheckAt) {
@@ -146,11 +146,18 @@ export function getCageCheckStatus(cage, todayIso = toLocalDateString(new Date()
       label: '今天需检查'
     };
   }
-  if (daysDiff <= 2) {
+  if (String(cage.lastCheckedAt || '').slice(0, 10) === todayIso) {
+    return {
+      state: 'checked_today',
+      daysDiff,
+      label: '今日已完成'
+    };
+  }
+  if (daysDiff <= 1) {
     return {
       state: 'upcoming',
       daysDiff,
-      label: `${daysDiff} 天后检查`
+      label: '明天需检查'
     };
   }
   return {

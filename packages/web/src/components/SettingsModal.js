@@ -1,10 +1,15 @@
 import { DEFAULT_NOTIFICATION_PREFS } from '../platform/notifications.js';
 import { deriveAndroidRedirectUri, hasPendingPkceSession } from '../platform/oauth-pkce.js';
 import { escapeHtml, formatIsoShort } from '../utils/dom.js';
+import { THEME_CATALOG, normalizeThemeId } from '../utils/themes.js';
+import { VISION_PROVIDER_PRESETS, isVisionConfigured, loadVisionConfig } from '../utils/vision-ai.js';
 import { renderModalShell } from './Modal.js';
 
 export function renderSettingsModal(state) {
   const { backendInfo, driveStatus, runtime } = state;
+  const activeTheme = normalizeThemeId(state.theme);
+  const visionCfg = loadVisionConfig();
+  const visionReady = isVisionConfigured(visionCfg);
   const ds = driveStatus || {
     configured: false,
     authorized: false,
@@ -103,6 +108,75 @@ export function renderSettingsModal(state) {
 
   const bodyHtml = `
     <div class="lab-stack-md">
+      <section class="lab-inset-box">
+        <div class="lab-row-between lab-wrap">
+          <div>
+            <div class="lab-label-sm">界面配色主题（共 ${THEME_CATALOG.length} 套）</div>
+            <div class="lab-text-xs lab-text-muted">默认「同济蓝白」，切换后即时生效并自动记住，同步驱动所有图表深浅色。</div>
+          </div>
+          <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="toggle-theme">明暗快切</button>
+        </div>
+        <div class="lab-theme-pill-row">
+          ${THEME_CATALOG.map(
+            (t) => `
+              <button
+                type="button"
+                class="lab-theme-pill ${activeTheme === t.id ? 'is-active' : ''}"
+                data-action="select-theme"
+                data-theme-id="${escapeHtml(t.id)}"
+              >
+                <span class="lab-theme-dot" style="background: ${t.swatches[2]};"></span>
+                <span>${escapeHtml(t.name)}</span>
+              </button>
+            `
+          ).join('')}
+        </div>
+      </section>
+
+      <section class="lab-inset-box">
+        <div class="lab-row-between lab-wrap">
+          <div>
+            <div class="lab-label-sm">冻存盒拍照 AI 识别配置（BYOK · 仅存本机）</div>
+            <div class="lab-text-xs lab-text-muted">支持 Gemini / 通义千问 VL / OpenAI 兼容接口；API Key 仅保存于本机 localStorage，绝不上传云盘或导出到 JSON 备份。</div>
+          </div>
+          <span class="lab-badge ${visionReady ? 'lab-badge--sage' : 'lab-badge--neutral'}">${visionReady ? '已配置' : '未配置（离线快录可用）'}</span>
+        </div>
+        <form class="lab-stack-xs" style="margin-top: 10px;" data-form="save-vision-ai-config">
+          <div class="lab-grid-2">
+            <label class="lab-field">
+              <span class="lab-text-xs lab-text-muted">模型服务商</span>
+              <select name="provider" class="lab-input lab-input--sm" data-action="vision-provider-preset">
+                ${VISION_PROVIDER_PRESETS.map(
+                  (p) => `<option value="${escapeHtml(p.id)}" ${visionCfg.provider === p.id ? 'selected' : ''}>${escapeHtml(p.label)}</option>`
+                ).join('')}
+              </select>
+            </label>
+            <label class="lab-field">
+              <span class="lab-text-xs lab-text-muted">模型名称</span>
+              <input type="text" name="model" class="lab-input lab-input--sm lab-mono" value="${escapeHtml(visionCfg.model)}" placeholder="gemini-2.5-flash" />
+            </label>
+          </div>
+          <div class="lab-grid-2">
+            <label class="lab-field">
+              <span class="lab-text-xs lab-text-muted">接口 Base URL</span>
+              <input type="text" name="baseUrl" class="lab-input lab-input--sm lab-mono" value="${escapeHtml(visionCfg.baseUrl)}" />
+            </label>
+            <label class="lab-field">
+              <span class="lab-text-xs lab-text-muted">API Key（仅存本机）</span>
+              <input type="password" name="apiKey" class="lab-input lab-input--sm lab-mono" value="${escapeHtml(visionCfg.apiKey)}" placeholder="填入您的视觉模型 Key" autocomplete="off" />
+            </label>
+          </div>
+          <div class="lab-btn-row lab-wrap" style="margin-top: 4px;">
+            <button type="submit" class="lab-btn lab-btn--primary lab-btn--sm">保存视觉 AI 配置</button>
+            ${
+              visionReady
+                ? `<button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="clear-vision-ai-config">清除本机 Key</button>`
+                : ''
+            }
+          </div>
+        </form>
+      </section>
+
       <section class="lab-inset-box">
         <div class="lab-row-between lab-wrap">
           <div>

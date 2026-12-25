@@ -10,6 +10,7 @@ import {
   renderWbQuantChartSvg
 } from '../../../gelnote-core/src/index.js';
 import { escapeHtml } from '../utils/dom.js';
+import { isDarkTheme } from '../utils/themes.js';
 import { rasterizeSvgToPngBlob, toSafeFilename, triggerBlobDownload } from '../utils/export.js';
 import { iconHtml } from './Icons.js';
 
@@ -185,13 +186,13 @@ export function paintWbRoiCanvas(rootEl, state, storageAdapter, onHydrated, acti
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
-  ctx.fillStyle = state.theme === 'dark' ? '#171C19' : '#F4F4F0';
+  ctx.fillStyle = isDarkTheme(state.theme) ? '#171C19' : '#F4F4F0';
   ctx.fillRect(0, 0, w, h);
 
   if (eclEntry?.img && eclEntry.img.complete) {
     ctx.drawImage(eclEntry.img, 0, 0, w, h);
   } else {
-    ctx.fillStyle = state.theme === 'dark' ? '#94A39B' : '#6C7570';
+    ctx.fillStyle = isDarkTheme(state.theme) ? '#94A39B' : '#6C7570';
     ctx.font = '500 13px "PingFang SC","Noto Sans SC",sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -312,7 +313,7 @@ function renderWbEmptyState() {
 }
 
 function renderWbPlannerView(state, wb) {
-  const isDark = state.theme === 'dark';
+  const isDark = isDarkTheme(state.theme);
   const preset = WB_GEL_PRESETS.find((p) => p.id === wb.gelType) || WB_GEL_PRESETS[0];
   const targets = Array.isArray(wb.targets) ? wb.targets : [];
   const cutLines = (Array.isArray(wb.cutLinesKda) ? wb.cutLinesKda : []).slice().sort((a, b) => b - a);
@@ -870,7 +871,7 @@ function renderWbDensitometryView(state, wb) {
               : ''
           }
           <div class="lab-wb-chart-wrap">
-            ${renderWbQuantChartSvg(summary, { targetStripId: activeChartId, dark: state.theme === 'dark' })}
+            ${renderWbQuantChartSvg(summary, { targetStripId: activeChartId, dark: isDarkTheme(state.theme) })}
           </div>
         </section>
       </div>

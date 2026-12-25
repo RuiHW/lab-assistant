@@ -12,6 +12,14 @@ import {
 import { prepareWebDist } from '../../../scripts/prepare-web-dist.mjs';
 import { LabStore } from '../src/state/store.js';
 import {
+  DEFAULT_THEME_ID,
+  THEME_CATALOG,
+  getToggledThemeId,
+  isDarkTheme,
+  normalizeThemeId
+} from '../src/utils/themes.js';
+import { parseVisionCryoJson } from '../src/utils/vision-ai.js';
+import {
   buildTodayWidgetSnapshot,
   syncAndroidTodayWidget
 } from '../src/platform/android-widget.js';
@@ -316,7 +324,7 @@ test('prepareWebDist & configureAndroidProject bundle dist/web and patch Android
       assert.equal(bundleJs.includes(forbidden), false, `Bundle must not include forbidden string: ${forbidden}`);
     }
 
-    assert.equal(computeAndroidVersionCode('1.1.0'), 10100);
+    assert.equal(computeAndroidVersionCode('1.2.0'), 10200);
     assert.equal(computeAndroidVersionCode('1.2.3'), 10203);
 
     const mobileDir = path.join(tmpDir, 'mobile');
@@ -347,13 +355,13 @@ test('prepareWebDist & configureAndroidProject bundle dist/web and patch Android
     await configureAndroidProject(mobileDir, {
       reversedClientId: 'com.googleusercontent.apps.999-test',
       repoRoot,
-      versionName: '1.1.0'
+      versionName: '1.2.0'
     });
     // Run twice to ensure idempotency
     await configureAndroidProject(mobileDir, {
       reversedClientId: 'com.googleusercontent.apps.999-test',
       repoRoot,
-      versionName: '1.1.0'
+      versionName: '1.2.0'
     });
 
     const patchedManifest = await fs.readFile(path.join(manifestDir, 'AndroidManifest.xml'), 'utf8');
@@ -374,8 +382,8 @@ test('prepareWebDist & configureAndroidProject bundle dist/web and patch Android
 
     const patchedGradle = await fs.readFile(path.join(mobileDir, 'android/app/build.gradle'), 'utf8');
     assert.match(patchedGradle, /ANDROID_KEYSTORE_PATH/);
-    assert.match(patchedGradle, /versionCode 10100/);
-    assert.match(patchedGradle, /versionName "1\.1\.0"/);
+    assert.match(patchedGradle, /versionCode 10200/);
+    assert.match(patchedGradle, /versionName "1\.2\.0"/);
 
     const directGradle = patchAppBuildGradle(
       'android { defaultConfig { versionCode 2\n versionName "0.2" } buildTypes { release { minifyEnabled false } } }',
@@ -733,4 +741,69 @@ test('LabStore emits scoped channels for toast, modal, cmd, and general state up
 
   assert.deepEqual(seen, ['toast', 'modal', 'cmd', 'all']);
 });
+
+test('buildTodayWidgetSnapshot skips cages already checked today with future nextCheckAt', () => {
+  const now = new Date(2026, 11, 25, 9, 0, 0);
+  const cohorts = [
+    {
+      cohortId: 'c1',
+      name: 'Cohort A',
+      cages: [
+        { cageId: 'C-DONE', nextCheckAt: '2026-12-26', lastCheckedAt: '2026-12-25', checkPurpose: '已巡检' },
+        { cageId: 'C-TMR', nextCheckAt: '2026-12-26', lastCheckedAt: '2026-12-24', checkPurpose: '明天巡检' },
+        { cageId: 'C-DUE', nextCheckAt: '2026-12-25', lastCheckedAt: '2026-12-25', checkPurpose: '改回今天' }
+      ]
+    }
+  ];
+  const snap = buildTodayWidgetSnapshot({ schedules: [], cohorts, breedings: [], now });
+  const ids = snap.cages.map((c) => c.cageId);
+  assert.equal(ids.includes('C-DONE'), false);
+  assert.equal(ids.includes('C-TMR'), true);
+  assert.equal(ids.includes('C-DUE'), true);
+});
+
+test('themes catalog provides 7 themes defaulting to tongji-light with dark scheme toggle', () => {
+  assert.equal(THEME_CATALOG.length, 7);
+  assert.equal(DEFAULT_THEME_ID, 'tongji-light');
+  assert.equal(normalizeThemeId('unknown'), 'tongji-light');
+  assert.equal(normalizeThemeId('tongji-dark'), 'tongji-dark');
+  assert.equal(isDarkTheme('tongji-light'), false);
+  assert.equal(isDarkTheme('tongji-dark'), true);
+  assert.equal(isDarkTheme('dark'), true);
+  assert.equal(isDarkTheme('academic-violet'), false);
+  assert.equal(isDarkTheme('warm-sepia'), false);
+  assert.equal(getToggledThemeId('tongji-light'), 'tongji-dark');
+  assert.equal(getToggledThemeId('tongji-dark'), 'tongji-light');
+  assert.equal(getToggledThemeId('light'), 'dark');
+});
+
+test('parseVisionCryoJson parses fenced JSON, filters invalid coords, and preserves confidence', () => {
+  const raw = '```json\n' + JSON.stringify({
+    boxName: 'Liver-Box-1',
+    storageZone: '-80℃',
+    freezerName: 'F1',
+    shelfRack: 'R2',
+    rows: 9,
+    cols: 9,
+    slots: [
+      { coord: 'A1', label: 'M-01 Liver', animalId: 'M-01', tissueType: '肝脏', confidence: 0.92 },
+      { coord: 'b2', label: 'M-02?', tissueType: '血清', confidence: 0.52 },
+      { coord: 'Z99', label: 'Invalid', tissueType: 'RNA' },
+      { coord: 'C1', label: '', tissueType: '', animalId: '' }
+    ]
+  }) + '\n```';
+  const parsed = parseVisionCryoJson(raw);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.boxName, 'Liver-Box-1');
+  assert.equal(parsed.storageZone, '-80℃');
+  assert.equal(parsed.count, 2);
+  assert.equal(parsed.slots.A1.confidence, 0.92);
+  assert.equal(parsed.slots.B2.confidence, 0.52);
+  assert.equal(parsed.slots.Z99, undefined);
+  assert.equal(parsed.slots.C1, undefined);
+
+  const bad = parseVisionCryoJson('not json at all');
+  assert.equal(bad.ok, false);
+});
+
 

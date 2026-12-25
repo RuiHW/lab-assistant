@@ -11,6 +11,7 @@ import { renderLabGrid } from '../components/LabGrid.js';
 import { renderModalShell } from '../components/Modal.js';
 import { renderDilutionCalculator } from '../components/DilutionCalculator.js';
 import { renderSpatialBiobank } from '../components/SpatialBiobank.js';
+import { renderCryoPhotoModal } from '../components/CryoPhotoImport.js';
 import { renderReagentInventory, renderReagentModal } from '../components/ReagentInventory.js';
 
 function renderCryoBoxView(state) {
@@ -63,6 +64,14 @@ function renderCryoBoxView(state) {
     <div class="lab-stack-lg">
       <section class="lab-toolbar">
         <div class="lab-row-inline lab-wrap">
+          <button
+            type="button"
+            class="lab-btn lab-btn--secondary lab-btn--sm"
+            data-action="set-biobank-view"
+            data-mode="spatial"
+          >
+            ${iconHtml('arrowLeft', 'w-3 h-3')} 返回空间总览
+          </button>
           <select class="lab-select" data-action="select-box" aria-label="选择冻存盒">
             ${state.biobank
               .map(
@@ -78,13 +87,22 @@ function renderCryoBoxView(state) {
         <div class="lab-btn-row lab-wrap">
           <button
             type="button"
+            class="lab-btn lab-btn--secondary lab-btn--sm"
+            data-action="open-cryo-photo-modal"
+            data-mode="append"
+            data-box-id="${escapeHtml(box.boxId)}"
+          >
+            ${iconHtml('camera', 'w-3 h-3')} 拍照补充导入
+          </button>
+          <button
+            type="button"
             class="lab-btn ${state.boxMultiSelectMode ? 'lab-btn--primary' : 'lab-btn--secondary'} lab-btn--glove"
             data-action="toggle-box-multiselect"
           >
             ${state.boxMultiSelectMode ? '退出多选批量' : '多选批量操作'}
           </button>
           <button type="button" class="lab-btn lab-btn--primary lab-btn--glove" data-action="open-new-box-modal">
-            ${iconHtml('plus', 'w-4 h-4')} 新建冻存盒（支持自定义）
+            ${iconHtml('plus', 'w-4 h-4')} 新建冻存盒
           </button>
           <button
             type="button"
@@ -632,31 +650,7 @@ export function renderBiobankTab(state) {
 
       ${
         state.biobankSubTab === 'cryobox'
-          ? `<div class="lab-stack-md">
-              <div class="lab-gel-category-bar">
-                <div class="lab-pill-group lab-pill-group--segmented" role="tablist" aria-label="冻存库视图">
-                  <button
-                    type="button"
-                    class="lab-pill ${biobankViewMode === 'spatial' ? 'is-active' : ''}"
-                    data-action="set-biobank-view"
-                    data-mode="spatial"
-                  >
-                    ${iconHtml('thermometer', 'w-3 h-3')}
-                    <span>空间总览</span>
-                  </button>
-                  <button
-                    type="button"
-                    class="lab-pill ${biobankViewMode === 'grid' ? 'is-active' : ''}"
-                    data-action="set-biobank-view"
-                    data-mode="grid"
-                  >
-                    ${iconHtml('biobank', 'w-3 h-3')}
-                    <span>盒网格详情</span>
-                  </button>
-                </div>
-              </div>
-              ${cryoboxContent}
-            </div>`
+          ? cryoboxContent
           : state.biobankSubTab === 'reagents'
             ? renderReagentInventory(state)
             : state.biobankSubTab === 'dilution'
@@ -672,6 +666,9 @@ export function renderBiobankTab(state) {
 export function renderBiobankModal(state) {
   const modal = state.modal;
   if (!modal) return '';
+
+  const cryoPhotoModal = renderCryoPhotoModal(state);
+  if (cryoPhotoModal) return cryoPhotoModal;
 
   const reagentModal = renderReagentModal(state);
   if (reagentModal) return reagentModal;

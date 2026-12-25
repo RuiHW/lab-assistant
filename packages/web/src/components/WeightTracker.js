@@ -5,6 +5,7 @@ import {
   toLocalDateString
 } from '../../../shared/src/index.js';
 import { escapeHtml } from '../utils/dom.js';
+import { isDarkTheme } from '../utils/themes.js';
 import { rasterizeSvgToPngBlob, toSafeFilename, triggerBlobDownload } from '../utils/export.js';
 import { renderModalShell } from './Modal.js';
 
@@ -44,7 +45,7 @@ export function renderWeightTracker(state) {
 
   const cohort = cohorts.find((c) => c.cohortId === state.weightCohortId) || cohorts[0];
   const groupBy = state.weightGroupBy === 'genotype' ? 'genotype' : 'group';
-  const dark = state.theme === 'dark';
+  const dark = isDarkTheme(state.theme);
   const series = computeWeightSeries(cohort, { groupBy, dark });
 
   return `

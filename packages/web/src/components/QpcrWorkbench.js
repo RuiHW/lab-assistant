@@ -5,6 +5,7 @@ import {
   renderQpcrChartSvg
 } from '../../../shared/src/index.js';
 import { escapeHtml } from '../utils/dom.js';
+import { isDarkTheme } from '../utils/themes.js';
 import { rasterizeSvgToPngBlob, toSafeFilename, triggerBlobDownload } from '../utils/export.js';
 import { iconHtml } from './Icons.js';
 
@@ -79,7 +80,7 @@ function renderColumnSelect(assayId, field, label, headers, selectedIdx) {
 }
 
 export function renderQpcrWorkbench(state, plate) {
-  const dark = state.theme === 'dark';
+  const dark = isDarkTheme(state.theme);
   const draft = getQpcrImportDraft(plate.assayId);
   const parsedPreview = draft.rawText ? parseQpcrTableText(draft.rawText, { columnMap: draft.columnMap }) : null;
   const result = computeQpcrDdct(plate);
