@@ -1,5 +1,6 @@
 import { DEFAULT_NOTIFICATION_PREFS } from '../platform/notifications.js';
 import { deriveAndroidRedirectUri, hasPendingPkceSession } from '../platform/oauth-pkce.js';
+import { getDefaultGoogleClientId, hasCustomGoogleClientId } from '../storage/google-drive.js';
 import { escapeHtml, formatIsoShort } from '../utils/dom.js';
 import { THEME_CATALOG, normalizeThemeId } from '../utils/themes.js';
 import { VISION_PROVIDER_PRESETS, isVisionConfigured, loadVisionConfig } from '../utils/vision-ai.js';
@@ -10,6 +11,14 @@ export function renderSettingsModal(state) {
   const activeTheme = normalizeThemeId(state.theme);
   const visionCfg = loadVisionConfig();
   const visionReady = isVisionConfigured(visionCfg);
+  const builtInClientId = getDefaultGoogleClientId();
+  const usingBuiltInClientId = Boolean(builtInClientId) && !hasCustomGoogleClientId();
+  const privacyHref =
+    typeof window !== 'undefined' &&
+    (window.location?.protocol === 'http:' || window.location?.protocol === 'https:') &&
+    !runtime?.isNative
+      ? './privacy.html'
+      : 'https://ruihw.github.io/lab-assistant/privacy.html';
   const ds = driveStatus || {
     configured: false,
     authorized: false,
@@ -32,9 +41,11 @@ export function renderSettingsModal(state) {
     ? ds.syncing
       ? '正在同步…'
       : '已连接 · 5s 自动防抖同步'
-    : ds.configured
-      ? '已配置 Client ID · 待授权'
-      : '未配置 Client ID · 纯本地离线';
+    : usingBuiltInClientId
+      ? '内置凭据已就绪 · 点击即登'
+      : ds.configured
+        ? '已配置 Client ID · 待授权'
+        : '未配置 Client ID · 纯本地离线';
 
   const oauthModeLabel =
     rt.platform === 'tauri'
@@ -232,36 +243,51 @@ export function renderSettingsModal(state) {
           <span class="lab-badge ${driveBadgeClass}">${escapeHtml(driveBadgeLabel)}</span>
         </div>
 
-        <form class="lab-stack-xs" style="margin-top: 10px;" data-form="save-google-client-id">
-          <div class="lab-row-inline lab-wrap">
-            <input
-              type="text"
-              name="clientId"
-              class="lab-input"
-              style="flex: 2; min-width: 220px;"
-              value="${escapeHtml(state.googleClientId || '')}"
-              placeholder="Google OAuth Client ID (如 xxx.apps.googleusercontent.com)"
-            />
-            <input
-              type="password"
-              name="clientSecret"
-              class="lab-input"
-              style="flex: 1; min-width: 170px;"
-              value="${escapeHtml(state.googleClientSecret || '')}"
-              placeholder="可选：桌面端 Client Secret (用回环可免 Scheme)"
-            />
-            <button type="submit" class="lab-btn lab-btn--secondary">保存 OAuth 凭据</button>
-          </div>
-        </form>
-
-        <div class="lab-btn-row" style="margin-top: 10px;">
-          ${
-            !ds.authorized
-              ? `<button type="button" class="lab-btn lab-btn--primary" data-action="drive-connect" ${!ds.configured ? 'title="请先填写并保存 Client ID"' : ''}>连接并授权 Google Drive</button>`
-              : `<button type="button" class="lab-btn lab-btn--primary" data-action="drive-sync-now" ${ds.syncing ? 'disabled' : ''}>立即全量双向同步${ds.pendingCount ? ` (${ds.pendingCount} 待推)` : ''}</button>
-                 <button type="button" class="lab-btn lab-btn--secondary" data-action="drive-disconnect">断开授权</button>`
+        ${(() => {
+          const credFormHtml = `
+            <form class="lab-stack-xs" style="margin-top: 10px;" data-form="save-google-client-id">
+              <div class="lab-row-inline lab-wrap">
+                <input
+                  type="text"
+                  name="clientId"
+                  class="lab-input"
+                  style="flex: 2; min-width: 220px;"
+                  value="${escapeHtml(state.googleClientId || '')}"
+                  placeholder="Google OAuth Client ID (如 xxx.apps.googleusercontent.com)"
+                />
+                <input
+                  type="password"
+                  name="clientSecret"
+                  class="lab-input"
+                  style="flex: 1; min-width: 170px;"
+                  value="${escapeHtml(state.googleClientSecret || '')}"
+                  placeholder="可选：桌面端 Client Secret (用回环可免 Scheme)"
+                />
+                <button type="submit" class="lab-btn lab-btn--secondary">保存 OAuth 凭据</button>
+              </div>
+            </form>
+          `;
+          const connectBtnsHtml = `
+            <div class="lab-btn-row" style="margin-top: 10px;">
+              ${
+                !ds.authorized
+                  ? `<button type="button" class="lab-btn lab-btn--primary" data-action="drive-connect" ${!ds.configured ? 'title="请先填写并保存 Client ID"' : ''}>连接并授权 Google Drive</button>`
+                  : `<button type="button" class="lab-btn lab-btn--primary" data-action="drive-sync-now" ${ds.syncing ? 'disabled' : ''}>立即全量双向同步${ds.pendingCount ? ` (${ds.pendingCount} 待推)` : ''}</button>
+                     <button type="button" class="lab-btn lab-btn--secondary" data-action="drive-disconnect">断开授权</button>`
+              }
+            </div>
+          `;
+          if (usingBuiltInClientId) {
+            return `
+              ${connectBtnsHtml}
+              <details style="margin-top: 8px;">
+                <summary class="lab-text-xs lab-text-sage" style="cursor: pointer; font-weight: 600;">高级：自定义 / 覆盖内置 OAuth Client ID（当前已自动内置，免填写）</summary>
+                ${credFormHtml}
+              </details>
+            `;
           }
-        </div>
+          return `${credFormHtml}${connectBtnsHtml}`;
+        })()}
 
         ${
           rt.platform === 'capacitor'
@@ -341,6 +367,9 @@ export function renderSettingsModal(state) {
             <li><strong>原图与测序安全边界</strong>：胶图原始照片默认仅存本地存储；CRISPR 原始 <code>.bam</code>/<code>.fastq</code>/<code>.seq</code> 文件绝不上传云盘。</li>
           </ol>
         </details>
+        <div class="lab-text-xs lab-text-muted" style="margin-top: 8px;">
+          数据与最小权限说明：<a href="${escapeHtml(privacyHref)}" target="_blank" rel="noopener noreferrer" style="color: var(--lab-sage); text-decoration: none;">隐私政策 / Privacy Policy</a>
+        </div>
       </section>
 
       ${

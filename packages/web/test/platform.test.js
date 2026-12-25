@@ -48,7 +48,12 @@ import {
 } from '../src/platform/runtime.js';
 import { createPlatformStorageAdapter } from '../src/platform/storage-factory.js';
 import { TauriFsStorageAdapter } from '../src/platform/tauri-storage.js';
-import { GoogleDriveAdapter } from '../src/storage/google-drive.js';
+import {
+  GoogleDriveAdapter,
+  deriveGoogleClientIdFromReversed,
+  hasCustomGoogleClientId,
+  resolveGoogleClientId
+} from '../src/storage/google-drive.js';
 
 test('detectRuntime accurately distinguishes Tauri, Capacitor, and Web/PWA + base64 roundtrip', () => {
   assert.equal(detectRuntime(null).platform, 'web');
@@ -806,4 +811,79 @@ test('parseVisionCryoJson parses fenced JSON, filters invalid coords, and preser
   assert.equal(bad.ok, false);
 });
 
+test('deriveGoogleClientIdFromReversed and resolveGoogleClientId honor custom override with default fallback', async () => {
+  assert.equal(
+    deriveGoogleClientIdFromReversed('com.googleusercontent.apps.123456-abc'),
+    '123456-abc.apps.googleusercontent.com'
+  );
+  assert.equal(
+    deriveGoogleClientIdFromReversed('com.googleusercontent.apps.123456-abc:/oauth2redirect'),
+    '123456-abc.apps.googleusercontent.com'
+  );
+  assert.equal(
+    deriveGoogleClientIdFromReversed('789-xyz.apps.googleusercontent.com'),
+    '789-xyz.apps.googleusercontent.com'
+  );
+  assert.equal(deriveGoogleClientIdFromReversed(''), '');
+  assert.equal(deriveGoogleClientIdFromReversed('com.labassistant.app'), '');
 
+  const prevCfg = globalThis.__LAB_CONFIG__;
+  const prevWin = globalThis.window;
+  try {
+    await withMockLocalStorage(async () => {
+      globalThis.window = { localStorage: globalThis.localStorage };
+      globalThis.__LAB_CONFIG__ = { googleClientId: 'builtin-default.apps.googleusercontent.com' };
+
+      assert.equal(hasCustomGoogleClientId(), false);
+      assert.equal(resolveGoogleClientId(), 'builtin-default.apps.googleusercontent.com');
+
+      const adapter = new GoogleDriveAdapter({ runtime: { platform: 'capacitor' } });
+      assert.equal(adapter.clientId, 'builtin-default.apps.googleusercontent.com');
+
+      adapter.setClientId('custom-override.apps.googleusercontent.com');
+      assert.equal(hasCustomGoogleClientId(), true);
+      assert.equal(adapter.clientId, 'custom-override.apps.googleusercontent.com');
+      assert.equal(resolveGoogleClientId(), 'custom-override.apps.googleusercontent.com');
+
+      adapter.setClientId('');
+      assert.equal(hasCustomGoogleClientId(), false);
+      assert.equal(adapter.clientId, 'builtin-default.apps.googleusercontent.com');
+    });
+  } finally {
+    if (prevCfg === undefined) delete globalThis.__LAB_CONFIG__;
+    else globalThis.__LAB_CONFIG__ = prevCfg;
+    if (prevWin === undefined) delete globalThis.window;
+    else globalThis.window = prevWin;
+  }
+});
+
+test('prepareWebDist emits privacy.html, .nojekyll, and injects window.__LAB_CONFIG__ only when configured', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lab-pages-config-test-'));
+  try {
+    const plainOut = path.join(tmpDir, 'plain');
+    const plainRes = await prepareWebDist(plainOut);
+    assert.equal(plainRes.hasBuiltInGoogleConfig, false);
+    const plainHtml = await fs.readFile(path.join(plainOut, 'index.html'), 'utf8');
+    assert.equal(plainHtml.includes('window.__LAB_CONFIG__'), false);
+    assert.match(plainHtml, /privacy\.html/);
+
+    const privacy = await fs.readFile(path.join(plainOut, 'privacy.html'), 'utf8');
+    assert.match(privacy, /Google API Services User Data Policy/);
+    assert.match(privacy, /drive\.file/);
+    await fs.stat(path.join(plainOut, '.nojekyll'));
+
+    const sw = await fs.readFile(path.join(plainOut, 'sw.js'), 'utf8');
+    assert.match(sw, /lab-assistant-dist-v8/);
+    assert.match(sw, /\.\/privacy\.html/);
+
+    const ciOut = path.join(tmpDir, 'ci');
+    const ciRes = await prepareWebDist(ciOut, {
+      reversedClientId: 'com.googleusercontent.apps.555-ci'
+    });
+    assert.equal(ciRes.hasBuiltInGoogleConfig, true);
+    const ciHtml = await fs.readFile(path.join(ciOut, 'index.html'), 'utf8');
+    assert.match(ciHtml, /window\.__LAB_CONFIG__=\{"googleClientId":"555-ci\.apps\.googleusercontent\.com"\};/);
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});

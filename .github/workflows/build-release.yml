@@ -54,7 +54,11 @@ jobs:
         with:
           workspaces: apps/desktop/src-tauri
       - run: npm run icons
-      - run: npm run build:web
+      - name: Build web bundle
+        env:
+          LAB_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_DESKTOP_CLIENT_ID || vars.GOOGLE_DESKTOP_CLIENT_ID || '' }}
+          LAB_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET || '' }}
+        run: npm run build:web
       - name: Install Tauri CLI & build installers
         working-directory: apps/desktop
         run: |
@@ -87,7 +91,11 @@ jobs:
           workspaces: apps/desktop/src-tauri
           key: macos-universal
       - run: npm run icons
-      - run: npm run build:web
+      - name: Build web bundle
+        env:
+          LAB_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_DESKTOP_CLIENT_ID || vars.GOOGLE_DESKTOP_CLIENT_ID || '' }}
+          LAB_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET || '' }}
+        run: npm run build:web
       - name: Install Tauri CLI & build Universal DMG
         working-directory: apps/desktop
         run: |
@@ -127,7 +135,10 @@ jobs:
             yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
           fi
       - run: npm run icons
-      - run: npm run build:web
+      - name: Build web bundle (with built-in Android OAuth Client ID if configured)
+        env:
+          LAB_GOOGLE_REVERSED_CLIENT_ID: ${{ github.event.inputs.google_android_reversed_client_id || secrets.GOOGLE_ANDROID_REVERSED_CLIENT_ID || vars.GOOGLE_ANDROID_REVERSED_CLIENT_ID || '' }}
+        run: npm run build:web
       - name: Init & configure Capacitor Android project
         working-directory: apps/mobile
         env:

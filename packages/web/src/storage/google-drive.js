@@ -42,22 +42,44 @@ export function getOrCreateDeviceId() {
   return created;
 }
 
-export function resolveGoogleClientId() {
+export function deriveGoogleClientIdFromReversed(reversedClientId) {
+  const clean = String(reversedClientId || '').trim();
+  const prefix = 'com.googleusercontent.apps.';
+  if (!clean) return '';
+  if (clean.toLowerCase().endsWith('.apps.googleusercontent.com')) return clean;
+  if (clean.toLowerCase().startsWith(prefix)) {
+    const body = clean.slice(prefix.length).replace(/:\/.*$/, '').trim();
+    return body ? `${body}.apps.googleusercontent.com` : '';
+  }
+  return '';
+}
+
+export function getDefaultGoogleClientId() {
   return (
     (typeof globalThis !== 'undefined' &&
       (globalThis.__LAB_CONFIG__?.googleClientId || globalThis.VITE_GOOGLE_CLIENT_ID)) ||
-    safeStorageGet(LS_CLIENT_ID_KEY) ||
     ''
   ).trim();
 }
 
-export function resolveGoogleClientSecret() {
+export function getDefaultGoogleClientSecret() {
   return (
     (typeof globalThis !== 'undefined' &&
       (globalThis.__LAB_CONFIG__?.googleClientSecret || globalThis.VITE_GOOGLE_CLIENT_SECRET)) ||
-    safeStorageGet(LS_CLIENT_SECRET_KEY) ||
     ''
   ).trim();
+}
+
+export function hasCustomGoogleClientId() {
+  return Boolean(safeStorageGet(LS_CLIENT_ID_KEY));
+}
+
+export function resolveGoogleClientId() {
+  return (safeStorageGet(LS_CLIENT_ID_KEY) || getDefaultGoogleClientId() || '').trim();
+}
+
+export function resolveGoogleClientSecret() {
+  return (safeStorageGet(LS_CLIENT_SECRET_KEY) || getDefaultGoogleClientSecret() || '').trim();
 }
 
 export function saveGoogleClientId(clientId) {
@@ -133,11 +155,13 @@ export class GoogleDriveAdapter {
   }
 
   setClientId(clientId) {
-    this.clientId = saveGoogleClientId(clientId);
+    const clean = saveGoogleClientId(clientId);
+    this.clientId = clean || getDefaultGoogleClientId();
   }
 
   setClientSecret(clientSecret) {
-    this.clientSecret = saveGoogleClientSecret(clientSecret);
+    const clean = saveGoogleClientSecret(clientSecret);
+    this.clientSecret = clean || getDefaultGoogleClientSecret();
   }
 
   setCredentials({ clientId, clientSecret } = {}) {

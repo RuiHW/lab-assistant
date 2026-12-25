@@ -840,8 +840,13 @@ export class LabStore {
       googleClientSecret: this.driveAdapter.clientSecret,
       driveStatus: this.syncManager.getStatus()
     });
+    const clearedToDefault = !String(clientId || '').trim() && Boolean(this.driveAdapter.clientId);
     this.toast(
-      this.driveAdapter.clientId ? '已保存 Google OAuth 凭据' : '已清空 Client ID（纯本地模式）',
+      clearedToDefault
+        ? '已恢复默认内置 Google OAuth 凭据'
+        : this.driveAdapter.clientId
+          ? '已保存 Google OAuth 凭据'
+          : '已清空 Client ID（纯本地模式）',
       'info'
     );
   }
