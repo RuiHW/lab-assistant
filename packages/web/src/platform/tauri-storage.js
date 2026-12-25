@@ -137,6 +137,10 @@ export class TauriFsStorageAdapter {
     for (const c of COLLECTIONS) {
       bundle.collections[c] = await this.list(c);
     }
+    const customProfilesRec = await this.get('meta', 'custom_marker_profiles_v1').catch(() => null);
+    if (Array.isArray(customProfilesRec?.value) && customProfilesRec.value.length > 0) {
+      bundle.meta = { customMarkerProfiles: customProfilesRec.value };
+    }
     return bundle;
   }
 
@@ -150,6 +154,12 @@ export class TauriFsStorageAdapter {
       for (const item of items) {
         await this.put(c, item);
       }
+    }
+    if (Array.isArray(bundle.meta?.customMarkerProfiles)) {
+      await this.put('meta', {
+        key: 'custom_marker_profiles_v1',
+        value: bundle.meta.customMarkerProfiles
+      });
     }
   }
 }

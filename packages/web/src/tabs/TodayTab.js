@@ -1,4 +1,10 @@
-import { addDaysToDateString, getCageCheckStatus, toLocalDateString } from '../../../shared/src/index.js';
+import {
+  buildMonthCalendarDays,
+  buildWeekCalendarDays,
+  collectCalendarEvents,
+  getCageCheckStatus,
+  toLocalDateString
+} from '../../../shared/src/index.js';
 import { escapeHtml, formatIsoShort, formatTimeClock } from '../utils/dom.js';
 import { iconHtml } from '../components/Icons.js';
 import { renderModalShell } from '../components/Modal.js';
@@ -325,31 +331,259 @@ export function renderTodayTab(state) {
           .join('')
       : `<div class="lab-empty-inline">该日期暂无关联的 -80℃ 冻存出库任务</div>`;
 
-  // 3. Weekly Progress Strip (7-day window starting yesterday)
-  const yesterday = addDaysToDateString(today, -1);
-  const weekDays = [];
-  const weekdayNames = ['日', '一', '二', '三', '四', '五', '六'];
-  for (let i = 0; i < 7; i += 1) {
-    const dStr = addDaysToDateString(yesterday, i);
-    const [y, m, d] = dStr.split('-').map((n) => Number.parseInt(n, 10));
-    const dt = new Date(y, m - 1, d);
-    const daySteps = allSteps.filter((e) => e.step.scheduledDate === dStr);
-    const doneCount = daySteps.filter((e) => e.step.status === 'completed').length;
-    weekDays.push({
-      date: dStr,
-      shortLabel: `${m}/${d}`,
-      weekday: `周${weekdayNames[dt.getDay()]}`,
-      isToday: dStr === today,
-      isSelected: dStr === selectedDate,
-      total: daySteps.length,
-      done: doneCount,
-      steps: daySteps
-    });
+  // 3. Unified Calendar View (Month / Week) aggregating steps, cage checks, and breeding P14/P21 milestones
+  const calMode = state.todayCalendarMode === 'week' ? 'week' : 'month';
+  const calFilter = ['all', 'step', 'cage_check', 'breeding_milestone'].includes(state.todayCalendarFilter)
+    ? state.todayCalendarFilter
+    : 'all';
+  const calCursor = state.todayCalendarCursor || selectedDate || today;
+  const rawEventsByDate = collectCalendarEvents({
+    schedules: state.schedules || [],
+    cohorts: state.cohorts || [],
+    breedings: state.breedings || [],
+    today
+  });
+  const filterEvents = (list) =>
+    calFilter === 'all' ? list || [] : (list || []).filter((e) => e.kind === calFilter);
+
+  const monthDays = buildMonthCalendarDays(calCursor);
+  const weekDays = buildWeekCalendarDays(calCursor);
+  const [cursorY, cursorM] = calCursor.split('-').map((n) => Number.parseInt(n, 10));
+  const calTitle =
+    calMode === 'week'
+      ? `${weekDays[0].shortLabel} – ${weekDays[6].shortLabel}`
+      : `${cursorY} 年 ${cursorM} 月`;
+
+  const stepLookup = new Map();
+  for (const e of allSteps) {
+    stepLookup.set(`${e.schedule.scheduleId}::${e.step.stepId}`, e);
   }
 
-  const selectedDateSteps = allSteps
-    .filter((e) => e.step.scheduledDate === selectedDate)
-    .sort((a, b) => (a.step.scheduledTime || '').localeCompare(b.step.scheduledTime || ''));
+  const weekdayHeaderLabels = ['一', '二', '三', '四', '五', '六', '日'];
+  const eventKindClass = (ev) => {
+    if (ev.kind === 'cage_check') return 'is-cage';
+    if (ev.kind === 'breeding_milestone') return 'is-breeding';
+    return ev.status === 'completed' ? 'is-step-done' : 'is-step';
+  };
+
+  const monthGridHtml = `
+    <div class="lab-cal-weekdays">
+      ${weekdayHeaderLabels.map((w, i) => `<div class="lab-cal-weekday ${i >= 5 ? 'is-weekend' : ''}">${w}</div>`).join('')}
+    </div>
+    <div class="lab-cal-month-grid">
+      ${monthDays
+        .map((day) => {
+          const dayEvs = filterEvents(rawEventsByDate[day.date]);
+          const isToday = day.date === today;
+          const isSel = day.date === selectedDate;
+          const hasStep = dayEvs.some((e) => e.kind === 'step');
+          const hasCage = dayEvs.some((e) => e.kind === 'cage_check');
+          const hasBreed = dayEvs.some((e) => e.kind === 'breeding_milestone');
+          return `
+            <button
+              type="button"
+              class="lab-cal-day ${day.inCurrentMonth ? '' : 'is-outside'} ${isToday ? 'is-today' : ''} ${isSel ? 'is-selected' : ''}"
+              data-action="select-today-date"
+              data-date="${escapeHtml(day.date)}"
+              aria-label="${escapeHtml(day.date)}（${dayEvs.length} 项）"
+            >
+              <span class="lab-cal-day-num lab-mono">${day.dayNum}</span>
+              <div class="lab-cal-pills">
+                ${dayEvs
+                  .slice(0, 2)
+                  .map((ev) => `<span class="lab-cal-pill ${eventKindClass(ev)}">${escapeHtml(ev.title)}</span>`)
+                  .join('')}
+                ${dayEvs.length > 2 ? `<span class="lab-cal-more lab-mono">+${dayEvs.length - 2}</span>` : ''}
+              </div>
+              <div class="lab-cal-dots" aria-hidden="true">
+                ${hasStep ? `<span class="lab-cal-dot is-step"></span>` : ''}
+                ${hasCage ? `<span class="lab-cal-dot is-cage"></span>` : ''}
+                ${hasBreed ? `<span class="lab-cal-dot is-breeding"></span>` : ''}
+              </div>
+            </button>
+          `;
+        })
+        .join('')}
+    </div>
+  `;
+
+  const weekGridHtml = `
+    <div class="lab-cal-week-grid">
+      ${weekDays
+        .map((day) => {
+          const dayEvs = filterEvents(rawEventsByDate[day.date]);
+          const isToday = day.date === today;
+          const isSel = day.date === selectedDate;
+          return `
+            <button
+              type="button"
+              class="lab-cal-week-card ${isToday ? 'is-today' : ''} ${isSel ? 'is-selected' : ''}"
+              data-action="select-today-date"
+              data-date="${escapeHtml(day.date)}"
+            >
+              <div class="lab-row-between" style="width: 100%;">
+                <span class="lab-cal-week-name">${isToday ? '今天' : escapeHtml(day.weekday)}</span>
+                <span class="lab-mono lab-text-xs lab-text-muted">${escapeHtml(day.shortLabel)}</span>
+              </div>
+              <div class="lab-cal-week-list">
+                ${
+                  dayEvs.length > 0
+                    ? dayEvs
+                        .slice(0, 3)
+                        .map((ev) => `<span class="lab-cal-pill ${eventKindClass(ev)}">${escapeHtml(ev.title)}</span>`)
+                        .join('') +
+                      (dayEvs.length > 3 ? `<span class="lab-cal-more lab-mono">+${dayEvs.length - 3}</span>` : '')
+                    : `<span class="lab-text-xs lab-text-muted">空闲</span>`
+                }
+              </div>
+              <div class="lab-cal-week-count lab-mono lab-text-xs lab-text-muted">${dayEvs.length > 0 ? `${dayEvs.length} 项` : '无排期'}</div>
+            </button>
+          `;
+        })
+        .join('')}
+    </div>
+  `;
+
+  const selectedDateAllEvents = rawEventsByDate[selectedDate] || [];
+  const selectedDateEvents = filterEvents(selectedDateAllEvents);
+
+  const renderAgendaItem = (ev) => {
+    if (ev.kind === 'step') {
+      const entry = stepLookup.get(`${ev.scheduleId}::${ev.stepId}`);
+      const schedule = entry?.schedule;
+      const step = entry?.step;
+      if (!schedule || !step) return '';
+      const isDone = step.status === 'completed';
+      const isLive = step.status === 'in_progress';
+      return `
+        <div class="lab-todo-row lab-cal-agenda-item is-step ${isDone ? 'is-done' : ''}">
+          <button
+            type="button"
+            class="lab-check-circle ${isDone ? 'is-checked' : ''}"
+            data-action="toggle-step-done"
+            data-schedule-id="${escapeHtml(schedule.scheduleId)}"
+            data-step-id="${escapeHtml(step.stepId)}"
+            aria-label="切换步骤完成状态"
+          >
+            ${isDone ? iconHtml('check', 'w-3 h-3') : ''}
+          </button>
+          <div class="lab-todo-body">
+            <div class="lab-todo-title">${escapeHtml(step.title)}</div>
+            <div class="lab-text-xs lab-text-muted">
+              ${escapeHtml(step.scheduledTime)} · ${step.durationMinutes} min · ${escapeHtml(schedule.title)}
+            </div>
+          </div>
+          <div class="lab-todo-actions lab-btn-row-tight lab-wrap">
+            ${
+              isLive
+                ? `<span class="lab-badge lab-badge--sage">进行中</span>`
+                : !isDone
+                  ? `<button
+                      type="button"
+                      class="lab-btn lab-btn--secondary lab-btn--sm"
+                      data-action="start-step"
+                      data-schedule-id="${escapeHtml(schedule.scheduleId)}"
+                      data-step-id="${escapeHtml(step.stepId)}"
+                    >计时</button>`
+                  : `<span class="lab-badge lab-badge--neutral">已完成</span>`
+            }
+            <button
+              type="button"
+              class="lab-btn lab-btn--ghost lab-btn--sm"
+              data-action="open-edit-step-modal"
+              data-schedule-id="${escapeHtml(schedule.scheduleId)}"
+              data-step-id="${escapeHtml(step.stepId)}"
+            >编辑</button>
+            <button
+              type="button"
+              class="lab-btn lab-btn--ghost lab-btn--sm"
+              data-action="confirm-delete"
+              data-entity-type="schedule_step"
+              data-parent-id="${escapeHtml(schedule.scheduleId)}"
+              data-entity-id="${escapeHtml(step.stepId)}"
+              data-label="步骤「${escapeHtml(step.title)}」"
+            >删除</button>
+          </div>
+        </div>
+      `;
+    }
+
+    if (ev.kind === 'cage_check') {
+      const badgeClass =
+        ev.checkState === 'overdue'
+          ? 'lab-badge--danger'
+          : ev.checkState === 'today'
+            ? 'lab-badge--amber'
+            : 'lab-badge--sage';
+      return `
+        <div class="lab-cal-agenda-item is-cage">
+          <div class="lab-todo-body">
+            <div class="lab-row-inline lab-wrap">
+              <span class="lab-badge ${badgeClass}">笼位巡检</span>
+              <span class="lab-mono lab-text-strong">${escapeHtml(ev.cageId)}</span>
+              <span class="lab-text-xs lab-text-muted">${escapeHtml(ev.checkLabel)} · ${ev.aliveCount} 只</span>
+            </div>
+            <div class="lab-text-xs lab-text-muted" style="margin-top: 2px;">${escapeHtml(ev.subtitle)}${ev.cageLocation ? ` · ${escapeHtml(ev.cageLocation)}` : ''}</div>
+          </div>
+          <div class="lab-btn-row-tight lab-wrap">
+            <button
+              type="button"
+              class="lab-btn lab-btn--primary lab-btn--sm"
+              data-action="quick-check-cage"
+              data-cohort-id="${escapeHtml(ev.cohortId)}"
+              data-cage-id="${escapeHtml(ev.cageId)}"
+            >已检查</button>
+            <button
+              type="button"
+              class="lab-btn lab-btn--ghost lab-btn--sm"
+              data-action="jump-cage"
+              data-cohort-id="${escapeHtml(ev.cohortId)}"
+              data-cage-id="${escapeHtml(ev.cageId)}"
+            >定位</button>
+          </div>
+        </div>
+      `;
+    }
+
+    const badgeClass =
+      ev.state === 'done'
+        ? 'lab-badge--sage'
+        : ev.state === 'overdue'
+          ? 'lab-badge--danger'
+          : ev.state === 'today'
+            ? 'lab-badge--amber'
+            : 'lab-badge--info';
+    return `
+      <div class="lab-cal-agenda-item is-breeding">
+        <div class="lab-todo-body">
+          <div class="lab-row-inline lab-wrap">
+            <span class="lab-badge ${badgeClass}">繁育 ${escapeHtml(ev.time)}</span>
+            <span class="lab-text-strong lab-text-sm">${escapeHtml(ev.title)}</span>
+          </div>
+          <div class="lab-text-xs lab-text-muted" style="margin-top: 2px;">${escapeHtml(ev.subtitle)}${ev.weaned ? ' · 已离乳建档' : ''}</div>
+        </div>
+        <div class="lab-btn-row-tight lab-wrap">
+          ${
+            !ev.weaned
+              ? `<button
+                  type="button"
+                  class="lab-btn lab-btn--secondary lab-btn--sm"
+                  data-action="open-wean-litter-modal"
+                  data-breeding-id="${escapeHtml(ev.breedingId)}"
+                  data-litter-id="${escapeHtml(ev.litterId)}"
+                >去离乳</button>`
+              : ''
+          }
+          <button
+            type="button"
+            class="lab-btn lab-btn--ghost lab-btn--sm"
+            data-action="eln-jump-breeding"
+            data-breeding-id="${escapeHtml(ev.breedingId)}"
+          >繁育笼</button>
+        </div>
+      </div>
+    `;
+  };
 
   const schedulesManageHtml =
     state.schedules.length > 0
@@ -463,106 +697,62 @@ export function renderTodayTab(state) {
       </div>
 
       <section class="lab-card">
-        <div class="lab-card-subhead lab-wrap">
-          <div>
-            <h3 class="lab-title-md">本周实验进度条与单日待办</h3>
-            <p class="lab-help-text">点击下方日期格切换查看 · 支持一键勾选完成、编辑或新建步骤</p>
+        <div class="lab-cal-toolbar">
+          <div class="lab-row-inline lab-wrap">
+            <h3 class="lab-title-md lab-mono" style="min-width: 112px;">${escapeHtml(calTitle)}</h3>
+            <div class="lab-btn-row-tight">
+              <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="today-cal-nav" data-dir="prev" aria-label="上一周期">‹</button>
+              <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="today-cal-nav" data-dir="today">今天</button>
+              <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="today-cal-nav" data-dir="next" aria-label="下一周期">›</button>
+            </div>
           </div>
-          <button type="button" class="lab-btn lab-btn--primary lab-btn--sm" data-action="open-new-schedule-modal">
-            ${iconHtml('plus', 'w-3 h-3')} 新建日程 / 步骤
-          </button>
+
+          <div class="lab-row-inline lab-wrap">
+            <div class="lab-pill-group lab-pill-group--segmented" role="tablist" aria-label="日历视图切换">
+              <button type="button" class="lab-pill ${calMode === 'month' ? 'is-active' : ''}" data-action="today-cal-mode" data-mode="month">月视图</button>
+              <button type="button" class="lab-pill ${calMode === 'week' ? 'is-active' : ''}" data-action="today-cal-mode" data-mode="week">周视图</button>
+            </div>
+            <button type="button" class="lab-btn lab-btn--primary lab-btn--sm" data-action="open-new-schedule-modal" data-date="${escapeHtml(selectedDate)}">
+              ${iconHtml('plus', 'w-3 h-3')} 新建日程
+            </button>
+          </div>
         </div>
 
-        <div class="lab-week-strip">
-          ${weekDays
-            .map((day) => {
-              const pct = day.total > 0 ? Math.round((day.done / day.total) * 100) : 0;
-              return `
-                <button
-                  type="button"
-                  class="lab-week-day ${day.isToday ? 'is-today' : ''} ${day.isSelected ? 'is-selected' : ''}"
-                  data-action="select-today-date"
-                  data-date="${escapeHtml(day.date)}"
-                >
-                  <div class="lab-row-between">
-                    <span class="lab-week-name">${day.isToday ? '今天' : day.weekday}</span>
-                    <span class="lab-mono lab-text-xs">${day.shortLabel}</span>
-                  </div>
-                  <div class="lab-week-bar-bg">
-                    <div class="lab-week-bar-fill" style="width: ${day.total > 0 ? Math.max(pct, 12) : 0}%"></div>
-                  </div>
-                  <div class="lab-text-xs lab-text-muted">
-                    ${day.total > 0 ? `${day.done}/${day.total} 步` : '无排期'}
-                  </div>
-                </button>
-              `;
-            })
-            .join('')}
+        <div class="lab-cal-filters">
+          <button type="button" class="lab-pill ${calFilter === 'all' ? 'is-active' : ''}" data-action="today-cal-filter" data-filter="all">全部</button>
+          <button type="button" class="lab-pill ${calFilter === 'step' ? 'is-active' : ''}" data-action="today-cal-filter" data-filter="step"><span class="lab-cal-dot is-step"></span> 实验步骤</button>
+          <button type="button" class="lab-pill ${calFilter === 'cage_check' ? 'is-active' : ''}" data-action="today-cal-filter" data-filter="cage_check"><span class="lab-cal-dot is-cage"></span> 笼位巡检</button>
+          <button type="button" class="lab-pill ${calFilter === 'breeding_milestone' ? 'is-active' : ''}" data-action="today-cal-filter" data-filter="breeding_milestone"><span class="lab-cal-dot is-breeding"></span> 繁育 P14/P21</button>
         </div>
 
-        <div class="lab-stack-xs" style="margin-top: 14px;">
-          <div class="lab-label-sm">${selectedDate === today ? '今日' : escapeHtml(selectedDate)} 待办步骤 (${selectedDateSteps.length})</div>
-          ${
-            selectedDateSteps.length > 0
-              ? selectedDateSteps
-                  .map(({ schedule, step }) => {
-                    const isDone = step.status === 'completed';
-                    const isLive = step.status === 'in_progress';
-                    return `
-                      <div class="lab-todo-row ${isDone ? 'is-done' : ''}">
-                        <button
-                          type="button"
-                          class="lab-check-circle ${isDone ? 'is-checked' : ''}"
-                          data-action="toggle-step-done"
-                          data-schedule-id="${escapeHtml(schedule.scheduleId)}"
-                          data-step-id="${escapeHtml(step.stepId)}"
-                          aria-label="切换步骤完成状态"
-                        >
-                          ${isDone ? iconHtml('check', 'w-3 h-3') : ''}
-                        </button>
-                        <div class="lab-todo-body">
-                          <div class="lab-todo-title">${escapeHtml(step.title)}</div>
-                          <div class="lab-text-xs lab-text-muted">
-                            ${escapeHtml(step.scheduledTime)} · 预计 ${step.durationMinutes} min · ${escapeHtml(schedule.title)}
-                          </div>
-                        </div>
-                        <div class="lab-todo-actions lab-btn-row-tight lab-wrap">
-                          ${
-                            isLive
-                              ? `<span class="lab-badge lab-badge--sage">进行中</span>`
-                              : !isDone
-                                ? `<button
-                                    type="button"
-                                    class="lab-btn lab-btn--secondary lab-btn--sm"
-                                    data-action="start-step"
-                                    data-schedule-id="${escapeHtml(schedule.scheduleId)}"
-                                    data-step-id="${escapeHtml(step.stepId)}"
-                                  >开始计时</button>`
-                                : `<span class="lab-badge lab-badge--neutral">已完成</span>`
-                          }
-                          <button
-                            type="button"
-                            class="lab-btn lab-btn--ghost lab-btn--sm"
-                            data-action="open-edit-step-modal"
-                            data-schedule-id="${escapeHtml(schedule.scheduleId)}"
-                            data-step-id="${escapeHtml(step.stepId)}"
-                          >编辑</button>
-                          <button
-                            type="button"
-                            class="lab-btn lab-btn--ghost lab-btn--sm"
-                            data-action="confirm-delete"
-                            data-entity-type="schedule_step"
-                            data-parent-id="${escapeHtml(schedule.scheduleId)}"
-                            data-entity-id="${escapeHtml(step.stepId)}"
-                            data-label="步骤「${escapeHtml(step.title)}」"
-                          >删除</button>
-                        </div>
-                      </div>
-                    `;
-                  })
-                  .join('')
-              : `<div class="lab-empty-inline">${escapeHtml(selectedDate)} 暂无待办步骤</div>`
-          }
+        <div class="lab-cal-layout">
+          <div class="lab-cal-main">
+            ${calMode === 'week' ? weekGridHtml : monthGridHtml}
+          </div>
+
+          <aside class="lab-cal-agenda">
+            <div class="lab-row-between lab-wrap" style="margin-bottom: 10px;">
+              <div>
+                <div class="lab-label-sm lab-mono">${selectedDate === today ? `今天 · ${escapeHtml(selectedDate)}` : escapeHtml(selectedDate)}</div>
+                <div class="lab-text-xs lab-text-muted">当日汇总 ${selectedDateEvents.length} 项${calFilter !== 'all' && selectedDateAllEvents.length > selectedDateEvents.length ? `（已筛选，共 ${selectedDateAllEvents.length} 项）` : ''}</div>
+              </div>
+              <button
+                type="button"
+                class="lab-btn lab-btn--secondary lab-btn--sm"
+                data-action="open-new-schedule-modal"
+                data-date="${escapeHtml(selectedDate)}"
+              >
+                ${iconHtml('plus', 'w-3 h-3')} 当日新建步骤
+              </button>
+            </div>
+            <div class="lab-stack-xs">
+              ${
+                selectedDateEvents.length > 0
+                  ? selectedDateEvents.map(renderAgendaItem).join('')
+                  : `<div class="lab-empty-inline">${escapeHtml(selectedDate)} 暂无${calFilter === 'all' ? '日程、巡检或繁育节点' : '该分类事项'}</div>`
+              }
+            </div>
+          </aside>
         </div>
       </section>
 
@@ -669,7 +859,7 @@ export function renderTodayModal(state) {
 
   if (modal.type === 'new-schedule') {
     const today = toLocalDateString(new Date());
-    const defaultDate = state.todaySelectedDate || today;
+    const defaultDate = modal.defaultDate || state.todaySelectedDate || today;
     const preScheduleId = modal.scheduleId || '';
     const hasSchedules = state.schedules.length > 0;
     return renderModalShell({

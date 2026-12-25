@@ -149,6 +149,11 @@ export async function ensureGelMediaLoaded(assay, storageAdapter, onLoaded) {
   }
 }
 
+export function getAllDnaMarkerProfiles(state) {
+  const custom = Array.isArray(state?.customMarkerProfiles) ? state.customMarkerProfiles : [];
+  return [...DEFAULT_MARKER_PROFILES, ...custom];
+}
+
 /**
  * Paint processed image + vector overlay directly onto #gelnote-canvas (ZERO toDataURL!).
  */
@@ -182,7 +187,7 @@ export function paintGelCanvas(rootEl, state, storageAdapter, onHydrated, draftD
       markers: gel.gelNote.markers || [],
       annotations: gel.gelNote.annotations || []
     },
-    profiles: DEFAULT_MARKER_PROFILES,
+    profiles: getAllDnaMarkerProfiles(state),
     settings: { showFarLeader: true, leaderThreshold: 1.5 },
     showGuides: true,
     selectedTarget: state.gelNoteSelectedTarget || null
@@ -205,6 +210,8 @@ export function paintGelCanvas(rootEl, state, storageAdapter, onHydrated, draftD
 }
 
 export function renderGelAnnotatorSection(state, gel) {
+  const allProfiles = getAllDnaMarkerProfiles(state);
+  const customProfiles = allProfiles.filter((p) => p.custom);
   const gn = gel.gelNote || {
     mediaId: null,
     imageName: '',
@@ -221,13 +228,37 @@ export function renderGelAnnotatorSection(state, gel) {
   };
   const proc = { ...DEFAULT_PROCESSING, ...(gn.processing || {}) };
   const tool = state.gelNoteTool || 'marker';
-  const activeProfileId = state.gelNoteProfileId || 'profile-vazyme-dl2000-plus';
+  const activeProfileId =
+    allProfiles.some((p) => p.id === state.gelNoteProfileId)
+      ? state.gelNoteProfileId
+      : 'profile-vazyme-dl2000-plus';
   const markers = gn.markers || [];
   const annotations = gn.annotations || [];
   const selectedMarker = markers.find((m) => m.id === state.gelNoteSelectedMarkerId) || markers[0] || null;
   const selectedProfile = selectedMarker
-    ? DEFAULT_MARKER_PROFILES.find((p) => p.id === selectedMarker.profileId)
-    : DEFAULT_MARKER_PROFILES.find((p) => p.id === activeProfileId);
+    ? allProfiles.find((p) => p.id === selectedMarker.profileId)
+    : allProfiles.find((p) => p.id === activeProfileId);
+
+  const renderProfileOptions = (selectedId) => `
+    <optgroup label="内置 DNA Marker">
+      ${DEFAULT_MARKER_PROFILES.map(
+        (p) =>
+          `<option value="${escapeHtml(p.id)}" ${selectedId === p.id ? 'selected' : ''}>${escapeHtml(p.name)} (${p.bands.length}条)</option>`
+      ).join('')}
+    </optgroup>
+    ${
+      customProfiles.length > 0
+        ? `<optgroup label="自定义 Marker">
+            ${customProfiles
+              .map(
+                (p) =>
+                  `<option value="${escapeHtml(p.id)}" ${selectedId === p.id ? 'selected' : ''}>${escapeHtml(p.name)} (${p.bands.length}条)</option>`
+              )
+              .join('')}
+          </optgroup>`
+        : ''
+    }
+  `;
 
   const sidecar = buildGelNoteResultSidecar({
     imageName: gn.imageName || gel.name,
@@ -300,14 +331,14 @@ export function renderGelAnnotatorSection(state, gel) {
 
         <div class="lab-row-inline lab-wrap">
           <label class="lab-row-inline">
-            <span class="lab-text-xs lab-text-muted">Marker 型号：</span>
-            <select class="lab-input lab-input--sm" data-action="gelnote-profile" data-assay-id="${escapeHtml(gel.assayId)}">
-              ${DEFAULT_MARKER_PROFILES.map(
-                (p) =>
-                  `<option value="${escapeHtml(p.id)}" ${activeProfileId === p.id ? 'selected' : ''}>${escapeHtml(p.name)} (${p.bands.length}条)</option>`
-              ).join('')}
+            <span class="lab-text-xs lab-text-muted">新框选默认型号：</span>
+            <select class="lab-input lab-input--sm" data-action="gelnote-default-profile" data-assay-id="${escapeHtml(gel.assayId)}">
+              ${renderProfileOptions(activeProfileId)}
             </select>
           </label>
+          <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="open-custom-marker-modal">
+            + 自定义型号
+          </button>
           <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="gelnote-auto-layout" data-assay-id="${escapeHtml(gel.assayId)}">
             文字自动避让
           </button>
@@ -325,7 +356,7 @@ export function renderGelAnnotatorSection(state, gel) {
           <div class="lab-text-xs lab-text-muted" style="margin-top: 6px;">
             ${
               tool === 'marker'
-                ? '提示：在胶图上按住左键拖拽框选 Marker 泳道，松手后自动按所选型号检测条带。'
+                ? '提示：在胶图上按住左键拖拽框选 Marker 泳道，可连续框选多个 Marker（各自独立选型号）。'
                 : tool === 'add-band'
                   ? '提示：点击当前 Marker 泳道位置补充漏检条带，数量与型号一致后自动赋值 bp。'
                   : tool === 'text'
@@ -378,8 +409,39 @@ export function renderGelAnnotatorSection(state, gel) {
               }
             </div>
             ${
+              markers.length > 0
+                ? `<div class="lab-marker-chip-list">
+                    ${markers
+                      .map((m, idx) => {
+                        const mp = allProfiles.find((p) => p.id === m.profileId);
+                        const isSel = selectedMarker?.id === m.id;
+                        const dotCls = m.warning ? 'is-amber' : 'is-sage';
+                        return `
+                          <button
+                            type="button"
+                            class="lab-marker-chip ${isSel ? 'is-active' : ''}"
+                            data-action="gelnote-select-marker"
+                            data-marker-id="${escapeHtml(m.id)}"
+                          >
+                            <span class="lab-sync-dot ${dotCls}"></span>
+                            <span class="lab-mono">M${idx + 1}</span>
+                            <span>${escapeHtml(mp?.displayName || mp?.name || '未指定')}</span>
+                          </button>
+                        `;
+                      })
+                      .join('')}
+                  </div>`
+                : ''
+            }
+            ${
               selectedMarker
                 ? `
+                  <label class="lab-field" style="margin-top: 8px;">
+                    <span class="lab-text-xs lab-text-muted">当前 Marker 型号（独立生效）</span>
+                    <select class="lab-input lab-input--sm" data-action="gelnote-marker-profile" data-assay-id="${escapeHtml(gel.assayId)}" data-marker-id="${escapeHtml(selectedMarker.id)}">
+                      ${renderProfileOptions(selectedMarker.profileId)}
+                    </select>
+                  </label>
                   ${
                     selectedMarker.warning
                       ? `<div class="lab-tip-callout" style="margin-top: 8px;">
@@ -489,11 +551,12 @@ export function applyGelGeometryOp(gel, op, entry) {
   gn.annotations = mapped.annotations;
 }
 
-export function handleAddBandOnMarker(gel, markerId, pt, entry) {
+export function handleAddBandOnMarker(gel, markerId, pt, entry, profiles = DEFAULT_MARKER_PROFILES) {
   const gn = gel.gelNote;
   const marker = (gn.markers || []).find((m) => m.id === markerId);
   if (!marker) return;
-  const profile = DEFAULT_MARKER_PROFILES.find((p) => p.id === marker.profileId) || null;
+  const list = Array.isArray(profiles) && profiles.length ? profiles : DEFAULT_MARKER_PROFILES;
+  const profile = list.find((p) => p.id === marker.profileId) || null;
   const proj = projectOnLane(marker, pt);
   const side = marker.labelSide || 'right';
   const anchor = sideAnchorOnLane(marker, proj.t, side);
@@ -516,9 +579,10 @@ export function handleAddBandOnMarker(gel, markerId, pt, entry) {
   gn.markers = gn.markers.map((m) => (m.id === markerId ? relabeled : m));
 }
 
-export function handleDetectMarkerBox(gel, box, profileId, entry) {
+export function handleDetectMarkerBox(gel, box, profileId, entry, profiles = DEFAULT_MARKER_PROFILES) {
   const gn = gel.gelNote;
-  const profile = DEFAULT_MARKER_PROFILES.find((p) => p.id === profileId) || DEFAULT_MARKER_PROFILES[4];
+  const list = Array.isArray(profiles) && profiles.length ? profiles : DEFAULT_MARKER_PROFILES;
+  const profile = list.find((p) => p.id === profileId) || list[4] || DEFAULT_MARKER_PROFILES[4];
   const imgData = entry.processedImageData || entry.pipeline.getProcessedImageData(gn.processing || DEFAULT_PROCESSING);
   const unit = Math.min(imgData.width, imgData.height);
   const fontPx = Math.max(10, 0.022 * unit);
@@ -539,19 +603,21 @@ export function handleDetectMarkerBox(gel, box, profileId, entry) {
   return detected;
 }
 
-export function handleSplitBand(gel, markerId, bandId, entry) {
+export function handleSplitBand(gel, markerId, bandId, entry, profiles = DEFAULT_MARKER_PROFILES) {
   const gn = gel.gelNote;
   const marker = (gn.markers || []).find((m) => m.id === markerId);
   if (!marker) return;
-  const profile = DEFAULT_MARKER_PROFILES.find((p) => p.id === marker.profileId) || null;
+  const list = Array.isArray(profiles) && profiles.length ? profiles : DEFAULT_MARKER_PROFILES;
+  const profile = list.find((p) => p.id === marker.profileId) || null;
   const imgData = entry.processedImageData || entry.pipeline.getProcessedImageData(gn.processing || DEFAULT_PROCESSING);
   const fontPx = Math.max(10, 0.022 * Math.min(imgData.width, imgData.height));
   const updated = splitMarkerBand(marker, imgData, bandId, profile, fontPx);
   gn.markers = gn.markers.map((m) => (m.id === markerId ? updated : m));
 }
 
-export async function triggerAnnotatedPngExport(gel, entry, { scale = 2, dpi = 600 } = {}) {
+export async function triggerAnnotatedPngExport(gel, entry, { scale = 2, dpi = 600, profiles = DEFAULT_MARKER_PROFILES } = {}) {
   const gn = gel.gelNote;
+  const list = Array.isArray(profiles) && profiles.length ? profiles : DEFAULT_MARKER_PROFILES;
   const imgData = entry.processedImageData || entry.pipeline.getProcessedImageData(gn.processing || DEFAULT_PROCESSING);
   const blob = await exportAnnotatedPngBlob({
     imageData: imgData,
@@ -559,7 +625,7 @@ export async function triggerAnnotatedPngExport(gel, entry, { scale = 2, dpi = 6
       markers: gn.markers || [],
       annotations: gn.annotations || []
     },
-    profiles: DEFAULT_MARKER_PROFILES,
+    profiles: list,
     scale,
     dpiX: dpi,
     dpiY: dpi
@@ -567,8 +633,9 @@ export async function triggerAnnotatedPngExport(gel, entry, { scale = 2, dpi = 6
   return blob;
 }
 
-export function triggerAutoLayout(gel, entry) {
+export function triggerAutoLayout(gel, entry, profiles = DEFAULT_MARKER_PROFILES) {
   const gn = gel.gelNote;
+  const list = Array.isArray(profiles) && profiles.length ? profiles : DEFAULT_MARKER_PROFILES;
   const imgData = entry.processedImageData || entry.pipeline.getProcessedImageData(gn.processing || DEFAULT_PROCESSING);
   const laid = resolveTextOverlaps(
     {
@@ -576,7 +643,7 @@ export function triggerAutoLayout(gel, entry) {
       annotations: gn.annotations || []
     },
     { width: imgData.width, height: imgData.height },
-    DEFAULT_MARKER_PROFILES,
+    list,
     { type: 'all' }
   );
   gn.markers = laid.markers;

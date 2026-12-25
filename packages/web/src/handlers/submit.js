@@ -8,6 +8,7 @@ import {
   triggerElnHtmlExport,
   triggerElnMarkdownExport
 } from '../tabs/NotebookTab.js';
+import { readAnimalDetailDraft } from '../tabs/AnimalsTab.js';
 
 export function bindSubmitHandlers(ctx) {
   const { rootEl, store, updateGelSidecar } = ctx;
@@ -108,9 +109,13 @@ export function bindSubmitHandlers(ctx) {
       if (ok) store.setState({ modal: null });
     } else if (formType === 'edit-cage') {
       const ok = await store.updateCageInfo(form.dataset.cohortId, form.dataset.cageId, {
+        newCageId: String(fd.get('cageId') || ''),
         label: String(fd.get('label') || ''),
         location: String(fd.get('location') || ''),
-        group: String(fd.get('group') || '')
+        group: String(fd.get('group') || ''),
+        nextCheckAt: String(fd.get('nextCheckAt') || ''),
+        checkIntervalDays: Number(fd.get('checkIntervalDays') || 3),
+        checkPurpose: String(fd.get('checkPurpose') || '')
       });
       if (ok) store.setState({ modal: null });
     } else if (formType === 'add-animal') {
@@ -207,10 +212,21 @@ export function bindSubmitHandlers(ctx) {
       const ok = await store.createCustomGel({
         name: String(fd.get('name') || ''),
         gelPercent: Number(fd.get('gelPercent') || 1.5),
-        ladderSpec: String(fd.get('ladderSpec') || 'DL2000 DNA Marker'),
+        markerProfileId: String(fd.get('markerProfileId') || ''),
+        markerPlacement: String(fd.get('markerPlacement') || 'none'),
+        markerLanesCustom: String(fd.get('markerLanesCustom') || ''),
         laneCount: Number(fd.get('laneCount') || 8)
       });
       if (ok) store.setState({ modal: null });
+    } else if (formType === 'add-custom-marker') {
+      const created = await store.addCustomMarkerProfile({
+        name: String(fd.get('name') || ''),
+        displayName: String(fd.get('displayName') || ''),
+        bandsText: String(fd.get('bandsText') || ''),
+        labelSide: String(fd.get('labelSide') || 'right'),
+        note: String(fd.get('note') || '')
+      });
+      if (created) form.reset();
     } else if (formType === 'new-wb') {
       const ok = await store.createWbAssay({
         name: String(fd.get('name') || ''),
@@ -308,11 +324,15 @@ export function bindSubmitHandlers(ctx) {
       const ok = await store.recordCageWeights(form.dataset.cohortId, date, entries);
       if (ok) store.setState({ modal: null });
     } else if (formType === 'animal-add-weight') {
+      const draft = readAnimalDetailDraft(rootEl);
       await store.addAnimalWeight(form.dataset.cohortId, form.dataset.animalId, {
         date: String(fd.get('date') || toLocalDateString(new Date())),
         grams: Number(fd.get('grams') || 0),
         note: String(fd.get('note') || '')
       });
+      if (store.state.modal?.type === 'animal-detail') {
+        store.setState({ modal: { ...store.state.modal, draft: draft || store.state.modal.draft } });
+      }
     } else if (formType === 'new-project' || formType === 'edit-project') {
       const payload = {
         name: String(fd.get('name') || ''),

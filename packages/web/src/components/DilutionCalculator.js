@@ -11,13 +11,16 @@ import { iconHtml } from './Icons.js';
 
 export function createDefaultDilutionDraft() {
   return {
-    inputMode: 'batch', // 'batch' | 'single'
-    calcMode: 'fixed_stock', // 'fixed_stock' | 'fixed_final'
+    inputMode: 'single', // 'single' (simplified default) | 'batch'
+    calcMode: 'fixed_final', // 'fixed_final' | 'fixed_stock'
+    planView: 'auto', // 'auto' | 'one_step' | 'two_step'
+    advancedOpen: false,
+    historyOpen: false,
     targetConc: 50,
     targetUnit: 'ng/µL',
     fixedStockUl: 1,
     fixedFinalUl: 20,
-    minPipetteUl: 0.5,
+    minPipetteUl: 1,
     maxSingleStepUl: 1500,
     diluentName: 'Nuclease-free Water',
     defaultStockUnit: 'ng/µL',
@@ -60,13 +63,13 @@ function fmtUl(val, ok = true) {
 
 function statusBadgeHtml(res) {
   if (res.status === 'ok') {
-    return `<span class="lab-badge lab-badge--sage">可单步移液</span>`;
+    return `<span class="lab-badge lab-badge--sage">一步直接移液</span>`;
   }
   if (res.status === 'micro_warning') {
-    return `<span class="lab-badge lab-badge--amber">微量移液提醒</span>`;
+    return `<span class="lab-badge lab-badge--amber">${res.recommendedPlan === 'two_step' ? '推荐两步稀释' : '微量移液提醒'}</span>`;
   }
   if (res.status === 'volume_warning') {
-    return `<span class="lab-badge lab-badge--amber">超单管上限</span>`;
+    return `<span class="lab-badge lab-badge--amber">推荐两步（防超体积）</span>`;
   }
   if (res.status === 'insufficient') {
     return `<span class="lab-badge lab-badge--danger">原液浓度不足</span>`;
@@ -86,7 +89,7 @@ function renderPlansHtml(res) {
   if (res.enlargedPlan) {
     parts.push(`<div class="lab-dilution-plan-item">${escapeHtml(res.enlargedPlan.summary)}</div>`);
   }
-  if (res.twoStepPlan) {
+  if (res.twoStepPlan && (res.recommendedPlan === 'two_step' || res.warnings?.length)) {
     parts.push(`<div class="lab-dilution-plan-item">${escapeHtml(res.twoStepPlan.summary)}</div>`);
   }
   return parts.join('');
@@ -95,48 +98,112 @@ function renderPlansHtml(res) {
 function renderSingleOutputHtml(res, draft) {
   const valid = res.status !== 'invalid' && res.status !== 'insufficient';
   const badge = statusBadgeHtml(res);
-  const plansHtml = renderPlansHtml(res);
+  const diluentLabel = draft.diluentName || '稀释液';
+  const hasTwoStep = Boolean(valid && res.twoStepPlan);
+  const recommended = res.recommendedPlan === 'two_step' && hasTwoStep ? 'two_step' : 'one_step';
+  const requested = draft.planView || 'auto';
+  const activeView =
+    !hasTwoStep
+      ? 'one_step'
+      : requested === 'one_step' || requested === 'two_step'
+        ? requested
+        : recommended;
+
+  const switcherHtml = hasTwoStep
+    ? `<div class="lab-pill-group lab-pill-group--segmented">
+        <button type="button" class="lab-pill ${activeView === 'one_step' ? 'is-active' : ''}" data-action="dilution-set-plan-view" data-plan-view="one_step">
+          一步稀释${recommended === 'one_step' ? ' (推荐)' : ''}
+        </button>
+        <button type="button" class="lab-pill ${activeView === 'two_step' ? 'is-active' : ''}" data-action="dilution-set-plan-view" data-plan-view="two_step">
+          两步稀释${recommended === 'two_step' ? ' (推荐)' : ''}
+        </button>
+      </div>`
+    : '';
+
+  if (!valid) {
+    return `
+      <div class="lab-dilution-result-card">
+        <div class="lab-row-between lab-wrap">
+          <div class="lab-row-inline lab-wrap">
+            ${badge}
+            <span class="lab-text-sm lab-text-muted">${escapeHtml(res.error || '请输入初始浓度和目标终浓度，立即得出移液方案')}</span>
+          </div>
+          ${res.mwDa && hasCrossFamilyUnits(draft) ? `<span class="lab-text-xs lab-mono lab-text-muted">分子量 ${(res.mwDa / 1000).toFixed(2)} kDa</span>` : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  const headerHtml = `
+    <div class="lab-row-between lab-wrap" style="gap: 8px; margin-bottom: 12px;">
+      <div class="lab-row-inline lab-wrap">
+        ${badge}
+        <span class="lab-badge lab-badge--neutral lab-mono">总稀释 ${res.dilutionFactor}×</span>
+        ${res.stockUnit !== res.targetUnit ? `<span class="lab-text-xs lab-mono lab-text-muted">折合 ${res.stockInTargetUnit} ${escapeHtml(res.targetUnit)}</span>` : ''}
+      </div>
+      ${switcherHtml}
+    </div>
+  `;
+
+  if (activeView === 'two_step' && res.twoStepPlan) {
+    const tp = res.twoStepPlan;
+    return `
+      <div class="lab-dilution-result-card is-recommended">
+        ${headerHtml}
+        <div class="lab-text-xs lab-text-muted" style="margin-bottom: 8px;">
+          ${res.warnings?.length ? `${escapeHtml(res.warnings.join('；'))}。自动拆分为两步好移液方案：` : '已为您生成好移液的两步中间稀释方案：'}
+        </div>
+        <div class="lab-dilution-step-flow">
+          <div class="lab-dilution-step-card">
+            <div class="lab-dilution-step-badge">① 配制中间液 · ${tp.step1Factor}×（${tp.intermediateConc} ${escapeHtml(tp.intermediateUnit)}）</div>
+            <div class="lab-text-sm">取原液 <strong class="lab-mono">${tp.step1.stockUl.toFixed(1)} µL</strong></div>
+            <div class="lab-text-sm">加 ${escapeHtml(diluentLabel)} <strong class="lab-mono lab-text-sage">${tp.step1.diluentUl.toFixed(1)} µL</strong></div>
+            <div class="lab-text-xs lab-text-muted lab-mono">中间液终体积：${tp.step1.finalUl.toFixed(1)} µL</div>
+          </div>
+          <div class="lab-dilution-step-card">
+            <div class="lab-dilution-step-badge">② 配制工作液 · ${tp.step2Factor}×（${draft.targetConc} ${escapeHtml(draft.targetUnit)}）</div>
+            <div class="lab-text-sm">取 ① 中间液 <strong class="lab-mono">${tp.step2.intermediateUl.toFixed(1)} µL</strong></div>
+            <div class="lab-text-sm">加 ${escapeHtml(diluentLabel)} <strong class="lab-mono lab-text-sage">${tp.step2.diluentUl.toFixed(1)} µL</strong></div>
+            <div class="lab-text-xs lab-text-muted lab-mono">工作液终体积：${tp.step2.finalUl.toFixed(1)} µL</div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
 
   return `
-    <div class="lab-row-between lab-wrap" style="margin-bottom: 10px;">
-      <div class="lab-row-inline lab-wrap">
-        <span class="lab-text-strong">${escapeHtml(res.name)}</span>
-        ${badge}
+    <div class="lab-dilution-result-card ${recommended === 'one_step' ? 'is-recommended' : ''}">
+      ${headerHtml}
+      <div class="lab-dilution-metric-grid">
+        <div class="lab-dilution-metric">
+          <span class="lab-label-sm">取原液 (µL)</span>
+          <strong class="lab-mono lab-dilution-metric-val">${fmtUl(res.stockUl, true)}</strong>
+        </div>
+        <div class="lab-dilution-metric is-sage">
+          <span class="lab-label-sm">加 ${escapeHtml(diluentLabel)} (µL)</span>
+          <strong class="lab-mono lab-dilution-metric-val lab-text-sage">${fmtUl(res.diluentUl, true)}</strong>
+        </div>
+        <div class="lab-dilution-metric">
+          <span class="lab-label-sm">终体积 (µL)</span>
+          <strong class="lab-mono lab-dilution-metric-val">${fmtUl(res.finalUl, true)}</strong>
+        </div>
+        <div class="lab-dilution-metric">
+          <span class="lab-label-sm">稀释倍数</span>
+          <strong class="lab-mono lab-dilution-metric-val">${res.dilutionFactor}×</strong>
+        </div>
       </div>
-      <span class="lab-text-xs lab-text-muted lab-mono">
-        目标：${escapeHtml(String(draft.targetConc || 0))} ${escapeHtml(draft.targetUnit)}
-        ${res.mwDa ? ` · 约 ${(res.mwDa / 1000).toFixed(2)} kDa` : ''}
-      </span>
+      ${
+        res.warnings?.length || res.enlargedPlan
+          ? `<div class="lab-dilution-plan-box" style="margin-top: 10px;">
+              ${res.warnings?.length ? `<div class="lab-text-xs lab-text-amber">${escapeHtml(res.warnings.join('；'))}</div>` : ''}
+              ${res.enlargedPlan ? `<div class="lab-dilution-plan-item">${escapeHtml(res.enlargedPlan.summary)}</div>` : ''}
+              ${hasTwoStep ? `<button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" style="margin-top: 4px;" data-action="dilution-set-plan-view" data-plan-view="two_step">查看两步中间稀释方案 →</button>` : ''}
+            </div>`
+          : res.dilutionFactor === 1
+            ? `<div class="lab-text-xs lab-text-sage" style="margin-top: 10px;">${escapeHtml(res.suggestionText)}</div>`
+            : `<div class="lab-text-xs lab-text-sage" style="margin-top: 10px;">各项移液量均 ≥ ${draft.minPipetteUl} µL，可直接按上述一步移液配制。</div>`
+      }
     </div>
-
-    <div class="lab-dilution-metric-grid">
-      <div class="lab-dilution-metric">
-        <span class="lab-label-sm">取原液 (µL)</span>
-        <strong class="lab-mono lab-dilution-metric-val">${fmtUl(res.stockUl, valid)}</strong>
-      </div>
-      <div class="lab-dilution-metric is-sage">
-        <span class="lab-label-sm">加 ${escapeHtml(draft.diluentName || '稀释液')} (µL)</span>
-        <strong class="lab-mono lab-dilution-metric-val lab-text-sage">${fmtUl(res.diluentUl, valid)}</strong>
-      </div>
-      <div class="lab-dilution-metric">
-        <span class="lab-label-sm">终体积 (µL)</span>
-        <strong class="lab-mono lab-dilution-metric-val">${fmtUl(res.finalUl, valid)}</strong>
-      </div>
-      <div class="lab-dilution-metric">
-        <span class="lab-label-sm">稀释倍数</span>
-        <strong class="lab-mono lab-dilution-metric-val">${res.dilutionFactor ? `${res.dilutionFactor}×` : '-'}</strong>
-      </div>
-    </div>
-
-    ${
-      plansHtml
-        ? `<div class="lab-dilution-plan-box" style="margin-top: 12px;">
-            ${plansHtml}
-          </div>`
-        : valid
-          ? `<div class="lab-text-xs lab-text-sage" style="margin-top: 10px;">全部体积均 ≥ 最小移液量 (${draft.minPipetteUl} µL)，可直接按上述单步移液配制。</div>`
-          : ''
-    }
   `;
 }
 
@@ -212,7 +279,7 @@ export function refreshDilutionResultsDom(rootEl, state) {
 function renderSavedDilutionHistory(state) {
   const list = state.dilutions || [];
   if (list.length === 0) {
-    return `<div class="lab-empty-inline">暂无已保存的稀释记录，计算完成后可点击上方「保存为记录」归档并多端同步。</div>`;
+    return `<div class="lab-empty-inline">暂无已保存的稀释记录，计算完成后可点击「保存记录」归档。</div>`;
   }
 
   return list
@@ -220,7 +287,7 @@ function renderSavedDilutionHistory(state) {
       const isExpanded = (state.expandedDilutionIds || []).includes(rec.dilutionId);
       const okCount = (rec.items || []).filter((i) => i.status === 'ok').length;
       const warnCount = (rec.items || []).filter((i) => i.status === 'micro_warning' || i.status === 'volume_warning').length;
-      const modeText = rec.calcMode === 'fixed_final' ? `固定终体积 ${rec.fixedFinalUl} µL` : `固定取原液 ${rec.fixedStockUl} µL`;
+      const modeText = rec.calcMode === 'fixed_final' ? `终体积 ${rec.fixedFinalUl} µL` : `取原液 ${rec.fixedStockUl} µL`;
       return `
         <article class="lab-audit-card">
           <div class="lab-row-between lab-wrap">
@@ -229,7 +296,7 @@ function renderSavedDilutionHistory(state) {
                 <span class="lab-text-strong">${escapeHtml(rec.title)}</span>
                 <span class="lab-badge lab-badge--sage lab-mono">目标 ${rec.targetConc} ${escapeHtml(rec.targetUnit)}</span>
                 <span class="lab-badge lab-badge--neutral">${escapeHtml(modeText)}</span>
-                <span class="lab-badge lab-badge--neutral">${(rec.items || []).length} 条样本${warnCount ? ` · ${warnCount} 提醒` : ` · ${okCount} 正常`}</span>
+                <span class="lab-badge lab-badge--neutral">${(rec.items || []).length} 条${warnCount ? ` · ${warnCount} 提醒` : ` · ${okCount} 正常`}</span>
               </div>
               <div class="lab-text-xs lab-text-muted" style="margin-top: 4px;">
                 保存于 ${escapeHtml(formatIsoShort(rec.createdAt))} · 稀释液：${escapeHtml(rec.diluentName || 'Nuclease-free Water')}
@@ -238,28 +305,13 @@ function renderSavedDilutionHistory(state) {
             </div>
 
             <div class="lab-btn-row-tight lab-wrap">
-              <button
-                type="button"
-                class="lab-btn lab-btn--ghost lab-btn--sm"
-                data-action="dilution-toggle-record"
-                data-dilution-id="${escapeHtml(rec.dilutionId)}"
-              >
+              <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="dilution-toggle-record" data-dilution-id="${escapeHtml(rec.dilutionId)}">
                 ${isExpanded ? '收起明细' : '查看明细'}
               </button>
-              <button
-                type="button"
-                class="lab-btn lab-btn--secondary lab-btn--sm"
-                data-action="dilution-load-record"
-                data-dilution-id="${escapeHtml(rec.dilutionId)}"
-              >
-                载入计算器
+              <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="dilution-load-record" data-dilution-id="${escapeHtml(rec.dilutionId)}">
+                载入
               </button>
-              <button
-                type="button"
-                class="lab-btn lab-btn--secondary lab-btn--sm"
-                data-action="dilution-export-record-csv"
-                data-dilution-id="${escapeHtml(rec.dilutionId)}"
-              >
+              <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="dilution-export-record-csv" data-dilution-id="${escapeHtml(rec.dilutionId)}">
                 导出 CSV
               </button>
               <button
@@ -269,9 +321,7 @@ function renderSavedDilutionHistory(state) {
                 data-entity-type="dilutions"
                 data-entity-id="${escapeHtml(rec.dilutionId)}"
                 data-label="稀释记录「${escapeHtml(rec.title)}」"
-              >
-                删除
-              </button>
+              >删除</button>
             </div>
           </div>
 
@@ -318,6 +368,74 @@ function renderSavedDilutionHistory(state) {
     .join('');
 }
 
+function renderAdvancedSettingsHtml(draft, mwDa, activePreset, crossFamily) {
+  const shouldOpen = Boolean(draft.advancedOpen || crossFamily);
+  return `
+    <details class="lab-dilution-advanced" ${shouldOpen ? 'open' : ''}>
+      <summary data-action="dilution-toggle-advanced">高级选项（最小移液量 / 固定原液取样 / 稀释液 / 分子量换算）</summary>
+      <div class="lab-stack-sm">
+        <div class="lab-grid-3">
+          <label class="lab-field">
+            <span class="lab-label-sm">计算基准</span>
+            <div class="lab-pill-group lab-pill-group--segmented">
+              <button type="button" class="lab-pill ${draft.calcMode === 'fixed_final' ? 'is-active' : ''}" data-action="dilution-set-calc-mode" data-mode="fixed_final">固定终体积</button>
+              <button type="button" class="lab-pill ${draft.calcMode === 'fixed_stock' ? 'is-active' : ''}" data-action="dilution-set-calc-mode" data-mode="fixed_stock">固定原液量</button>
+            </div>
+          </label>
+          <label class="lab-field">
+            <span class="lab-label-sm">最小可移液量 (µL)</span>
+            <input type="number" step="0.1" min="0.1" class="lab-input lab-input--sm lab-mono" value="${escapeHtml(String(draft.minPipetteUl ?? 1))}" data-action="dilution-param-input" data-field="minPipetteUl" />
+          </label>
+          <label class="lab-field">
+            <span class="lab-label-sm">稀释液名称</span>
+            <input type="text" class="lab-input lab-input--sm" value="${escapeHtml(draft.diluentName || 'Nuclease-free Water')}" data-action="dilution-param-input" data-field="diluentName" placeholder="如：Nuclease-free Water" />
+          </label>
+        </div>
+
+        <div class="lab-grid-3">
+          ${
+            draft.inputMode === 'single'
+              ? `<label class="lab-field">
+                  <span class="lab-label-sm">样本名称（保存记录用）</span>
+                  <input type="text" class="lab-input lab-input--sm" value="${escapeHtml(draft.singleItem?.name || '')}" data-action="dilution-single-input" data-field="name" placeholder="如：Sample-1" />
+                </label>`
+              : `<label class="lab-field">
+                  <span class="lab-label-sm">记录标题（选填）</span>
+                  <input type="text" class="lab-input lab-input--sm" value="${escapeHtml(draft.recordTitle || '')}" data-action="dilution-param-input" data-field="recordTitle" placeholder="如：批次稀释计划" />
+                </label>`
+          }
+          <label class="lab-field">
+            <span class="lab-label-sm">跨量纲分子类型</span>
+            <select class="lab-input lab-input--sm" data-action="dilution-param-select" data-field="moleculeType">
+              ${MOLECULE_PRESETS.map(
+                (p) => `<option value="${escapeHtml(p.id)}" ${draft.moleculeType === p.id ? 'selected' : ''}>${escapeHtml(p.label)}</option>`
+              ).join('')}
+            </select>
+          </label>
+          ${
+            draft.moleculeType === 'custom'
+              ? `<label class="lab-field">
+                  <span class="lab-label-sm">分子量 (kDa)</span>
+                  <input type="number" step="any" min="0.1" class="lab-input lab-input--sm lab-mono" value="${escapeHtml(String(draft.customMwKda ?? 160))}" data-action="dilution-param-input" data-field="customMwKda" />
+                </label>`
+              : `<label class="lab-field">
+                  <span class="lab-label-sm">序列长度 (${escapeHtml(activePreset.unitLabel)})</span>
+                  <input type="number" step="1" min="1" class="lab-input lab-input--sm lab-mono" value="${escapeHtml(String(draft.lengthNt ?? activePreset.defaultLength))}" data-action="dilution-param-input" data-field="lengthNt" />
+                </label>`
+          }
+        </div>
+
+        <div class="lab-row-between lab-wrap">
+          <span class="lab-text-xs lab-mono lab-text-sage" data-dilution-mw-display="true">
+            ${mwDa ? `估算分子量：${(mwDa / 1000).toFixed(2)} kDa (${mwDa} Da)` : '请填写有效长度 / 分子量'}
+          </span>
+          ${crossFamily ? `<span class="lab-badge lab-badge--sage">质量↔摩尔跨单位换算已激活</span>` : ''}
+        </div>
+      </div>
+    </details>
+  `;
+}
+
 export function renderDilutionCalculator(state) {
   const draft = state.dilutionDraft || createDefaultDilutionDraft();
   const mwDa = computeMolecularWeightDa({
@@ -327,222 +445,37 @@ export function renderDilutionCalculator(state) {
   });
   const activePreset = MOLECULE_PRESETS.find((p) => p.id === draft.moleculeType) || MOLECULE_PRESETS[0];
   const crossFamily = hasCrossFamilyUnits(draft);
-
   const singleResult =
-    draft.inputMode === 'single'
-      ? calculateDilutionItem(draft.singleItem || {}, draft)
-      : null;
+    draft.inputMode === 'single' ? calculateDilutionItem(draft.singleItem || {}, draft) : null;
   const batchResult =
-    draft.inputMode === 'batch'
-      ? calculateBatchDilution({ ...draft, items: draft.rows || [] })
-      : null;
+    draft.inputMode === 'batch' ? calculateBatchDilution({ ...draft, items: draft.rows || [] }) : null;
+  const savedCount = (state.dilutions || []).length;
 
   return `
-    <div class="lab-stack-lg">
-      <section class="lab-card">
+    <div class="lab-stack-md">
+      <section class="lab-card lab-stack-md">
         <div class="lab-card-subhead lab-wrap">
           <div>
-            <div class="lab-eyebrow">微量稀释与浓度归一化 (C₁V₁ = C₂V₂ · 保留 0.1 µL)</div>
-            <h2 class="lab-title-md">sgRNA / 引物 / 质粒微量稀释计算器</h2>
-            <p class="lab-help-text">支持批量粘贴 NanoDrop 数据或单条计算；当取样或稀释液低于最小可移液量时，自动给出放大一步与两步系列稀释方案。</p>
+            <h2 class="lab-title-md">稀释计算器</h2>
+            <p class="lab-help-text">输入初始浓度、目标浓度和体积（默认 µL），自动判断一步直接稀释或两步中间稀释。</p>
           </div>
-          <div class="lab-pill-group">
-            <button
-              type="button"
-              class="lab-pill ${draft.inputMode === 'batch' ? 'is-active' : ''}"
-              data-action="dilution-set-input-mode"
-              data-mode="batch"
-            >
-              批量表格计算
-            </button>
-            <button
-              type="button"
-              class="lab-pill ${draft.inputMode === 'single' ? 'is-active' : ''}"
-              data-action="dilution-set-input-mode"
-              data-mode="single"
-            >
+          <div class="lab-pill-group lab-pill-group--segmented">
+            <button type="button" class="lab-pill ${draft.inputMode === 'single' ? 'is-active' : ''}" data-action="dilution-set-input-mode" data-mode="single">
               单条快速计算
             </button>
-          </div>
-        </div>
-
-        <div class="lab-inset-box lab-stack-sm">
-          <div class="lab-row-between lab-wrap">
-            <div class="lab-pill-group">
-              <span class="lab-text-xs lab-text-muted">计算基准：</span>
-              <button
-                type="button"
-                class="lab-pill ${draft.calcMode === 'fixed_stock' ? 'is-active' : ''}"
-                data-action="dilution-set-calc-mode"
-                data-mode="fixed_stock"
-              >
-                固定原液取样量（算加多少水）
-              </button>
-              <button
-                type="button"
-                class="lab-pill ${draft.calcMode === 'fixed_final' ? 'is-active' : ''}"
-                data-action="dilution-set-calc-mode"
-                data-mode="fixed_final"
-              >
-                固定终体积（算原液 + 水）
-              </button>
-            </div>
-          </div>
-
-          <div class="lab-grid-4">
-            <label class="lab-field">
-              <span class="lab-label-sm">目标浓度 *</span>
-              <div class="lab-row-inline">
-                <input
-                  type="number"
-                  step="any"
-                  min="0.0001"
-                  class="lab-input lab-mono"
-                  value="${escapeHtml(String(draft.targetConc ?? 50))}"
-                  data-action="dilution-param-input"
-                  data-field="targetConc"
-                />
-                <select
-                  class="lab-select lab-select--compact"
-                  data-action="dilution-param-select"
-                  data-field="targetUnit"
-                  aria-label="目标浓度单位"
-                >
-                  ${DILUTION_UNITS.map(
-                    (u) => `<option value="${escapeHtml(u)}" ${draft.targetUnit === u ? 'selected' : ''}>${escapeHtml(u)}</option>`
-                  ).join('')}
-                </select>
-              </div>
-            </label>
-
-            ${
-              draft.calcMode === 'fixed_stock'
-                ? `<label class="lab-field">
-                    <span class="lab-label-sm">固定原液取样量 (µL)</span>
-                    <input
-                      type="number"
-                      step="0.1"
-                      min="0.1"
-                      class="lab-input lab-mono"
-                      value="${escapeHtml(String(draft.fixedStockUl ?? 1))}"
-                      data-action="dilution-param-input"
-                      data-field="fixedStockUl"
-                    />
-                  </label>`
-                : `<label class="lab-field">
-                    <span class="lab-label-sm">目标终体积 (µL)</span>
-                    <input
-                      type="number"
-                      step="0.5"
-                      min="0.5"
-                      class="lab-input lab-mono"
-                      value="${escapeHtml(String(draft.fixedFinalUl ?? 20))}"
-                      data-action="dilution-param-input"
-                      data-field="fixedFinalUl"
-                    />
-                  </label>`
-            }
-
-            <label class="lab-field">
-              <span class="lab-label-sm">最小可移液量 (µL)</span>
-              <input
-                type="number"
-                step="0.1"
-                min="0.1"
-                class="lab-input lab-mono"
-                value="${escapeHtml(String(draft.minPipetteUl ?? 0.5))}"
-                data-action="dilution-param-input"
-                data-field="minPipetteUl"
-              />
-            </label>
-
-            <label class="lab-field">
-              <span class="lab-label-sm">稀释液名称</span>
-              <input
-                type="text"
-                class="lab-input"
-                value="${escapeHtml(draft.diluentName || 'Nuclease-free Water')}"
-                data-action="dilution-param-input"
-                data-field="diluentName"
-                placeholder="如：Nuclease-free Water / TE"
-              />
-            </label>
-          </div>
-
-          <div class="lab-inset-box ${crossFamily ? 'lab-inset-box--sage' : ''}" style="margin-top: 4px;">
-            <div class="lab-row-between lab-wrap">
-              <div class="lab-row-inline lab-wrap">
-                <span class="lab-label-sm">质量浓度 ↔ 摩尔浓度换算参数（使用 µM / nM 时生效）</span>
-                ${crossFamily ? `<span class="lab-badge lab-badge--sage">跨单位换算已激活</span>` : ''}
-              </div>
-              <span class="lab-text-xs lab-mono lab-text-sage" data-dilution-mw-display="true">
-                ${mwDa ? `估算分子量：${(mwDa / 1000).toFixed(2)} kDa (${mwDa} Da)` : '请填写有效长度 / 分子量'}
-              </span>
-            </div>
-            <div class="lab-grid-2" style="margin-top: 8px;">
-              <label class="lab-field">
-                <span class="lab-text-xs lab-text-muted">核酸 / 分子类型</span>
-                <select
-                  class="lab-input lab-input--sm"
-                  data-action="dilution-param-select"
-                  data-field="moleculeType"
-                >
-                  ${MOLECULE_PRESETS.map(
-                    (p) =>
-                      `<option value="${escapeHtml(p.id)}" ${draft.moleculeType === p.id ? 'selected' : ''}>${escapeHtml(p.label)}</option>`
-                  ).join('')}
-                </select>
-              </label>
-
-              ${
-                draft.moleculeType === 'custom'
-                  ? `<label class="lab-field">
-                      <span class="lab-text-xs lab-text-muted">分子量 (kDa)</span>
-                      <input
-                        type="number"
-                        step="any"
-                        min="0.1"
-                        class="lab-input lab-input--sm lab-mono"
-                        value="${escapeHtml(String(draft.customMwKda ?? 160))}"
-                        data-action="dilution-param-input"
-                        data-field="customMwKda"
-                      />
-                    </label>`
-                  : `<label class="lab-field">
-                      <span class="lab-text-xs lab-text-muted">序列长度 (${escapeHtml(activePreset.unitLabel)})</span>
-                      <input
-                        type="number"
-                        step="1"
-                        min="1"
-                        class="lab-input lab-input--sm lab-mono"
-                        value="${escapeHtml(String(draft.lengthNt ?? activePreset.defaultLength))}"
-                        data-action="dilution-param-input"
-                        data-field="lengthNt"
-                      />
-                    </label>`
-              }
-            </div>
+            <button type="button" class="lab-pill ${draft.inputMode === 'batch' ? 'is-active' : ''}" data-action="dilution-set-input-mode" data-mode="batch">
+              批量多管
+            </button>
           </div>
         </div>
 
         ${
           draft.inputMode === 'single'
             ? `
-              <div class="lab-stack-md" style="margin-top: 14px;">
-                <div class="lab-grid-3">
-                  <label class="lab-field">
-                    <span class="lab-label-sm">样本名称</span>
-                    <input
-                      type="text"
-                      class="lab-input"
-                      value="${escapeHtml(draft.singleItem?.name || '')}"
-                      data-action="dilution-single-input"
-                      data-field="name"
-                      placeholder="如：sgRNA-Trp53"
-                    />
-                  </label>
-                  <label class="lab-field">
-                    <span class="lab-label-sm">原液实测浓度 *</span>
+              <div class="lab-dilution-simple-grid">
+                <label class="lab-field">
+                  <span class="lab-label-sm">初始浓度 (C₁) *</span>
+                  <div class="lab-dilution-unit-pair">
                     <input
                       type="number"
                       step="any"
@@ -551,56 +484,104 @@ export function renderDilutionCalculator(state) {
                       value="${escapeHtml(String(draft.singleItem?.stockConc ?? ''))}"
                       data-action="dilution-single-input"
                       data-field="stockConc"
-                      placeholder="输入实测浓度（如 480）"
+                      placeholder="例如：5000"
                     />
-                  </label>
-                  <label class="lab-field">
-                    <span class="lab-label-sm">原液单位</span>
-                    <select
-                      class="lab-input"
-                      data-action="dilution-single-unit"
-                      aria-label="原液浓度单位"
-                    >
+                    <select class="lab-select lab-select--compact" data-action="dilution-single-unit" aria-label="初始浓度单位">
                       ${DILUTION_UNITS.map(
-                        (u) =>
-                          `<option value="${escapeHtml(u)}" ${(draft.singleItem?.stockUnit || 'ng/µL') === u ? 'selected' : ''}>${escapeHtml(u)}</option>`
-                      ).join('')}
-                    </select>
-                  </label>
-                </div>
-
-                <div class="lab-inset-box" data-dilution-single-output="true">
-                  ${renderSingleOutputHtml(singleResult, draft)}
-                </div>
-              </div>
-            `
-            : `
-              <div class="lab-stack-md" style="margin-top: 14px;">
-                <div class="lab-toolbar">
-                  <div class="lab-row-inline lab-wrap">
-                    <span class="lab-text-xs lab-text-muted">默认原液单位：</span>
-                    <select
-                      class="lab-select lab-select--compact"
-                      data-action="dilution-param-select"
-                      data-field="defaultStockUnit"
-                      aria-label="默认原液单位"
-                    >
-                      ${DILUTION_UNITS.map(
-                        (u) =>
-                          `<option value="${escapeHtml(u)}" ${draft.defaultStockUnit === u ? 'selected' : ''}>${escapeHtml(u)}</option>`
+                        (u) => `<option value="${escapeHtml(u)}" ${(draft.singleItem?.stockUnit || 'ng/µL') === u ? 'selected' : ''}>${escapeHtml(u)}</option>`
                       ).join('')}
                     </select>
                   </div>
+                </label>
 
+                <label class="lab-field">
+                  <span class="lab-label-sm">目标终浓度 (C₂) *</span>
+                  <div class="lab-dilution-unit-pair">
+                    <input
+                      type="number"
+                      step="any"
+                      min="0.0001"
+                      class="lab-input lab-mono"
+                      value="${escapeHtml(String(draft.targetConc ?? 50))}"
+                      data-action="dilution-param-input"
+                      data-field="targetConc"
+                      placeholder="例如：50"
+                    />
+                    <select class="lab-select lab-select--compact" data-action="dilution-param-select" data-field="targetUnit" aria-label="目标浓度单位">
+                      ${DILUTION_UNITS.map(
+                        (u) => `<option value="${escapeHtml(u)}" ${draft.targetUnit === u ? 'selected' : ''}>${escapeHtml(u)}</option>`
+                      ).join('')}
+                    </select>
+                  </div>
+                </label>
+
+                <div class="lab-field">
+                  ${
+                    draft.calcMode === 'fixed_stock'
+                      ? `<label class="lab-field">
+                          <span class="lab-label-sm">固定原液取样量 (µL)</span>
+                          <input type="number" step="0.1" min="0.1" class="lab-input lab-mono" value="${escapeHtml(String(draft.fixedStockUl ?? 1))}" data-action="dilution-param-input" data-field="fixedStockUl" />
+                        </label>`
+                      : `<label class="lab-field">
+                          <span class="lab-label-sm">目标终体积 (V₂, µL)</span>
+                          <input type="number" step="0.5" min="0.5" class="lab-input lab-mono" value="${escapeHtml(String(draft.fixedFinalUl ?? 20))}" data-action="dilution-param-input" data-field="fixedFinalUl" />
+                        </label>
+                        <div class="lab-pill-group" style="margin-top: 2px;">
+                          ${[10, 20, 50, 100]
+                            .map(
+                              (v) => `<button type="button" class="lab-pill ${Number(draft.fixedFinalUl) === v ? 'is-active' : ''}" data-action="dilution-quick-vol" data-volume="${v}">${v} µL</button>`
+                            )
+                            .join('')}
+                        </div>`
+                  }
+                </div>
+              </div>
+
+              <div data-dilution-single-output="true">
+                ${renderSingleOutputHtml(singleResult, draft)}
+              </div>
+            `
+            : `
+              <div class="lab-stack-sm">
+                <div class="lab-grid-3">
+                  <label class="lab-field">
+                    <span class="lab-label-sm">目标终浓度 (C₂) *</span>
+                    <div class="lab-dilution-unit-pair">
+                      <input type="number" step="any" min="0.0001" class="lab-input lab-mono" value="${escapeHtml(String(draft.targetConc ?? 50))}" data-action="dilution-param-input" data-field="targetConc" />
+                      <select class="lab-select lab-select--compact" data-action="dilution-param-select" data-field="targetUnit" aria-label="目标浓度单位">
+                        ${DILUTION_UNITS.map(
+                          (u) => `<option value="${escapeHtml(u)}" ${draft.targetUnit === u ? 'selected' : ''}>${escapeHtml(u)}</option>`
+                        ).join('')}
+                      </select>
+                    </div>
+                  </label>
+                  ${
+                    draft.calcMode === 'fixed_stock'
+                      ? `<label class="lab-field">
+                          <span class="lab-label-sm">固定原液取样量 (µL)</span>
+                          <input type="number" step="0.1" min="0.1" class="lab-input lab-mono" value="${escapeHtml(String(draft.fixedStockUl ?? 1))}" data-action="dilution-param-input" data-field="fixedStockUl" />
+                        </label>`
+                      : `<label class="lab-field">
+                          <span class="lab-label-sm">目标终体积 (µL)</span>
+                          <input type="number" step="0.5" min="0.5" class="lab-input lab-mono" value="${escapeHtml(String(draft.fixedFinalUl ?? 20))}" data-action="dilution-param-input" data-field="fixedFinalUl" />
+                        </label>`
+                  }
+                  <label class="lab-field">
+                    <span class="lab-label-sm">默认原液单位</span>
+                    <select class="lab-select" data-action="dilution-param-select" data-field="defaultStockUnit" aria-label="默认原液单位">
+                      ${DILUTION_UNITS.map(
+                        (u) => `<option value="${escapeHtml(u)}" ${draft.defaultStockUnit === u ? 'selected' : ''}>${escapeHtml(u)}</option>`
+                      ).join('')}
+                    </select>
+                  </label>
+                </div>
+
+                <div class="lab-toolbar">
                   <div class="lab-btn-row-tight lab-wrap">
                     <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="dilution-add-row">
                       ${iconHtml('plus', 'w-3 h-3')} 添加行
                     </button>
-                    <button
-                      type="button"
-                      class="lab-btn ${draft.pasteOpen ? 'lab-btn--primary' : 'lab-btn--secondary'} lab-btn--sm"
-                      data-action="dilution-toggle-paste"
-                    >
+                    <button type="button" class="lab-btn ${draft.pasteOpen ? 'lab-btn--primary' : 'lab-btn--secondary'} lab-btn--sm" data-action="dilution-toggle-paste">
                       批量粘贴 (Excel / NanoDrop)
                     </button>
                     <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="dilution-clear-rows">
@@ -612,23 +593,12 @@ export function renderDilutionCalculator(state) {
                 ${
                   draft.pasteOpen
                     ? `<div class="lab-inset-box lab-stack-sm">
-                        <div class="lab-label-sm">粘贴多行样本浓度（支持 Tab / 逗号 / 空格分隔，如 <code>sgRNA-1&nbsp;&nbsp;500</code> 或仅填数字）</div>
-                        <textarea
-                          rows="4"
-                          class="lab-input lab-mono"
-                          data-action="dilution-paste-input"
-                          placeholder="示例（每行一条）：&#10;sgRNA-1	500&#10;sgRNA-2	58&#10;sgRNA-3	0.5 mg/mL"
-                        >${escapeHtml(draft.pasteText || '')}</textarea>
+                        <div class="lab-label-sm">粘贴多行样本浓度（支持 Tab / 逗号 / 空格分隔，如 <code>Sample-1&nbsp;&nbsp;500</code>）</div>
+                        <textarea rows="4" class="lab-input lab-mono" data-action="dilution-paste-input" placeholder="示例（每行一条）：&#10;Sample-1	500&#10;Sample-2	58&#10;Sample-3	0.5 mg/mL">${escapeHtml(draft.pasteText || '')}</textarea>
                         <div class="lab-btn-row-tight">
-                          <button type="button" class="lab-btn lab-btn--primary lab-btn--sm" data-action="dilution-apply-paste" data-mode="replace">
-                            识别并替换表格
-                          </button>
-                          <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="dilution-apply-paste" data-mode="append">
-                            追加到现有表格
-                          </button>
-                          <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="dilution-toggle-paste">
-                            收起
-                          </button>
+                          <button type="button" class="lab-btn lab-btn--primary lab-btn--sm" data-action="dilution-apply-paste" data-mode="replace">识别并替换表格</button>
+                          <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="dilution-apply-paste" data-mode="append">追加到现有表格</button>
+                          <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="dilution-toggle-paste">收起</button>
                         </div>
                       </div>`
                     : ''
@@ -645,7 +615,7 @@ export function renderDilutionCalculator(state) {
                         <th class="lab-num">取原液 (µL)</th>
                         <th class="lab-num">加稀释液 (µL)</th>
                         <th class="lab-num">终体积 (µL)</th>
-                        <th>状态与微量移液方案</th>
+                        <th>状态与建议方案</th>
                         <th>删</th>
                       </tr>
                     </thead>
@@ -656,72 +626,21 @@ export function renderDilutionCalculator(state) {
                           const valid = res.status !== 'invalid' && res.status !== 'insufficient';
                           return `
                             <tr>
+                              <td><input type="text" class="lab-input lab-input--sm" style="min-width: 100px;" value="${escapeHtml(row.name || '')}" data-action="dilution-row-input" data-field="name" data-row-id="${escapeHtml(row.rowId)}" /></td>
+                              <td><input type="number" step="any" min="0" class="lab-input lab-input--sm lab-mono" style="min-width: 82px;" value="${escapeHtml(String(row.stockConc ?? ''))}" data-action="dilution-row-input" data-field="stockConc" data-row-id="${escapeHtml(row.rowId)}" placeholder="浓度" /></td>
                               <td>
-                                <input
-                                  type="text"
-                                  class="lab-input lab-input--sm"
-                                  style="min-width: 110px;"
-                                  value="${escapeHtml(row.name || '')}"
-                                  data-action="dilution-row-input"
-                                  data-row-id="${escapeHtml(row.rowId)}"
-                                  data-field="name"
-                                  placeholder="Sample-${idx + 1}"
-                                />
-                              </td>
-                              <td>
-                                <input
-                                  type="number"
-                                  step="any"
-                                  min="0"
-                                  class="lab-input lab-input--sm lab-mono"
-                                  style="min-width: 88px;"
-                                  value="${escapeHtml(String(row.stockConc ?? ''))}"
-                                  data-action="dilution-row-input"
-                                  data-row-id="${escapeHtml(row.rowId)}"
-                                  data-field="stockConc"
-                                  placeholder="浓度"
-                                />
-                              </td>
-                              <td>
-                                <select
-                                  class="lab-input lab-input--sm"
-                                  style="min-width: 86px;"
-                                  data-action="dilution-row-unit"
-                                  data-row-id="${escapeHtml(row.rowId)}"
-                                >
+                                <select class="lab-input lab-input--sm" data-action="dilution-row-unit" data-row-id="${escapeHtml(row.rowId)}">
                                   ${DILUTION_UNITS.map(
-                                    (u) =>
-                                      `<option value="${escapeHtml(u)}" ${(row.stockUnit || draft.defaultStockUnit) === u ? 'selected' : ''}>${escapeHtml(u)}</option>`
+                                    (u) => `<option value="${escapeHtml(u)}" ${(row.stockUnit || draft.defaultStockUnit) === u ? 'selected' : ''}>${escapeHtml(u)}</option>`
                                   ).join('')}
                                 </select>
                               </td>
-                              <td class="lab-num lab-mono" data-dilution-cell="factor" data-row-id="${escapeHtml(row.rowId)}">
-                                ${res.dilutionFactor ? `${res.dilutionFactor}×` : '-'}
-                              </td>
-                              <td class="lab-num lab-mono" data-dilution-cell="stock" data-row-id="${escapeHtml(row.rowId)}">
-                                ${fmtUl(res.stockUl, valid)}
-                              </td>
-                              <td class="lab-num lab-mono lab-text-sage">
-                                <strong data-dilution-cell="diluent" data-row-id="${escapeHtml(row.rowId)}">${fmtUl(res.diluentUl, valid)}</strong>
-                              </td>
-                              <td class="lab-num lab-mono" data-dilution-cell="final" data-row-id="${escapeHtml(row.rowId)}">
-                                ${fmtUl(res.finalUl, valid)}
-                              </td>
-                              <td data-dilution-cell="status" data-row-id="${escapeHtml(row.rowId)}" style="min-width: 210px;">
-                                ${statusBadgeHtml(res)}
-                                ${renderPlansHtml(res)}
-                              </td>
-                              <td>
-                                <button
-                                  type="button"
-                                  class="lab-btn lab-btn--ghost lab-btn--sm"
-                                  data-action="dilution-del-row"
-                                  data-row-id="${escapeHtml(row.rowId)}"
-                                  title="删除此行"
-                                >
-                                  ✕
-                                </button>
-                              </td>
+                              <td class="lab-num lab-mono" data-dilution-cell="factor" data-row-id="${escapeHtml(row.rowId)}">${res.dilutionFactor ? `${res.dilutionFactor}×` : '-'}</td>
+                              <td class="lab-num lab-mono" data-dilution-cell="stock" data-row-id="${escapeHtml(row.rowId)}">${fmtUl(res.stockUl, valid)}</td>
+                              <td class="lab-num lab-mono lab-text-sage"><strong data-dilution-cell="diluent" data-row-id="${escapeHtml(row.rowId)}">${fmtUl(res.diluentUl, valid)}</strong></td>
+                              <td class="lab-num lab-mono" data-dilution-cell="final" data-row-id="${escapeHtml(row.rowId)}">${fmtUl(res.finalUl, valid)}</td>
+                              <td data-dilution-cell="status" data-row-id="${escapeHtml(row.rowId)}" style="min-width: 200px;">${statusBadgeHtml(res)}${renderPlansHtml(res)}</td>
+                              <td><button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="dilution-del-row" data-row-id="${escapeHtml(row.rowId)}">删</button></td>
                             </tr>
                           `;
                         })
@@ -737,53 +656,23 @@ export function renderDilutionCalculator(state) {
             `
         }
 
-        <div class="lab-inset-box" style="margin-top: 14px;">
-          <div class="lab-grid-3" style="align-items: end;">
-            <label class="lab-field">
-              <span class="lab-label-sm">记录标题（保存用，留空自动生成）</span>
-              <input
-                type="text"
-                class="lab-input lab-input--sm"
-                value="${escapeHtml(draft.recordTitle || '')}"
-                data-action="dilution-param-input"
-                data-field="recordTitle"
-                placeholder="如：sgRNA 稀释 → ${escapeHtml(String(draft.targetConc || 50))} ${escapeHtml(draft.targetUnit)}"
-              />
-            </label>
-            <label class="lab-field">
-              <span class="lab-label-sm">备注（可选）</span>
-              <input
-                type="text"
-                class="lab-input lab-input--sm"
-                value="${escapeHtml(draft.recordNotes || '')}"
-                data-action="dilution-param-input"
-                data-field="recordNotes"
-                placeholder="如：用于第 2 批转染"
-              />
-            </label>
-            <div class="lab-btn-row-tight lab-wrap">
-              <button type="button" class="lab-btn lab-btn--primary" data-action="dilution-save-record">
-                保存为记录
-              </button>
-              <button type="button" class="lab-btn lab-btn--secondary" data-action="dilution-export-csv">
-                导出 CSV
-              </button>
-            </div>
+        ${renderAdvancedSettingsHtml(draft, mwDa, activePreset, crossFamily)}
+
+        <div class="lab-row-between lab-wrap">
+          <span class="lab-text-xs lab-text-muted">需要归档留存时可保存记录或导出 CSV。</span>
+          <div class="lab-btn-row-tight lab-wrap">
+            <button type="button" class="lab-btn lab-btn--primary lab-btn--sm" data-action="dilution-save-record">保存记录</button>
+            <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="dilution-export-csv">导出 CSV</button>
           </div>
         </div>
       </section>
 
-      <section class="lab-card">
-        <div class="lab-card-subhead lab-wrap">
-          <div>
-            <h3 class="lab-title-md">已保存的稀释计算记录 (${(state.dilutions || []).length})</h3>
-            <p class="lab-help-text">支持载入继续调整参数、导出 Excel 兼容 CSV 或多端同步。</p>
-          </div>
-        </div>
-        <div class="lab-stack-sm">
+      <details class="lab-dilution-advanced" ${draft.historyOpen ? 'open' : ''}>
+        <summary data-action="dilution-toggle-history">已保存的稀释计算记录 (${savedCount})</summary>
+        <div class="lab-stack-sm" style="margin-top: 8px;">
           ${renderSavedDilutionHistory(state)}
         </div>
-      </section>
+      </details>
     </div>
   `;
 }

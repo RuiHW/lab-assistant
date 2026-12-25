@@ -29,6 +29,7 @@ import { uid } from '../utils/dom.js';
 import { rasterizeSvgToPngBlob, toSafeFilename, triggerBlobDownload } from '../utils/export.js';
 import {
   applyGelGeometryOp,
+  getAllDnaMarkerProfiles,
   getGelRuntime,
   handleSplitBand,
   triggerAnnotatedPngExport,
@@ -594,6 +595,47 @@ export async function handleMolecularClick(ctx, action, actionEl, event) {
         });
         break;
       }
+      case 'dilution-set-plan-view': {
+        const pv = actionEl.dataset.planView || 'auto';
+        store.setState({
+          dilutionDraft: {
+            ...store.state.dilutionDraft,
+            planView: ['auto', 'one_step', 'two_step'].includes(pv) ? pv : 'auto'
+          }
+        });
+        break;
+      }
+      case 'dilution-quick-vol': {
+        const vol = Number(actionEl.dataset.volume);
+        if (Number.isFinite(vol) && vol > 0) {
+          store.setState({
+            dilutionDraft: {
+              ...store.state.dilutionDraft,
+              calcMode: 'fixed_final',
+              fixedFinalUl: vol
+            }
+          });
+        }
+        break;
+      }
+      case 'dilution-toggle-advanced':
+        event?.preventDefault?.();
+        store.setState({
+          dilutionDraft: {
+            ...store.state.dilutionDraft,
+            advancedOpen: !store.state.dilutionDraft.advancedOpen
+          }
+        });
+        break;
+      case 'dilution-toggle-history':
+        event?.preventDefault?.();
+        store.setState({
+          dilutionDraft: {
+            ...store.state.dilutionDraft,
+            historyOpen: !store.state.dilutionDraft.historyOpen
+          }
+        });
+        break;
       case 'dilution-add-row': {
         const draft = store.state.dilutionDraft;
         const nextIdx = (draft.rows?.length || 0) + 1;
@@ -724,12 +766,35 @@ export async function handleMolecularClick(ctx, action, actionEl, event) {
         store.toast('已重置图像增强与几何参数', 'info');
         break;
       }
+      case 'gel-lane-toggle-marker':
+        await store.toggleGelLaneMarker(
+          actionEl.dataset.assayId,
+          Number(actionEl.dataset.laneNumber)
+        );
+        break;
+      case 'open-custom-marker-modal':
+        store.setState({ modal: { type: 'custom-marker-profiles' } });
+        break;
+      case 'delete-custom-marker':
+        await store.deleteCustomMarkerProfile(actionEl.dataset.profileId);
+        if (store.state.modal?.type === 'custom-marker-profiles') {
+          store.setState({ modal: { type: 'custom-marker-profiles' } });
+        }
+        break;
+      case 'gelnote-select-marker': {
+        const markerId = actionEl.dataset.markerId || null;
+        store.setState({
+          gelNoteSelectedMarkerId: markerId,
+          gelNoteSelectedTarget: markerId ? { kind: 'marker', id: markerId } : null
+        });
+        break;
+      }
       case 'gelnote-auto-layout': {
         const { assayId } = actionEl.dataset;
         const entry = getGelRuntime(assayId);
         if (!entry) break;
         await store.saveGelAssay(assayId, (gel) => {
-          triggerAutoLayout(gel, entry);
+          triggerAutoLayout(gel, entry, getAllDnaMarkerProfiles(store.state));
           updateGelSidecar(gel);
         });
         store.toast('已完成标签自动避让排布', 'success');
@@ -768,7 +833,7 @@ export async function handleMolecularClick(ctx, action, actionEl, event) {
         const entry = getGelRuntime(assayId);
         if (!entry) break;
         await store.saveGelAssay(assayId, (gel) => {
-          handleSplitBand(gel, markerId, bandId, entry);
+          handleSplitBand(gel, markerId, bandId, entry, getAllDnaMarkerProfiles(store.state));
           updateGelSidecar(gel, null, null);
         });
         store.toast('已尝试拆分双带并重新校验数量', 'info');
@@ -777,11 +842,12 @@ export async function handleMolecularClick(ctx, action, actionEl, event) {
       case 'gelnote-del-band': {
         const { assayId, markerId, bandId } = actionEl.dataset;
         const entry = getGelRuntime(assayId);
+        const allProfiles = getAllDnaMarkerProfiles(store.state);
         await store.saveGelAssay(assayId, (gel) => {
           const markers = gel.gelNote?.markers || [];
           const m = markers.find((x) => x.id === markerId);
           if (!m) return;
-          const profile = DEFAULT_MARKER_PROFILES.find((p) => p.id === m.profileId) || null;
+          const profile = allProfiles.find((p) => p.id === m.profileId) || null;
           const unit = entry?.processedImageData
             ? Math.min(entry.processedImageData.width, entry.processedImageData.height)
             : Math.min(gel.gelNote?.width || 800, gel.gelNote?.height || 500);
@@ -846,7 +912,11 @@ export async function handleMolecularClick(ctx, action, actionEl, event) {
           store.toast('胶图像素尚未就绪，请先导入胶图', 'info');
           break;
         }
-        const blob = await triggerAnnotatedPngExport(gel, entry, { scale, dpi });
+        const blob = await triggerAnnotatedPngExport(gel, entry, {
+          scale,
+          dpi,
+          profiles: getAllDnaMarkerProfiles(store.state)
+        });
         triggerBlobDownload(`${toSafeFilename(assayId, 'gel')}-annotated-${dpi}dpi.png`, blob, 'image/png');
         store.toast(`已导出 ${scale}× / ${dpi} DPI 高清标注 PNG`, 'success');
         break;

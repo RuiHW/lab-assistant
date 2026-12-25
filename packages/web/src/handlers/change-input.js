@@ -13,6 +13,7 @@ import {
 import { uid } from '../utils/dom.js';
 import {
   decodeImageFileToRecord,
+  getAllDnaMarkerProfiles,
   getGelRuntime,
   setGelRuntimeImage
 } from '../components/GelAnnotator.js';
@@ -463,15 +464,25 @@ export function bindChangeAndInputHandlers(ctx) {
       } finally {
         target.value = '';
       }
-    } else if (action === 'gelnote-profile') {
+    } else if (action === 'gel-lane-marker-profile') {
+      await store.setGelLaneMarkerProfile(
+        target.dataset.assayId,
+        Number(target.dataset.laneNumber),
+        target.value
+      );
+    } else if (action === 'gelnote-default-profile') {
+      store.setState({ gelNoteProfileId: target.value });
+    } else if (action === 'gelnote-marker-profile' || action === 'gelnote-profile') {
       const profileId = target.value;
       const assayId = target.dataset.assayId;
-      const profile = DEFAULT_MARKER_PROFILES.find((p) => p.id === profileId) || null;
+      const targetMarkerId = target.dataset.markerId || store.state.gelNoteSelectedMarkerId;
+      const allProfiles = getAllDnaMarkerProfiles(store.state);
+      const profile = allProfiles.find((p) => p.id === profileId) || null;
       const entry = getGelRuntime(assayId);
       const curGel = store.state.assays.find((a) => a.assayId === assayId && a.type === 'dna_gel');
       const markers = curGel?.gelNote?.markers || [];
       const targetMarker =
-        markers.find((m) => m.id === store.state.gelNoteSelectedMarkerId) || markers[0] || null;
+        markers.find((m) => m.id === targetMarkerId) || markers[0] || null;
       if (curGel?.gelNote && targetMarker) {
         let updatedWarning = null;
         await store.saveGelAssay(assayId, (gel) => {
@@ -487,11 +498,12 @@ export function bindChangeAndInputHandlers(ctx) {
           });
           updateGelSidecar(gel, null, null);
         });
-        store.setState({ gelNoteProfileId: profileId });
         if (updatedWarning) {
           store.toast(updatedWarning, 'info');
+        } else if (profile) {
+          store.toast(`已将该 Marker 切换为「${profile.name}」`, 'success');
         }
-      } else {
+      } else if (action === 'gelnote-profile') {
         store.setState({ gelNoteProfileId: profileId });
       }
     } else if (action === 'gelnote-proc-slider') {

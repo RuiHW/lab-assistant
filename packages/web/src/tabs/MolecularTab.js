@@ -8,10 +8,11 @@ import { iconHtml } from '../components/Icons.js';
 import { renderLabGrid } from '../components/LabGrid.js';
 import { renderModalShell } from '../components/Modal.js';
 import {
+  DEFAULT_MARKER_PROFILES,
   DEFAULT_PROTEIN_MARKER_PROFILES,
   WB_GEL_PRESETS
 } from '../../../gelnote-core/src/index.js';
-import { renderGelAnnotatorSection } from '../components/GelAnnotator.js';
+import { getAllDnaMarkerProfiles, renderGelAnnotatorSection } from '../components/GelAnnotator.js';
 import { renderWbWorkbench } from '../components/WbWorkbench.js';
 import { renderCrisprQcView } from '../components/CrisprQcWorkbench.js';
 import { renderQpcrWorkbench } from '../components/QpcrWorkbench.js';
@@ -429,8 +430,42 @@ function renderGelView(state, gels) {
     (l) => !l.isLadder && l.animalId && l.calledGenotype && !l.syncedToAnimal
   ).length;
 
-  const maxBp = Math.max(...(gel.ladderBands || [2000]), 2000) * 1.1;
-  const minBp = Math.max(50, Math.min(...(gel.ladderBands || [100]), 100) * 0.8);
+  const allProfiles = getAllDnaMarkerProfiles(state);
+  const customProfiles = allProfiles.filter((p) => p.custom);
+  const renderDnaProfileOptions = (selectedId) => `
+    <optgroup label="内置 DNA Marker">
+      ${DEFAULT_MARKER_PROFILES.map(
+        (p) =>
+          `<option value="${escapeHtml(p.id)}" ${selectedId === p.id ? 'selected' : ''}>${escapeHtml(p.name)} (${p.bands.length}条 · ${p.bands[p.bands.length - 1]}–${p.bands[0]} bp)</option>`
+      ).join('')}
+    </optgroup>
+    ${
+      customProfiles.length > 0
+        ? `<optgroup label="自定义 Marker">
+            ${customProfiles
+              .map(
+                (p) =>
+                  `<option value="${escapeHtml(p.id)}" ${selectedId === p.id ? 'selected' : ''}>${escapeHtml(p.name)} (${p.bands.length}条 · ${p.bands[p.bands.length - 1]}–${p.bands[0]} bp)</option>`
+              )
+              .join('')}
+          </optgroup>`
+        : ''
+    }
+  `;
+
+  const allMarkerBands = [];
+  for (const b of gel.ladderBands || []) allMarkerBands.push(Number(b));
+  for (const lane of gel.lanes || []) {
+    if (lane.isLadder) {
+      for (const b of lane.observedBandsBp || lane.expectedBandsBp || []) {
+        allMarkerBands.push(Number(b));
+      }
+    }
+  }
+  const validRulerBands = Array.from(new Set(allMarkerBands.filter((v) => Number.isFinite(v) && v > 0))).sort((a, b) => b - a);
+  const rulerBands = validRulerBands.length > 0 ? validRulerBands : [2000, 1000, 750, 500, 250, 100];
+  const maxBp = Math.max(...rulerBands, 2000) * 1.1;
+  const minBp = Math.max(40, Math.min(...rulerBands, 100) * 0.8);
 
   return `
     <div class="lab-stack-lg">
@@ -485,7 +520,7 @@ function renderGelView(state, gels) {
         <div class="lab-card-subhead lab-wrap">
           <div>
             <h2 class="lab-title-md">${escapeHtml(gel.name)} · 虚拟泳道示意图</h2>
-            <p class="lab-help-text">${escapeHtml(gel.notes || '依据 Ladder 对数迁移率绘制条带位置；标记基因型后可一键回写动物表。')}</p>
+            <p class="lab-help-text">${escapeHtml(gel.notes || '依据各 Marker 泳道对数迁移率绘制条带位置；可把任意泳道切换为 Marker 并独立选型号。')}</p>
           </div>
           <div class="lab-row-inline lab-wrap">
             ${(gel.genotypeRules || [])
@@ -500,7 +535,7 @@ function renderGelView(state, gels) {
         <div class="lab-gel-scroll">
           <div class="lab-gel-chamber">
             <div class="lab-gel-ruler">
-              ${(gel.ladderBands || [])
+              ${rulerBands
                 .map(
                   (bp) =>
                     `<div class="lab-gel-ruler-tick lab-mono" style="top: ${bpToPercentY(bp, minBp, maxBp)}%;">${bp} bp</div>`
@@ -513,6 +548,7 @@ function renderGelView(state, gels) {
                 .map((lane) => {
                   const bands = lane.observedBandsBp?.length ? lane.observedBandsBp : lane.expectedBandsBp || [];
                   const isBright = lane.isLadder;
+                  const mp = lane.isLadder ? allProfiles.find((p) => p.id === lane.markerProfileId) : null;
                   return `
                     <div class="lab-gel-lane">
                       <div class="lab-gel-lane-head">
@@ -532,7 +568,7 @@ function renderGelView(state, gels) {
                       <div class="lab-gel-lane-foot">
                         ${
                           lane.isLadder
-                            ? `<span class="lab-badge lab-badge--neutral">Marker</span>`
+                            ? `<span class="lab-badge lab-badge--neutral">${escapeHtml(mp?.displayName || 'Marker')}</span>`
                             : lane.calledGenotype
                               ? `<span class="lab-badge ${lane.syncedToAnimal ? 'lab-badge--sage' : 'lab-badge--amber'}">${escapeHtml(lane.calledGenotype)}</span>`
                               : `<span class="lab-text-xs lab-text-muted">-</span>`
@@ -554,16 +590,21 @@ function renderGelView(state, gels) {
         <div class="lab-card-subhead lab-wrap">
           <div>
             <h3 class="lab-title-md">泳道标注与基因型回写</h3>
-            <p class="lab-help-text">可直接修改泳道名、自定义输入或选择基因型，修改后可一键批量回写动物表。</p>
+            <p class="lab-help-text">任意泳道均可切换为 Marker 并独立选择型号；样本泳道修改基因型后可一键回写动物表。</p>
           </div>
-          <button
-            type="button"
-            class="lab-btn lab-btn--secondary lab-btn--sm"
-            data-action="add-gel-lane"
-            data-assay-id="${escapeHtml(gel.assayId)}"
-          >
-            ${iconHtml('plus', 'w-3 h-3')} 新增泳道
-          </button>
+          <div class="lab-btn-row-tight lab-wrap">
+            <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="open-custom-marker-modal">
+              管理自定义 Marker 型号${customProfiles.length ? ` (${customProfiles.length})` : ''}
+            </button>
+            <button
+              type="button"
+              class="lab-btn lab-btn--secondary lab-btn--sm"
+              data-action="add-gel-lane"
+              data-assay-id="${escapeHtml(gel.assayId)}"
+            >
+              ${iconHtml('plus', 'w-3 h-3')} 新增泳道
+            </button>
+          </div>
         </div>
 
         <datalist id="gel-genotype-options-${escapeHtml(gel.assayId)}">
@@ -590,7 +631,7 @@ function renderGelView(state, gels) {
               <tr>
                 <th>泳道</th>
                 <th>泳道标签</th>
-                <th>关联小鼠</th>
+                <th>类型 / Marker 型号 / 关联小鼠</th>
                 <th>条带 (bp)</th>
                 <th>判读基因型</th>
                 <th>回写状态</th>
@@ -608,18 +649,48 @@ function renderGelView(state, gels) {
                           <input
                             type="text"
                             class="lab-input lab-input--sm"
-                            style="min-width: 110px;"
+                            style="min-width: 105px;"
                             value="${escapeHtml(lane.label)}"
                             data-action="gel-lane-label"
                             data-assay-id="${escapeHtml(gel.assayId)}"
                             data-lane-number="${lane.laneNumber}"
                           />
                         </td>
-                        <td class="lab-text-muted">-</td>
+                        <td>
+                          <select
+                            class="lab-input lab-input--sm"
+                            style="min-width: 170px;"
+                            data-action="gel-lane-marker-profile"
+                            data-assay-id="${escapeHtml(gel.assayId)}"
+                            data-lane-number="${lane.laneNumber}"
+                            aria-label="选择 L${lane.laneNumber} Marker 型号"
+                          >
+                            ${renderDnaProfileOptions(lane.markerProfileId || gel.defaultMarkerProfileId || 'profile-standard-dl2000')}
+                          </select>
+                        </td>
                         <td class="lab-mono lab-text-xs">${escapeHtml((lane.observedBandsBp || []).join(', '))}</td>
-                        <td><span class="lab-badge lab-badge--neutral">Ladder</span></td>
+                        <td><span class="lab-badge lab-badge--neutral">Marker</span></td>
                         <td>-</td>
-                        <td>-</td>
+                        <td>
+                          <div class="lab-btn-row-tight">
+                            <button
+                              type="button"
+                              class="lab-btn lab-btn--ghost lab-btn--sm"
+                              data-action="gel-lane-toggle-marker"
+                              data-assay-id="${escapeHtml(gel.assayId)}"
+                              data-lane-number="${lane.laneNumber}"
+                            >取消 Marker</button>
+                            <button
+                              type="button"
+                              class="lab-btn lab-btn--ghost lab-btn--sm"
+                              data-action="confirm-delete"
+                              data-entity-type="gel_lane"
+                              data-parent-id="${escapeHtml(gel.assayId)}"
+                              data-entity-id="${lane.laneNumber}"
+                              data-label="泳道 L${lane.laneNumber} (${escapeHtml(lane.label)})"
+                            >删</button>
+                          </div>
+                        </td>
                       </tr>
                     `;
                   }
@@ -679,6 +750,13 @@ function renderGelView(state, gels) {
                       </td>
                       <td>
                         <div class="lab-btn-row-tight">
+                          <button
+                            type="button"
+                            class="lab-btn lab-btn--ghost lab-btn--sm"
+                            data-action="gel-lane-toggle-marker"
+                            data-assay-id="${escapeHtml(gel.assayId)}"
+                            data-lane-number="${lane.laneNumber}"
+                          >设为 Marker</button>
                           ${
                             lane.animalId && lane.calledGenotype
                               ? `<button
@@ -938,27 +1016,76 @@ export function renderMolecularModal(state) {
   }
 
   if (modal.type === 'new-gel') {
+    const allProfiles = getAllDnaMarkerProfiles(state);
+    const customProfiles = allProfiles.filter((p) => p.custom);
     return renderModalShell({
       title: '新建琼脂糖核酸电泳胶图',
+      subtitle: '可下拉选择预设/自定义 Marker 并自由设定位置，创建后也能随时把任意泳道改为不同型号的 Marker',
       bodyHtml: `
         <form id="new-gel-form" data-form="new-gel" class="lab-stack-md">
-          <label class="lab-field">
-            <span class="lab-label-sm">胶图名称 *</span>
-            <input type="text" name="name" class="lab-input" placeholder="如：第 2 批子代基因型鉴定" required />
-          </label>
-          <div class="lab-grid-3">
+          <div class="lab-grid-2">
             <label class="lab-field">
-              <span class="lab-label-sm">琼脂糖浓度 (%)</span>
-              <input type="number" name="gelPercent" class="lab-input lab-mono" step="0.1" min="0.5" max="4" value="1.5" required />
+              <span class="lab-label-sm">胶图名称 *</span>
+              <input type="text" name="name" class="lab-input" placeholder="如：第 2 批子代基因型鉴定" required />
             </label>
+            <div class="lab-grid-2">
+              <label class="lab-field">
+                <span class="lab-label-sm">琼脂糖浓度 (%)</span>
+                <input type="number" name="gelPercent" class="lab-input lab-mono" step="0.1" min="0.5" max="4" value="1.5" required />
+              </label>
+              <label class="lab-field">
+                <span class="lab-label-sm">总泳道数</span>
+                <input type="number" name="laneCount" class="lab-input lab-mono" min="2" max="24" value="8" required />
+              </label>
+            </div>
+          </div>
+
+          <div class="lab-inset-box lab-stack-sm">
+            <div class="lab-row-between lab-wrap">
+              <span class="lab-label-sm">初始 DNA Marker（可选）</span>
+              <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="open-custom-marker-modal">
+                + 管理自定义型号
+              </button>
+            </div>
             <label class="lab-field">
-              <span class="lab-label-sm">DNA Ladder</span>
-              <input type="text" name="ladderSpec" class="lab-input" value="DL2000 DNA Marker" required />
+              <span class="lab-text-xs lab-text-muted">选择 Marker 型号</span>
+              <select name="markerProfileId" class="lab-input">
+                <option value="">暂不预设（建好后在泳道表自由指定）</option>
+                <optgroup label="内置 DNA Marker">
+                  ${DEFAULT_MARKER_PROFILES.map(
+                    (p) =>
+                      `<option value="${escapeHtml(p.id)}" ${p.id === 'profile-standard-dl2000' ? 'selected' : ''}>${escapeHtml(p.name)} (${p.bands.length}条 · ${p.bands[p.bands.length - 1]}–${p.bands[0]} bp)</option>`
+                  ).join('')}
+                </optgroup>
+                ${
+                  customProfiles.length > 0
+                    ? `<optgroup label="自定义 Marker">
+                        ${customProfiles
+                          .map(
+                            (p) =>
+                              `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)} (${p.bands.length}条 · ${p.bands[p.bands.length - 1]}–${p.bands[0]} bp)</option>`
+                          )
+                          .join('')}
+                      </optgroup>`
+                    : ''
+                }
+              </select>
             </label>
-            <label class="lab-field">
-              <span class="lab-label-sm">总泳道数 (含 Marker)</span>
-              <input type="number" name="laneCount" class="lab-input lab-mono" min="2" max="24" value="8" required />
-            </label>
+            <div class="lab-grid-2">
+              <label class="lab-field">
+                <span class="lab-text-xs lab-text-muted">初始 Marker 泳道分布</span>
+                <select name="markerPlacement" class="lab-input">
+                  <option value="none">先不锁定泳道（建好后任意勾选）</option>
+                  <option value="first" selected>仅第 1 道 (L1)</option>
+                  <option value="both">左右双侧 (L1 + 末道)</option>
+                  <option value="custom">自定义多泳道号</option>
+                </select>
+              </label>
+              <label class="lab-field">
+                <span class="lab-text-xs lab-text-muted">自定义泳道号（仅选自定义时生效）</span>
+                <input type="text" name="markerLanesCustom" class="lab-input lab-mono" placeholder="如：1, 8, 16" />
+              </label>
+            </div>
           </div>
         </form>
       `,
@@ -966,6 +1093,78 @@ export function renderMolecularModal(state) {
         <button type="button" class="lab-btn lab-btn--secondary" data-action="close-modal">取消</button>
         <button type="submit" form="new-gel-form" class="lab-btn lab-btn--primary">创建电泳胶</button>
       `
+    });
+  }
+
+  if (modal.type === 'custom-marker-profiles') {
+    const customProfiles = Array.isArray(state.customMarkerProfiles) ? state.customMarkerProfiles : [];
+    return renderModalShell({
+      title: '管理自定义 DNA Marker 型号',
+      subtitle: '保存后将永久保存在本机（含 JSON 备份导出），新建胶图、泳道表及 GelNote 画布均可直接下拉选择',
+      bodyHtml: `
+        <div class="lab-stack-md">
+          <form id="custom-marker-form" data-form="add-custom-marker" class="lab-inset-box lab-stack-sm">
+            <div class="lab-label-sm">新增自定义 Marker 型号</div>
+            <div class="lab-grid-2">
+              <label class="lab-field">
+                <span class="lab-text-xs lab-text-muted">型号名称 *</span>
+                <input type="text" name="name" class="lab-input" placeholder="如：实验室自配 8 带 Marker" required />
+              </label>
+              <label class="lab-field">
+                <span class="lab-text-xs lab-text-muted">简称（选填，用于标签显示）</span>
+                <input type="text" name="displayName" class="lab-input" placeholder="如：Custom-8" />
+              </label>
+            </div>
+            <label class="lab-field">
+              <span class="lab-text-xs lab-text-muted">条带大小 bp（逗号 / 空格 / 换行分隔，自动去重降序） *</span>
+              <textarea name="bandsText" rows="2" class="lab-input lab-mono" placeholder="如：3000, 2000, 1500, 1000, 750, 500, 250, 100" required></textarea>
+            </label>
+            <div class="lab-grid-2">
+              <label class="lab-field">
+                <span class="lab-text-xs lab-text-muted">默认标签位置</span>
+                <select name="labelSide" class="lab-input">
+                  <option value="right">右侧</option>
+                  <option value="left">左侧</option>
+                </select>
+              </label>
+              <label class="lab-field">
+                <span class="lab-text-xs lab-text-muted">备注（选填）</span>
+                <input type="text" name="note" class="lab-input" placeholder="如：货号或适用胶浓度" />
+              </label>
+            </div>
+            <div style="display: flex; justify-content: flex-end;">
+              <button type="submit" class="lab-btn lab-btn--primary lab-btn--sm">保存自定义型号</button>
+            </div>
+          </form>
+
+          <div class="lab-inset-box lab-stack-xs">
+            <div class="lab-label-sm">已保存的自定义型号 (${customProfiles.length})</div>
+            ${
+              customProfiles.length > 0
+                ? customProfiles
+                    .map(
+                      (p) => `
+                        <div class="lab-row-between lab-wrap" style="padding: 8px 10px; background: var(--lab-surface); border: 1px solid var(--lab-border); border-radius: 8px;">
+                          <div>
+                            <div class="lab-text-strong lab-text-sm">${escapeHtml(p.name)} <span class="lab-badge lab-badge--neutral">${p.bands.length} 条</span></div>
+                            <div class="lab-text-xs lab-mono lab-text-muted" style="margin-top: 2px;">${escapeHtml(p.bands.join(', '))} bp</div>
+                          </div>
+                          <button
+                            type="button"
+                            class="lab-btn lab-btn--danger-soft lab-btn--sm"
+                            data-action="delete-custom-marker"
+                            data-profile-id="${escapeHtml(p.id)}"
+                          >删除</button>
+                        </div>
+                      `
+                    )
+                    .join('')
+                : `<div class="lab-empty-inline">暂未添加自定义 Marker 型号。</div>`
+            }
+          </div>
+        </div>
+      `,
+      footerHtml: `<button type="button" class="lab-btn lab-btn--secondary" data-action="close-modal">完成关闭</button>`
     });
   }
 

@@ -376,6 +376,18 @@ async function verifyZeroDemoAndResponsive(page, label) {
     };
     document.querySelector('[data-action="close-command-palette"]')?.click();
     document.querySelector('[data-action="switch-tab"][data-tab="today"]')?.click();
+    await new Promise((r) => setTimeout(r, 40));
+    overflows.today_month = {
+      sw: document.documentElement.scrollWidth,
+      cw: document.documentElement.clientWidth
+    };
+    document.querySelector('[data-action="today-cal-mode"][data-mode="week"]')?.click();
+    await new Promise((r) => setTimeout(r, 40));
+    overflows.today_week = {
+      sw: document.documentElement.scrollWidth,
+      cw: document.documentElement.clientWidth
+    };
+    document.querySelector('[data-action="today-cal-mode"][data-mode="month"]')?.click();
     return overflows;
   `);
 
@@ -399,16 +411,32 @@ async function verifyZeroDemoAndResponsive(page, label) {
 }
 
 async function runFullFeatureWorkflow(page, label) {
-  // 1. Today: create/start timer/edit/delete schedule & clickable date strip
+  // 1. Today: Month/Week calendar toggle, nav, date click prefill, create/start timer/edit/delete schedule
   const todayRes = await page.evalJs(`
     const dateBtns = [...document.querySelectorAll('[data-action="select-today-date"]')];
     const dateCount = dateBtns.length;
-    dateBtns[dateBtns.length - 1]?.click();
+    const pickedBtn = dateBtns[10] || dateBtns[0];
+    const pickedDate = pickedBtn?.dataset?.date || '';
+    pickedBtn?.click();
     await new Promise((r) => setTimeout(r, 40));
-    dateBtns[1]?.click();
 
-    document.querySelector('[data-action="open-new-schedule-modal"]').click();
+    document.querySelector('[data-action="today-cal-mode"][data-mode="week"]').click();
+    await new Promise((r) => setTimeout(r, 40));
+    const weekCardCount = document.querySelectorAll('.lab-cal-week-card').length;
+    document.querySelector('[data-action="today-cal-nav"][data-dir="next"]').click();
+    await new Promise((r) => setTimeout(r, 40));
+    document.querySelector('[data-action="today-cal-nav"][data-dir="today"]').click();
+    await new Promise((r) => setTimeout(r, 40));
+    document.querySelector('[data-action="today-cal-mode"][data-mode="month"]').click();
+    await new Promise((r) => setTimeout(r, 40));
+
+    const targetDayBtn = [...document.querySelectorAll('[data-action="select-today-date"]')].find((b) => b.dataset.date === pickedDate) || document.querySelector('[data-action="select-today-date"]');
+    targetDayBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    const prefillBtn = [...document.querySelectorAll('[data-action="open-new-schedule-modal"]')].find((b) => b.dataset.date);
+    prefillBtn.click();
     const f = document.querySelector('form[data-form="new-schedule"]');
+    const prefilledDateOk = !pickedDate || f.querySelector('[name="scheduledDate"]').value === pickedDate;
     f.querySelector('[name="scheduleTitle"]').value = '实验流程 A';
     f.querySelector('[name="stepTitle"]').value = '配制工作液';
     f.querySelector('[name="durationMinutes"]').value = '15';
@@ -432,12 +460,14 @@ async function runFullFeatureWorkflow(page, label) {
     document.querySelector('[data-action="confirm-delete-submit"]').click();
     await new Promise((r) => setTimeout(r, 150));
     const deletedOk = !document.body.innerText.includes('实验流程 A');
-    return { dateCount, createdOk, timerOk, editedOk, deletedOk };
+    return { dateCount, weekCardCount, prefilledDateOk, createdOk, timerOk, editedOk, deletedOk };
   `);
-  assert.ok(todayRes.dateCount >= 7, `${label} Today date strip count`);
+  assert.ok(todayRes.dateCount >= 28, `${label} Today month calendar count`);
+  assert.equal(todayRes.weekCardCount, 7, `${label} Today week calendar count`);
+  assert.ok(todayRes.prefilledDateOk, `${label} Today new-schedule prefill date failed`);
   assert.ok(todayRes.createdOk && todayRes.timerOk && todayRes.editedOk && todayRes.deletedOk, `${label} Today CRUD failed: ${JSON.stringify(todayRes)}`);
 
-  // 2. Animals: cohort/cage/animal CRUD
+  // 2. Animals: cohort/cage/animal CRUD + Bug #1 regression checks
   const animalRes = await page.evalJs(`
     document.querySelector('[data-action="switch-tab"][data-tab="animals"]').click();
     document.querySelector('[data-action="open-new-cohort-modal"]').click();
@@ -456,15 +486,34 @@ async function runFullFeatureWorkflow(page, label) {
 
     document.querySelector('[data-action="open-edit-cage-modal"]').click();
     const feg = document.querySelector('form[data-form="edit-cage"]');
+    feg.querySelector('[name="cageId"]').value = 'C-201-REN';
     feg.querySelector('[name="location"]').value = 'B2-R3';
+    feg.querySelector('[name="checkPurpose"]').value = '改名后巡检';
+    window.__LAB_STORE__?.emit?.('shell');
+    window.__LAB_STORE__?.emit?.('all');
+    window.dispatchEvent(new Event('focus'));
+    await new Promise((r) => setTimeout(r, 80));
+    const cageModalSurvived =
+      document.querySelector('form[data-form="edit-cage"] [name="cageId"]')?.value === 'C-201-REN' &&
+      document.querySelector('form[data-form="edit-cage"] [name="checkPurpose"]')?.value === '改名后巡检';
     feg.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await new Promise((r) => setTimeout(r, 150));
+    const cageRenamedOk =
+      document.body.innerText.includes('C-201-REN') &&
+      document.body.innerText.includes('改名后巡检');
 
     const beforeAnimalBtns = document.querySelectorAll('[data-action="open-animal-detail"]').length;
     document.querySelector('[data-action="open-animal-detail"]').click();
     const fad = document.querySelector('form[data-form="edit-animal"]');
     fad.querySelector('[name="genotype"]').value = 'sgRNA+/+';
-    fad.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    const wf = document.querySelector('form[data-form="animal-add-weight"]');
+    wf.querySelector('[name="grams"]').value = '22.5';
+    wf.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 150));
+    const animalDraftPreserved =
+      document.querySelector('form[data-form="edit-animal"] [name="genotype"]')?.value === 'sgRNA+/+' &&
+      document.body.innerText.includes('22.5 g');
+    document.querySelector('form[data-form="edit-animal"]').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await new Promise((r) => setTimeout(r, 150));
 
     document.querySelectorAll('[data-action="open-animal-detail"]')[1].click();
@@ -476,12 +525,17 @@ async function runFullFeatureWorkflow(page, label) {
     return {
       cohortUpdated: document.body.innerText.includes('CRISPR 组-已编辑'),
       cageUpdated: document.body.innerText.includes('B2-R3'),
+      cageModalSurvived,
+      cageRenamedOk,
+      animalDraftPreserved,
       genotypeUpdated: document.body.innerText.includes('sgRNA+/+'),
       beforeAnimalBtns,
       afterAnimalBtns
     };
   `);
   assert.ok(animalRes.cohortUpdated && animalRes.cageUpdated && animalRes.genotypeUpdated, `${label} Animals update failed: ${JSON.stringify(animalRes)}`);
+  assert.ok(animalRes.cageModalSurvived && animalRes.cageRenamedOk, `${label} Cage modal protection/rename failed: ${JSON.stringify(animalRes)}`);
+  assert.ok(animalRes.animalDraftPreserved, `${label} Animal detail draft preservation failed: ${JSON.stringify(animalRes)}`);
   assert.equal(animalRes.beforeAnimalBtns, 3);
   assert.equal(animalRes.afterAnimalBtns, 2);
 
@@ -558,8 +612,78 @@ async function runFullFeatureWorkflow(page, label) {
       throw new Error('Reagent stock cycle ok -> low failed');
     }
 
-    // Dilution Calculator: Batch paste sgRNA-1 500, sgRNA-2 58, sgRNA-3 30 -> 50 ng/uL
+    // Dilution Calculator: starts in simplified single mode with mM->uM, auto two-step recommendation & plan toggle
     document.querySelector('[data-action="set-biobank-subtab"][data-subtab="dilution"]').click();
+    await new Promise((r) => setTimeout(r, 80));
+    const singleDefaultOk =
+      Boolean(document.querySelector('[data-dilution-single-output]')) &&
+      !document.querySelector('.lab-dilution-table') &&
+      document.querySelector('details.lab-dilution-advanced')?.hasAttribute('open') === false;
+
+    const targetVolInput = document.querySelector('[data-action="dilution-param-input"][data-field="fixedFinalUl"]');
+    targetVolInput.value = '10';
+    targetVolInput.dispatchEvent(new Event('input', { bubbles: true }));
+    const sConc = document.querySelector('[data-action="dilution-single-input"][data-field="stockConc"]');
+    sConc.value = '5000';
+    sConc.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 120));
+    const singleText = document.body.innerText;
+    const singleTwoStepOk = singleText.includes('两步') && singleText.includes('①') && singleText.includes('②');
+
+    // Toggle to one-step comparison
+    document.querySelector('[data-action="dilution-set-plan-view"][data-plan-view="one_step"]')?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const oneStepToggleOk = document.body.innerText.includes('放大一步');
+
+    // Test mM -> uM
+    const tUnit = document.querySelector('[data-action="dilution-param-select"][data-field="targetUnit"]');
+    tUnit.value = 'µM';
+    tUnit.dispatchEvent(new Event('change', { bubbles: true }));
+    const sUnit = document.querySelector('[data-action="dilution-single-unit"]');
+    sUnit.value = 'mM';
+    sUnit.dispatchEvent(new Event('change', { bubbles: true }));
+    const sConcMm = document.querySelector('[data-action="dilution-single-input"][data-field="stockConc"]');
+    sConcMm.value = '10';
+    sConcMm.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 100));
+    const mmToUmOk = document.body.innerText.includes('10000') || document.body.innerText.includes('200×');
+
+    // Cross-unit 10 uM 100 nt ssRNA -> 50 ng/uL (should auto-open advanced MW section)
+    const tUnit2 = document.querySelector('[data-action="dilution-param-select"][data-field="targetUnit"]');
+    tUnit2.value = 'ng/µL';
+    tUnit2.dispatchEvent(new Event('change', { bubbles: true }));
+    const sUnit2 = document.querySelector('[data-action="dilution-single-unit"]');
+    sUnit2.value = 'µM';
+    sUnit2.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 80));
+    const mwAutoOpened = Boolean(document.querySelector('details.lab-dilution-advanced')?.hasAttribute('open'));
+    const lenInput = document.querySelector('[data-action="dilution-param-input"][data-field="lengthNt"]');
+    lenInput.value = '100';
+    lenInput.dispatchEvent(new Event('input', { bubbles: true }));
+    const sConcCross = document.querySelector('[data-action="dilution-single-input"][data-field="stockConc"]');
+    sConcCross.value = '10';
+    sConcCross.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 100));
+    const crossUnitOk = mwAutoOpened && document.body.innerText.includes('ng/µL') && (document.body.innerText.includes('321') || document.body.innerText.includes('µM'));
+
+    // Save record, export CSV, open history details & delete
+    const sName = document.querySelector('[data-action="dilution-single-input"][data-field="name"]');
+    if (sName) {
+      sName.value = 'HighStock-sgRNA';
+      sName.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    document.querySelector('[data-action="dilution-save-record"]').click();
+    await new Promise((r) => setTimeout(r, 150));
+    const savedCountOk = document.body.innerText.includes('稀释计算器 (1)');
+    window.__capturedDownloads = [];
+    document.querySelector('[data-action="dilution-export-csv"]').click();
+    await new Promise((r) => setTimeout(r, 200));
+    const csvDl = window.__capturedDownloads.find((d) => d.text.includes('HighStock-sgRNA') || d.type.includes('csv'));
+
+    // Switch to batch mode and verify Excel paste (fixed_stock=1 uL)
+    document.querySelector('[data-action="dilution-set-input-mode"][data-mode="batch"]').click();
+    await new Promise((r) => setTimeout(r, 80));
+    document.querySelector('[data-action="dilution-set-calc-mode"][data-mode="fixed_stock"]').click();
     document.querySelector('[data-action="dilution-toggle-paste"]').click();
     const ta = document.querySelector('[data-action="dilution-paste-input"]');
     ta.value = 'sgRNA-1\\t500\\nsgRNA-2\\t58\\nsgRNA-3\\t30';
@@ -573,44 +697,8 @@ async function runFullFeatureWorkflow(page, label) {
     const batchHasMicroWarn = rowNames.includes('sgRNA-2') && batchText.includes('微量移液提醒') && batchText.includes('放大一步');
     const batchHasLowConc = rowNames.includes('sgRNA-3') && batchText.includes('原液浓度不足');
 
-    // Single + fixed_final 5000 -> 50 (final 10 uL -> 0.1 uL stock -> triggers two-step & enlarged plan)
-    document.querySelector('[data-action="dilution-set-input-mode"][data-mode="single"]').click();
-    document.querySelector('[data-action="dilution-set-calc-mode"][data-mode="fixed_final"]').click();
-    const targetVolInput = document.querySelector('[data-action="dilution-param-input"][data-field="fixedFinalUl"]');
-    targetVolInput.value = '10';
-    targetVolInput.dispatchEvent(new Event('input', { bubbles: true }));
-    const sName = document.querySelector('[data-action="dilution-single-input"][data-field="name"]');
-    sName.value = 'HighStock-sgRNA';
-    sName.dispatchEvent(new Event('input', { bubbles: true }));
-    const sConc = document.querySelector('[data-action="dilution-single-input"][data-field="stockConc"]');
-    sConc.value = '5000';
-    sConc.dispatchEvent(new Event('input', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 120));
-    const singleText = document.body.innerText;
-    const singleTwoStepOk = singleText.includes('两步') && singleText.includes('放大');
-
-    // Cross-unit 10 uM 100 nt ssRNA -> 50 ng/uL
-    const lenInput = document.querySelector('[data-action="dilution-param-input"][data-field="lengthNt"]');
-    lenInput.value = '100';
-    lenInput.dispatchEvent(new Event('input', { bubbles: true }));
-    const sUnit = document.querySelector('[data-action="dilution-single-unit"]');
-    sUnit.value = 'µM';
-    sUnit.dispatchEvent(new Event('change', { bubbles: true }));
-    sConc.value = '10';
-    sConc.dispatchEvent(new Event('input', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 120));
-    const crossUnitText = document.body.innerText;
-    const crossUnitOk = crossUnitText.includes('ng/µL') && (crossUnitText.includes('321') || crossUnitText.includes('µM'));
-
-    // Save record, export CSV, then delete saved record
-    document.querySelector('[data-action="dilution-save-record"]').click();
-    await new Promise((r) => setTimeout(r, 150));
-    const savedCountOk = document.body.innerText.includes('稀释计算器 (1)');
-    window.__capturedDownloads = [];
-    document.querySelector('[data-action="dilution-export-csv"]').click();
-    await new Promise((r) => setTimeout(r, 200));
-    const csvDl = window.__capturedDownloads.find((d) => d.text.includes('HighStock-sgRNA') || d.type.includes('csv'));
-
+    document.querySelector('[data-action="dilution-toggle-history"]')?.click();
+    await new Promise((r) => setTimeout(r, 60));
     document.querySelector('[data-action="confirm-delete"]').click();
     document.querySelector('[data-action="confirm-delete-submit"]').click();
     await new Promise((r) => setTimeout(r, 150));
@@ -620,10 +708,13 @@ async function runFullFeatureWorkflow(page, label) {
       recipeBlankOk,
       recipeEditOk,
       sopCreated,
+      singleDefaultOk,
       batchHasSgrna1,
       batchHasMicroWarn,
       batchHasLowConc,
       singleTwoStepOk,
+      oneStepToggleOk,
+      mmToUmOk,
       crossUnitOk,
       savedCountOk,
       csvOk: Boolean(csvDl && csvDl.bomOk),
@@ -632,8 +723,9 @@ async function runFullFeatureWorkflow(page, label) {
   `);
   assert.ok(bioRes.recipeBlankOk && bioRes.recipeEditOk, `${label} recipe blank/edit failed: ${JSON.stringify(bioRes)}`);
   assert.ok(bioRes.sopCreated, `${label} SOP creation failed`);
+  assert.ok(bioRes.singleDefaultOk, `${label} simplified dilution default mode failed: ${JSON.stringify(bioRes)}`);
   assert.ok(bioRes.batchHasSgrna1 && bioRes.batchHasMicroWarn && bioRes.batchHasLowConc, `${label} batch dilution assertions failed: ${JSON.stringify(bioRes)}`);
-  assert.ok(bioRes.singleTwoStepOk, `${label} single two-step/enlarged plan failed`);
+  assert.ok(bioRes.singleTwoStepOk && bioRes.oneStepToggleOk && bioRes.mmToUmOk, `${label} single two-step/mM plan failed: ${JSON.stringify(bioRes)}`);
   assert.ok(bioRes.crossUnitOk, `${label} cross-unit molar conversion failed`);
   assert.ok(bioRes.savedCountOk && bioRes.csvOk && bioRes.deletedDilOk, `${label} dilution save/CSV/delete failed: ${JSON.stringify(bioRes)}`);
 
@@ -658,7 +750,11 @@ async function runFullFeatureWorkflow(page, label) {
 
     document.querySelector('[data-action="set-molecular-subtab"][data-subtab="gel"]').click();
     document.querySelector('[data-action="open-new-gel-modal"]').click();
-    document.querySelector('form[data-form="new-gel"]').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    const ngf = document.querySelector('form[data-form="new-gel"]');
+    const hasMarkerSelect = Boolean(ngf.querySelector('select[name="markerProfileId"]')) && !ngf.querySelector('input[name="ladderSpec"]');
+    if (!hasMarkerSelect) throw new Error('new-gel modal must use markerProfileId select without ladderSpec text input');
+    ngf.querySelector('[name="markerPlacement"]').value = 'first';
+    ngf.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await new Promise((r) => setTimeout(r, 150));
     document.querySelector('[data-action="add-gel-lane"]')?.click();
     await new Promise((r) => setTimeout(r, 120));
@@ -667,6 +763,34 @@ async function runFullFeatureWorkflow(page, label) {
   await page.uploadFile('input[data-action="gelnote-import-image"]', TEST_GEL_PNG);
 
   const gelRes = await page.evalJs(`
+    // Toggle Lane 5 as a second Marker with a different model than Lane 1
+    const toggleL5 = document.querySelector('[data-action="gel-lane-toggle-marker"][data-lane-number="5"]');
+    toggleL5?.click();
+    await new Promise((r) => setTimeout(r, 120));
+    const selL5 = document.querySelector('[data-action="gel-lane-marker-profile"][data-lane-number="5"]');
+    if (selL5) {
+      selL5.value = 'profile-50bp-ladder';
+      selL5.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 120));
+    }
+    const multiLaneMarkerOk =
+      document.querySelectorAll('[data-action="gel-lane-marker-profile"]').length === 2 &&
+      document.querySelector('[data-action="gel-lane-marker-profile"][data-lane-number="5"]')?.value === 'profile-50bp-ladder';
+
+    // Create custom Marker profile and verify it appears in dropdowns
+    document.querySelector('[data-action="open-custom-marker-modal"]').click();
+    await new Promise((r) => setTimeout(r, 60));
+    const cmf = document.querySelector('form[data-form="add-custom-marker"]');
+    cmf.querySelector('[name="name"]').value = 'Lab-Custom-6';
+    cmf.querySelector('[name="displayName"]').value = 'C-6';
+    cmf.querySelector('[name="bandsText"]').value = '3000, 1500, 1000, 500, 250, 100';
+    cmf.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 120));
+    const customProfileSaved = (window.__LAB_STORE__?.state?.customMarkerProfiles || []).some((p) => p.name === 'Lab-Custom-6');
+    document.querySelector('[data-action="close-modal"]')?.click();
+    await new Promise((r) => setTimeout(r, 60));
+    const customInDropdown = Boolean([...document.querySelectorAll('select[data-action="gelnote-default-profile"] option')].find((o) => o.textContent.includes('Lab-Custom-6')));
+
     // Check customizable genotype input with datalist
     const genoInput = document.querySelector('input[data-action="gel-lane-genotype"]');
     const listId = genoInput?.getAttribute('list') || '';
@@ -690,6 +814,51 @@ async function runFullFeatureWorkflow(page, label) {
     const cAfter = document.getElementById('gelnote-canvas');
     const pxAfter = [...cAfter.getContext('2d').getImageData(120, 120, 1, 1).data];
 
+    // Box two Marker lanes on canvas and confirm independent profile switching (M1 vs M2)
+    document.querySelector('[data-action="gelnote-tool"][data-tool="marker"]').click();
+    await new Promise((r) => setTimeout(r, 50));
+    const dragMarkerBox = (x1, y1, x2, y2) => {
+      const cv = document.getElementById('gelnote-canvas');
+      cv.scrollIntoView({ block: 'center' });
+      const rect = cv.getBoundingClientRect();
+      const sx = rect.width / cv.width;
+      const sy = rect.height / cv.height;
+      cv.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, button: 0, clientX: rect.left + x1 * sx, clientY: rect.top + y1 * sy }));
+      cv.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 1, clientX: rect.left + x2 * sx, clientY: rect.top + y2 * sy }));
+      cv.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1, clientX: rect.left + x2 * sx, clientY: rect.top + y2 * sy }));
+    };
+    const defSel = document.querySelector('[data-action="gelnote-default-profile"]');
+    defSel.value = 'profile-standard-dl2000';
+    defSel.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 40));
+    dragMarkerBox(60, 40, 140, 460);
+    await new Promise((r) => setTimeout(r, 160));
+    const defSel2 = document.querySelector('[data-action="gelnote-default-profile"]');
+    defSel2.value = 'profile-tiangen-marker-i';
+    defSel2.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 40));
+    dragMarkerBox(520, 40, 600, 460);
+    await new Promise((r) => setTimeout(r, 160));
+
+    const markerChips = [...document.querySelectorAll('[data-action="gelnote-select-marker"]')];
+    let multiMarkerSwitchOk = false;
+    if (markerChips.length === 2) {
+      markerChips[1].click();
+      await new Promise((r) => setTimeout(r, 60));
+      const mSel = document.querySelector('[data-action="gelnote-marker-profile"]');
+      if (mSel) {
+        mSel.value = 'profile-50bp-ladder';
+        mSel.dispatchEvent(new Event('change', { bubbles: true }));
+        await new Promise((r) => setTimeout(r, 120));
+      }
+      const curGel = window.__LAB_STORE__.state.assays.find((a) => a.type === 'dna_gel');
+      const mList = curGel?.gelNote?.markers || [];
+      multiMarkerSwitchOk =
+        mList.length === 2 &&
+        mList[0].profileId === 'profile-standard-dl2000' &&
+        mList[1].profileId === 'profile-50bp-ladder';
+    }
+
     // Text annotation on fresh attached canvas
     document.querySelector('[data-action="gelnote-tool"][data-tool="text"]').click();
     await new Promise((r) => setTimeout(r, 60));
@@ -700,10 +869,17 @@ async function runFullFeatureWorkflow(page, label) {
     cText.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.left + 150, clientY: r.top + 90 }));
     await new Promise((r) => setTimeout(r, 80));
     const tf = document.querySelector('form[data-form="gelnote-add-text"]');
-    assertTextModalOpen = Boolean(tf);
+    const assertTextModalOpen = Boolean(tf);
     tf.querySelector('[name="text"]').value = 'WT 450bp';
     tf.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await new Promise((r) => setTimeout(r, 150));
+
+    // Delete custom marker profile cleanly
+    document.querySelector('[data-action="open-custom-marker-modal"]').click();
+    await new Promise((r) => setTimeout(r, 60));
+    document.querySelector('[data-action="delete-custom-marker"]')?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    document.querySelector('[data-action="close-modal"]')?.click();
 
     const laneCount = document.querySelectorAll('[data-action="gel-lane-label"]').length;
     const delGelBtn = [...document.querySelectorAll('[data-action="confirm-delete"]')].find((b) => b.textContent.includes('删除胶图'));
@@ -714,6 +890,10 @@ async function runFullFeatureWorkflow(page, label) {
     return {
       canvasOk: cAfter.width === 800 && cAfter.height === 520,
       lutChanged: pxBefore.some((v, idx) => Math.abs(v - pxAfter[idx]) > 10),
+      multiLaneMarkerOk,
+      customProfileSaved,
+      customInDropdown,
+      multiMarkerSwitchOk,
       hasDatalist,
       assertTextModalOpen,
       laneCount,
@@ -722,6 +902,9 @@ async function runFullFeatureWorkflow(page, label) {
   `);
   assert.ok(gelRes.canvasOk, `${label} gel canvas size mismatch`);
   assert.ok(gelRes.lutChanged, `${label} gel LUT brightness+invert did not change canvas pixels`);
+  assert.ok(gelRes.multiLaneMarkerOk, `${label} multi-lane Marker toggle/profile failed: ${JSON.stringify(gelRes)}`);
+  assert.ok(gelRes.customProfileSaved && gelRes.customInDropdown, `${label} custom marker profile save/dropdown failed: ${JSON.stringify(gelRes)}`);
+  assert.ok(gelRes.multiMarkerSwitchOk, `${label} GelNote independent multi-marker switch failed: ${JSON.stringify(gelRes)}`);
   assert.ok(gelRes.hasDatalist, `${label} customizable genotype datalist missing`);
   assert.equal(gelRes.laneCount, 9, `${label} add lane expected 9 lanes`);
   assert.ok(gelRes.gelDeleted, `${label} gel delete failed`);

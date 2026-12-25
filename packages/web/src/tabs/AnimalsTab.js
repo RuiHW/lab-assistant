@@ -13,6 +13,21 @@ function genotypeBadgeClass(genotype) {
   return 'lab-badge--neutral';
 }
 
+export function readAnimalDetailDraft(rootEl) {
+  const form = rootEl?.querySelector?.('#edit-animal-form');
+  if (!form) return null;
+  const el = form.elements;
+  return {
+    earTag: String(el.earTag?.value ?? ''),
+    sex: String(el.sex?.value ?? 'M'),
+    cageId: String(el.cageId?.value ?? ''),
+    group: String(el.group?.value ?? ''),
+    genotype: String(el.genotype?.value ?? ''),
+    status: String(el.status?.value ?? 'alive'),
+    notes: String(el.notes?.value ?? '')
+  };
+}
+
 export function renderAnimalsTab(state) {
   const today = toLocalDateString(new Date());
 
@@ -392,32 +407,61 @@ export function renderAnimalsModal(state) {
     });
   }
 
-  if (modal.type === 'edit-cage-check') {
+  if (modal.type === 'edit-cage' || modal.type === 'edit-cage-check') {
     const cohort = state.cohorts.find((c) => c.cohortId === modal.cohortId);
     const cage = cohort?.cages.find((cg) => cg.cageId === modal.cageId);
     if (!cohort || !cage) return '';
     return renderModalShell({
-      title: `调整检查计划 · ${cage.cageId}`,
-      subtitle: cage.label,
+      title: `编辑笼位与巡检计划 · ${cage.cageId}`,
+      subtitle: `${cohort.name} · 修改笼位号将自动同步更新笼内小鼠与关联日程`,
       bodyHtml: `
-        <form id="edit-check-form" data-form="edit-cage-check" data-cohort-id="${escapeHtml(cohort.cohortId)}" data-cage-id="${escapeHtml(cage.cageId)}" class="lab-stack-md">
-          <label class="lab-field">
-            <span class="lab-label-sm">下次检查日期</span>
-            <input type="date" name="nextCheckAt" class="lab-input" value="${escapeHtml(cage.nextCheckAt.slice(0, 10))}" required />
-          </label>
-          <label class="lab-field">
-            <span class="lab-label-sm">循环检查周期（天）</span>
-            <input type="number" name="checkIntervalDays" class="lab-input" min="1" max="90" value="${cage.checkIntervalDays}" required />
-          </label>
-          <label class="lab-field">
-            <span class="lab-label-sm">检查目的 / 关注重点</span>
-            <input type="text" name="checkPurpose" class="lab-input" value="${escapeHtml(cage.checkPurpose)}" required />
-          </label>
+        <form id="edit-cage-form" data-form="edit-cage" data-cohort-id="${escapeHtml(cohort.cohortId)}" data-cage-id="${escapeHtml(cage.cageId)}" class="lab-stack-md">
+          <div class="lab-inset-box lab-stack-sm">
+            <div class="lab-label-sm">基本信息</div>
+            <div class="lab-grid-2">
+              <label class="lab-field">
+                <span class="lab-label-sm">笼位编号 (笼位号) *</span>
+                <input type="text" name="cageId" class="lab-input lab-mono" value="${escapeHtml(cage.cageId)}" required />
+              </label>
+              <label class="lab-field">
+                <span class="lab-label-sm">笼位名称 / 标签 *</span>
+                <input type="text" name="label" class="lab-input" value="${escapeHtml(cage.label)}" required />
+              </label>
+            </div>
+            <div class="lab-grid-2">
+              <label class="lab-field">
+                <span class="lab-label-sm">饲养位置</span>
+                <input type="text" name="location" class="lab-input" value="${escapeHtml(cage.location || '')}" />
+              </label>
+              <label class="lab-field">
+                <span class="lab-label-sm">分组标签</span>
+                <input type="text" name="group" class="lab-input" value="${escapeHtml(cage.group || '')}" />
+              </label>
+            </div>
+          </div>
+
+          <div class="lab-inset-box lab-stack-sm">
+            <div class="lab-label-sm">巡检计划</div>
+            <div class="lab-grid-2">
+              <label class="lab-field">
+                <span class="lab-label-sm">下次检查日期 *</span>
+                <input type="date" name="nextCheckAt" class="lab-input lab-mono" value="${escapeHtml((cage.nextCheckAt || '').slice(0, 10))}" required />
+              </label>
+              <label class="lab-field">
+                <span class="lab-label-sm">循环检查周期（天） *</span>
+                <input type="number" name="checkIntervalDays" class="lab-input lab-mono" min="1" max="90" value="${cage.checkIntervalDays ?? 3}" required />
+              </label>
+            </div>
+            <label class="lab-field">
+              <span class="lab-label-sm">检查目的 / 关注重点 *</span>
+              <input type="text" name="checkPurpose" class="lab-input" value="${escapeHtml(cage.checkPurpose || '常规巡检')}" required />
+            </label>
+          </div>
         </form>
       `,
       footerHtml: `
         <button type="button" class="lab-btn lab-btn--secondary" data-action="close-modal">取消</button>
-        <button type="submit" form="edit-check-form" class="lab-btn lab-btn--primary">保存计划</button>
+        <button type="submit" form="edit-cage-form" class="lab-btn lab-btn--primary">保存笼位与计划</button>
       `
     });
   }
@@ -645,41 +689,18 @@ export function renderAnimalsModal(state) {
     });
   }
 
-  if (modal.type === 'edit-cage') {
-    const cohort = state.cohorts.find((c) => c.cohortId === modal.cohortId);
-    const cage = cohort?.cages.find((cg) => cg.cageId === modal.cageId);
-    if (!cohort || !cage) return '';
-    return renderModalShell({
-      title: `编辑笼位信息 · ${cage.cageId}`,
-      bodyHtml: `
-        <form id="edit-cage-form" data-form="edit-cage" data-cohort-id="${escapeHtml(cohort.cohortId)}" data-cage-id="${escapeHtml(cage.cageId)}" class="lab-stack-md">
-          <label class="lab-field">
-            <span class="lab-label-sm">笼位名称 / 标签 *</span>
-            <input type="text" name="label" class="lab-input" value="${escapeHtml(cage.label)}" required />
-          </label>
-          <div class="lab-grid-2">
-            <label class="lab-field">
-              <span class="lab-label-sm">饲养位置</span>
-              <input type="text" name="location" class="lab-input" value="${escapeHtml(cage.location || '')}" />
-            </label>
-            <label class="lab-field">
-              <span class="lab-label-sm">分组标签</span>
-              <input type="text" name="group" class="lab-input" value="${escapeHtml(cage.group || '')}" />
-            </label>
-          </div>
-        </form>
-      `,
-      footerHtml: `
-        <button type="button" class="lab-btn lab-btn--secondary" data-action="close-modal">取消</button>
-        <button type="submit" form="edit-cage-form" class="lab-btn lab-btn--primary">保存笼位</button>
-      `
-    });
-  }
-
   if (modal.type === 'animal-detail') {
     const cohort = state.cohorts.find((c) => c.cohortId === modal.cohortId);
     const animal = cohort?.animals.find((a) => a.animalId === modal.animalId);
     if (!cohort || !animal) return '';
+    const draft = modal.draft || {};
+    const draftEarTag = draft.earTag ?? animal.earTag;
+    const draftSex = draft.sex ?? animal.sex;
+    const draftCageId = draft.cageId ?? animal.cageId;
+    const draftGroup = draft.group ?? (animal.group || '');
+    const draftGenotype = draft.genotype ?? (animal.genotype || '待鉴定');
+    const draftStatus = draft.status ?? animal.status;
+    const draftNotes = draft.notes ?? (animal.notes || '');
 
     const linkedSamples = [];
     for (const box of state.biobank) {
@@ -710,13 +731,13 @@ export function renderAnimalsModal(state) {
             <div class="lab-grid-3">
               <label class="lab-field">
                 <span class="lab-text-xs lab-text-muted">耳标号 *</span>
-                <input type="text" name="earTag" class="lab-input lab-input--sm" value="${escapeHtml(animal.earTag)}" required />
+                <input type="text" name="earTag" class="lab-input lab-input--sm" value="${escapeHtml(draftEarTag)}" required />
               </label>
               <label class="lab-field">
                 <span class="lab-text-xs lab-text-muted">性别</span>
                 <select name="sex" class="lab-input lab-input--sm">
-                  <option value="M" ${animal.sex === 'M' ? 'selected' : ''}>M (雄)</option>
-                  <option value="F" ${animal.sex === 'F' ? 'selected' : ''}>F (雌)</option>
+                  <option value="M" ${draftSex === 'M' ? 'selected' : ''}>M (雄)</option>
+                  <option value="F" ${draftSex === 'F' ? 'selected' : ''}>F (雌)</option>
                 </select>
               </label>
               <label class="lab-field">
@@ -725,7 +746,7 @@ export function renderAnimalsModal(state) {
                   ${(cohort.cages || [])
                     .map(
                       (cg) =>
-                        `<option value="${escapeHtml(cg.cageId)}" ${animal.cageId === cg.cageId ? 'selected' : ''}>${escapeHtml(cg.cageId)}</option>`
+                        `<option value="${escapeHtml(cg.cageId)}" ${draftCageId === cg.cageId ? 'selected' : ''}>${escapeHtml(cg.cageId)}</option>`
                     )
                     .join('')}
                 </select>
@@ -734,25 +755,25 @@ export function renderAnimalsModal(state) {
             <div class="lab-grid-3">
               <label class="lab-field">
                 <span class="lab-text-xs lab-text-muted">分组</span>
-                <input type="text" name="group" class="lab-input lab-input--sm" value="${escapeHtml(animal.group || '')}" />
+                <input type="text" name="group" class="lab-input lab-input--sm" value="${escapeHtml(draftGroup)}" />
               </label>
               <label class="lab-field">
                 <span class="lab-text-xs lab-text-muted">基因型</span>
-                <input type="text" name="genotype" class="lab-input lab-input--sm" value="${escapeHtml(animal.genotype || '待鉴定')}" />
+                <input type="text" name="genotype" class="lab-input lab-input--sm" value="${escapeHtml(draftGenotype)}" />
               </label>
               <label class="lab-field">
                 <span class="lab-text-xs lab-text-muted">状态</span>
                 <select name="status" class="lab-input lab-input--sm">
-                  <option value="alive" ${animal.status === 'alive' ? 'selected' : ''}>在笼 (alive)</option>
-                  <option value="harvested" ${animal.status === 'harvested' ? 'selected' : ''}>已取材 (harvested)</option>
-                  <option value="euthanized" ${animal.status === 'euthanized' ? 'selected' : ''}>安乐死 (euthanized)</option>
-                  <option value="dead" ${animal.status === 'dead' ? 'selected' : ''}>自然死亡 (dead)</option>
+                  <option value="alive" ${draftStatus === 'alive' ? 'selected' : ''}>在笼 (alive)</option>
+                  <option value="harvested" ${draftStatus === 'harvested' ? 'selected' : ''}>已取材 (harvested)</option>
+                  <option value="euthanized" ${draftStatus === 'euthanized' ? 'selected' : ''}>安乐死 (euthanized)</option>
+                  <option value="dead" ${draftStatus === 'dead' ? 'selected' : ''}>自然死亡 (dead)</option>
                 </select>
               </label>
             </div>
             <label class="lab-field">
               <span class="lab-text-xs lab-text-muted">备注</span>
-              <input type="text" name="notes" class="lab-input lab-input--sm" value="${escapeHtml(animal.notes || '')}" />
+              <input type="text" name="notes" class="lab-input lab-input--sm" value="${escapeHtml(draftNotes)}" />
             </label>
           </form>
 

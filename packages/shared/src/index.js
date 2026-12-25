@@ -97,3 +97,11 @@ export {
 export {
   renderScatterBarChartSvg
 } from './charts.js';
+
+export {
+  shiftMonthDate,
+  getWeekStartDate,
+  buildMonthCalendarDays,
+  buildWeekCalendarDays,
+  collectCalendarEvents
+} from './calendar.js';

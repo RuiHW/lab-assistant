@@ -10,7 +10,9 @@ import {
   validateGridDimensions
 } from '../../../shared/src/index.js';
 import {
+  DEFAULT_MARKER_PROFILES,
   WB_TARGET_COLORS,
+  createCustomMarkerProfile,
   createDefaultWbAssay,
   suggestWbCutLines
 } from '../../../gelnote-core/src/index.js';
@@ -220,36 +222,105 @@ export const molecularMethods = {
     return true;
   },
 
-  async createCustomGel({ name, gelPercent = 1.5, ladderSpec = 'DL2000 DNA Marker', laneCount = 8 }) {
-    const count = Math.max(2, Math.min(24, Number.parseInt(laneCount, 10) || 8));
-    const lanes = [
-      {
-        laneNumber: 1,
-        label: ladderSpec,
-        isLadder: true,
-        cohortId: null,
-        animalId: null,
-        expectedBandsBp: [2000, 1000, 750, 500, 250, 100],
-        observedBandsBp: [2000, 1000, 750, 500, 250, 100],
-        calledGenotype: '',
-        syncedToAnimal: false,
-        notes: 'DNA Ladder'
-      }
-    ];
-    for (let i = 2; i <= count; i += 1) {
-      lanes.push({
-        laneNumber: i,
-        label: i === count ? 'NTC' : `Sample-${i - 1}`,
-        isLadder: false,
-        cohortId: null,
-        animalId: null,
-        expectedBandsBp: [],
-        observedBandsBp: [],
-        calledGenotype: '',
-        syncedToAnimal: false,
-        notes: ''
-      });
+  getAllDnaMarkerProfiles() {
+    const custom = Array.isArray(this.state?.customMarkerProfiles) ? this.state.customMarkerProfiles : [];
+    return [...DEFAULT_MARKER_PROFILES, ...custom];
+  },
+
+  _syncGelLadderSummary(gel) {
+    const allProfiles = this.getAllDnaMarkerProfiles();
+    const markerLanes = (gel.lanes || []).filter((l) => l.isLadder);
+    if (markerLanes.length === 0) {
+      gel.ladderSpec = gel.ladderSpec && gel.ladderSpec !== '未指定 Marker' ? gel.ladderSpec : '未指定 Marker';
+      return;
     }
+    const specs = [];
+    const bandSet = new Set();
+    for (const lane of markerLanes) {
+      const p = allProfiles.find((x) => x.id === lane.markerProfileId);
+      specs.push(p ? p.displayName || p.name : lane.label);
+      const bands = lane.observedBandsBp?.length ? lane.observedBandsBp : lane.expectedBandsBp || p?.bands || [];
+      for (const b of bands) {
+        if (Number.isFinite(Number(b)) && Number(b) > 0) bandSet.add(Number(b));
+      }
+    }
+    gel.ladderSpec = Array.from(new Set(specs)).join(' / ');
+    if (bandSet.size > 0) {
+      gel.ladderBands = Array.from(bandSet).sort((a, b) => b - a);
+    }
+  },
+
+  async createCustomGel({
+    name,
+    gelPercent = 1.5,
+    markerProfileId = '',
+    markerPlacement = 'first',
+    markerLanesCustom = '',
+    ladderSpec = '',
+    laneCount = 8
+  }) {
+    const count = Math.max(2, Math.min(24, Number.parseInt(laneCount, 10) || 8));
+    const allProfiles = this.getAllDnaMarkerProfiles();
+    let chosenProfile = markerProfileId ? allProfiles.find((p) => p.id === markerProfileId) || null : null;
+    if (!chosenProfile && !markerProfileId && ladderSpec) {
+      chosenProfile =
+        allProfiles.find((p) => p.name === ladderSpec || p.displayName === ladderSpec) ||
+        allProfiles.find((p) => p.id === 'profile-standard-dl2000') ||
+        DEFAULT_MARKER_PROFILES[4];
+    }
+
+    const markerLaneNums = new Set();
+    if (chosenProfile && markerPlacement !== 'none') {
+      if (markerPlacement === 'both') {
+        markerLaneNums.add(1);
+        markerLaneNums.add(count);
+      } else if (markerPlacement === 'custom') {
+        const parsed = String(markerLanesCustom || '')
+          .split(/[,，;\s]+/)
+          .map((v) => Number.parseInt(v.trim(), 10))
+          .filter((n) => Number.isInteger(n) && n >= 1 && n <= count);
+        for (const n of parsed) markerLaneNums.add(n);
+      } else {
+        markerLaneNums.add(1);
+      }
+    }
+
+    const lanes = [];
+    let sampleSeq = 1;
+    for (let i = 1; i <= count; i += 1) {
+      if (markerLaneNums.has(i) && chosenProfile) {
+        lanes.push({
+          laneNumber: i,
+          label: chosenProfile.displayName || chosenProfile.name,
+          isLadder: true,
+          markerProfileId: chosenProfile.id,
+          cohortId: null,
+          animalId: null,
+          expectedBandsBp: [...chosenProfile.bands],
+          observedBandsBp: [...chosenProfile.bands],
+          calledGenotype: '',
+          syncedToAnimal: false,
+          notes: 'DNA Marker'
+        });
+      } else {
+        const isLastSample = i === count && !markerLaneNums.has(count) && count >= 3;
+        lanes.push({
+          laneNumber: i,
+          label: isLastSample ? 'NTC' : `Sample-${sampleSeq}`,
+          isLadder: false,
+          markerProfileId: null,
+          cohortId: null,
+          animalId: null,
+          expectedBandsBp: [],
+          observedBandsBp: [],
+          calledGenotype: '',
+          syncedToAnimal: false,
+          notes: ''
+        });
+        if (!isLastSample) sampleSeq += 1;
+      }
+    }
+
     const assayId = uid('assay-gel');
     const gel = {
       assayId,
@@ -260,8 +331,9 @@ export const molecularMethods = {
       buffer: '1× TAE',
       voltage: 120,
       runMinutes: 35,
-      ladderSpec,
-      ladderBands: [2000, 1000, 750, 500, 250, 100],
+      defaultMarkerProfileId: chosenProfile?.id || null,
+      ladderSpec: chosenProfile ? chosenProfile.name : ladderSpec || '未指定 Marker',
+      ladderBands: chosenProfile ? [...chosenProfile.bands] : [2000, 1000, 750, 500, 250, 100],
       imageUrl: '',
       genotypeRules: [
         { genotype: 'WT', bandsBp: [420], color: '#3F6F58' },
@@ -271,6 +343,7 @@ export const molecularMethods = {
       lanes,
       notes: ''
     };
+    this._syncGelLadderSummary(gel);
 
     const res = validateAssay(gel);
     if (!res.ok) {
@@ -279,8 +352,111 @@ export const molecularMethods = {
     }
     await this.adapter.put('assays', res.data);
     this.state.selectedGelId = assayId;
+    if (chosenProfile) {
+      this.state.gelNoteProfileId = chosenProfile.id;
+    }
     await this.reloadAll();
     this.toast(`已新建核酸胶「${res.data.name}」`, 'success');
+    return true;
+  },
+
+  async toggleGelLaneMarker(assayId, laneNumber, markerProfileId = '') {
+    const gel = clone(this.state.assays.find((a) => a.assayId === assayId && a.type === 'dna_gel'));
+    if (!gel) return false;
+    const lane = gel.lanes.find((l) => l.laneNumber === laneNumber);
+    if (!lane) return false;
+
+    const allProfiles = this.getAllDnaMarkerProfiles();
+    if (lane.isLadder) {
+      lane.isLadder = false;
+      lane.markerProfileId = null;
+      lane.expectedBandsBp = [];
+      lane.observedBandsBp = [];
+      lane.label = `Sample-${lane.laneNumber}`;
+      lane.notes = '';
+    } else {
+      const preferredId = markerProfileId || gel.defaultMarkerProfileId || this.state.gelNoteProfileId || 'profile-standard-dl2000';
+      const profile = allProfiles.find((p) => p.id === preferredId) || allProfiles[0];
+      lane.isLadder = true;
+      lane.markerProfileId = profile.id;
+      lane.label = profile.displayName || profile.name;
+      lane.animalId = null;
+      lane.cohortId = null;
+      lane.calledGenotype = '';
+      lane.syncedToAnimal = false;
+      lane.expectedBandsBp = [...profile.bands];
+      lane.observedBandsBp = [...profile.bands];
+      lane.notes = 'DNA Marker';
+    }
+    this._syncGelLadderSummary(gel);
+    const res = validateAssay(gel);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('assays', res.data);
+    await this.reloadAll();
+    this.toast(lane.isLadder ? `已将 L${laneNumber} 设为 Marker（${lane.label}）` : `已将 L${laneNumber} 改为样本泳道`, 'info');
+    return true;
+  },
+
+  async setGelLaneMarkerProfile(assayId, laneNumber, markerProfileId) {
+    const gel = clone(this.state.assays.find((a) => a.assayId === assayId && a.type === 'dna_gel'));
+    if (!gel) return false;
+    const lane = gel.lanes.find((l) => l.laneNumber === laneNumber);
+    if (!lane) return false;
+    const profile = this.getAllDnaMarkerProfiles().find((p) => p.id === markerProfileId);
+    if (!profile) {
+      this.toast('未找到所选 Marker 型号', 'error');
+      return false;
+    }
+    lane.isLadder = true;
+    lane.markerProfileId = profile.id;
+    lane.label = profile.displayName || profile.name;
+    lane.expectedBandsBp = [...profile.bands];
+    lane.observedBandsBp = [...profile.bands];
+    this._syncGelLadderSummary(gel);
+    const res = validateAssay(gel);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('assays', res.data);
+    await this.reloadAll();
+    this.toast(`L${laneNumber} Marker 型号已切换为「${profile.name}」`, 'success');
+    return true;
+  },
+
+  async addCustomMarkerProfile({ name, displayName = '', bandsText = '', labelSide = 'right', note = '' }) {
+    const built = createCustomMarkerProfile({
+      name,
+      displayName,
+      bands: bandsText,
+      labelSide,
+      note
+    });
+    if (!built.ok) {
+      this.toast(built.errors.join('；'), 'error');
+      return false;
+    }
+    const existing = Array.isArray(this.state.customMarkerProfiles) ? [...this.state.customMarkerProfiles] : [];
+    const next = [...existing, built.profile];
+    await this.adapter.put('meta', { key: 'custom_marker_profiles_v1', value: next });
+    this.state.gelNoteProfileId = built.profile.id;
+    await this.reloadAll();
+    this.toast(`已保存自定义 Marker「${built.profile.name}」`, 'success');
+    return built.profile;
+  },
+
+  async deleteCustomMarkerProfile(profileId) {
+    const existing = Array.isArray(this.state.customMarkerProfiles) ? this.state.customMarkerProfiles : [];
+    const next = existing.filter((p) => p.id !== profileId);
+    await this.adapter.put('meta', { key: 'custom_marker_profiles_v1', value: next });
+    if (this.state.gelNoteProfileId === profileId) {
+      this.state.gelNoteProfileId = 'profile-vazyme-dl2000-plus';
+    }
+    await this.reloadAll();
+    this.toast('已删除自定义 Marker 型号', 'info');
     return true;
   },
 
@@ -293,6 +469,7 @@ export const molecularMethods = {
       laneNumber: nextNum,
       label: (label || '').trim() || `Sample-${nextNum}`,
       isLadder: false,
+      markerProfileId: null,
       cohortId: null,
       animalId: null,
       expectedBandsBp: [],
@@ -317,15 +494,12 @@ export const molecularMethods = {
     if (!gel) return false;
     const target = gel.lanes.find((l) => l.laneNumber === laneNumber);
     if (!target) return false;
-    if (target.isLadder) {
-      this.toast('Marker 泳道不可删除', 'error');
-      return false;
-    }
     if (gel.lanes.length <= 1) {
       this.toast('至少保留 1 个泳道', 'error');
       return false;
     }
     gel.lanes = gel.lanes.filter((l) => l.laneNumber !== laneNumber);
+    this._syncGelLadderSummary(gel);
     const res = validateAssay(gel);
     if (!res.ok) {
       this.toast(res.errors.join('；'), 'error');

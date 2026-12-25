@@ -14,6 +14,7 @@ import {
   clamp,
   computeWbMigrationRatio,
   computeWbQuantSummary,
+  createCustomMarkerProfile,
   createDefaultWbAssay,
   createSyntheticGelImageData,
   detectMarkerRegion,
@@ -23,6 +24,7 @@ import {
   inferLaneGroupName,
   inspectImageHeader,
   measureStripDensitometry,
+  parseMarkerBandsInput,
   parseProfilesCsv,
   profilesToCsv,
   readPngDpi,
@@ -471,3 +473,31 @@ test('WB raw-pixel ROI densitometry, dual polarities, control normalization, SVG
   assert.ok(csv.includes('[Group Summary]'));
   assert.ok(csv.includes('p-ERK,KO,2,'));
 });
+
+test('standard DNA marker additions, band parser, and custom marker profile validation', () => {
+  const stdDl2000 = DEFAULT_MARKER_PROFILES.find((p) => p.id === 'profile-standard-dl2000');
+  assert.ok(stdDl2000);
+  assert.deepEqual(stdDl2000.bands, [2000, 1000, 750, 500, 250, 100]);
+  assert.ok(DEFAULT_MARKER_PROFILES.some((p) => p.id === 'profile-standard-dl1000'));
+  assert.ok(DEFAULT_MARKER_PROFILES.some((p) => p.id === 'profile-50bp-ladder'));
+  assert.ok(DEFAULT_MARKER_PROFILES.some((p) => p.id === 'profile-dl10000'));
+
+  assert.deepEqual(parseMarkerBandsInput('100bp, 500，2000; 750\n500 1000 bad -5'), [2000, 1000, 750, 500, 100]);
+
+  const invalid = createCustomMarkerProfile({ name: '空', bands: '500' });
+  assert.equal(invalid.ok, false);
+  assert.ok(invalid.errors.length >= 1);
+
+  const valid = createCustomMarkerProfile({
+    name: '自配 6 带 Marker',
+    displayName: 'Custom-6',
+    bands: '100, 250, 500, 1000, 1500, 3000',
+    labelSide: 'left',
+    note: 'PCR 鉴定专用'
+  });
+  assert.equal(valid.ok, true);
+  assert.equal(valid.profile.custom, true);
+  assert.equal(valid.profile.labelSide, 'left');
+  assert.deepEqual(valid.profile.bands, [3000, 1500, 1000, 500, 250, 100]);
+});
+

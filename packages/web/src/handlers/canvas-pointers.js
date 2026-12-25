@@ -8,7 +8,7 @@ import {
   sideAnchorOnLane
 } from '../../../gelnote-core/src/index.js';
 import { uid } from '../utils/dom.js';
-import { getGelRuntime, handleDetectMarkerBox } from '../components/GelAnnotator.js';
+import { getAllDnaMarkerProfiles, getGelRuntime, handleDetectMarkerBox } from '../components/GelAnnotator.js';
 import { getWbStripRawImageData, hitTestWbRoi } from '../components/WbWorkbench.js';
 
 export function bindCanvasPointerHandlers(ctx) {
@@ -38,7 +38,11 @@ export function bindCanvasPointerHandlers(ctx) {
       const pt = getCanvasPoint(roiCanvas, event);
       const hit = hitTestWbRoi(roiCanvas, strip, pt);
       if (!hit) return;
-      roiCanvas.setPointerCapture?.(event.pointerId);
+      try {
+        roiCanvas.setPointerCapture?.(event.pointerId);
+      } catch (_err) {
+        // Ignore synthetic/unsupported pointer capture
+      }
       setWbRoiDragState({
         assayId,
         stripId,
@@ -58,7 +62,11 @@ export function bindCanvasPointerHandlers(ctx) {
     const tool = canvas.dataset.tool || store.state.gelNoteTool || 'marker';
     if (tool !== 'marker') return;
     const pt = getCanvasPoint(canvas, event);
-    canvas.setPointerCapture?.(event.pointerId);
+    try {
+      canvas.setPointerCapture?.(event.pointerId);
+    } catch (_err) {
+      // Ignore synthetic/unsupported pointer capture
+    }
     setGelDragState({
       assayId: canvas.dataset.assayId,
       pointerId: event.pointerId,
@@ -151,7 +159,13 @@ export function bindCanvasPointerHandlers(ctx) {
     let newMarkerId = null;
     let detectedRes = null;
     await store.saveGelAssay(box.assayId, (gel) => {
-      detectedRes = handleDetectMarkerBox(gel, box, store.state.gelNoteProfileId, entry);
+      detectedRes = handleDetectMarkerBox(
+        gel,
+        box,
+        store.state.gelNoteProfileId,
+        entry,
+        getAllDnaMarkerProfiles(store.state)
+      );
       newMarkerId = detectedRes?.id || null;
       updateGelSidecar(gel, null, null);
     });

@@ -506,9 +506,13 @@ export function validateAssay(input) {
   if (!isFiniteNumber(input.gelPercent) || input.gelPercent <= 0) {
     errors.push('gelPercent 必须为正数');
   }
-  if (!isNonEmptyString(input.ladderSpec)) errors.push('ladderSpec 不能为空');
-  if (!Array.isArray(input.ladderBands) || input.ladderBands.length === 0) {
-    errors.push('ladderBands 必须为非空数组');
+  const ladderSpecClean = isNonEmptyString(input.ladderSpec) ? input.ladderSpec.trim() : '未指定 Marker';
+  const ladderBandsClean =
+    Array.isArray(input.ladderBands) && input.ladderBands.length > 0
+      ? input.ladderBands.map((v) => Number(v)).filter((v) => Number.isFinite(v) && v > 0)
+      : [2000, 1000, 750, 500, 250, 100];
+  if (ladderBandsClean.length === 0) {
+    ladderBandsClean.push(2000, 1000, 750, 500, 250, 100);
   }
   if (!Array.isArray(input.lanes) || input.lanes.length === 0) {
     errors.push('lanes 必须为非空数组');
@@ -548,6 +552,9 @@ export function validateAssay(input) {
 
   return pass({
     ...input,
+    ladderSpec: ladderSpecClean,
+    ladderBands: ladderBandsClean,
+    defaultMarkerProfileId: isNonEmptyString(input.defaultMarkerProfileId) ? input.defaultMarkerProfileId.trim() : null,
     buffer: input.buffer || '1× TAE',
     voltage: input.voltage ?? 120,
     runMinutes: input.runMinutes ?? 35,
@@ -558,6 +565,7 @@ export function validateAssay(input) {
     lanes: input.lanes.map((l) => ({
       ...l,
       isLadder: Boolean(l.isLadder),
+      markerProfileId: isNonEmptyString(l.markerProfileId) ? l.markerProfileId.trim() : null,
       cohortId: l.cohortId || null,
       animalId: l.animalId || null,
       expectedBandsBp: Array.isArray(l.expectedBandsBp) ? l.expectedBandsBp : [],

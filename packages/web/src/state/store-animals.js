@@ -239,17 +239,72 @@ export const animalMethods = {
     if (!cohort) return false;
     const cage = cohort.cages.find((cg) => cg.cageId === cageId);
     if (!cage) return false;
-    cage.label = (patch.label || '').trim() || cage.cageId;
+
+    const nextId = String(patch.newCageId ?? cage.cageId).trim();
+    if (!nextId) {
+      this.toast('笼位编号不能为空', 'error');
+      return false;
+    }
+    if (nextId !== cageId && cohort.cages.some((cg) => cg.cageId === nextId)) {
+      this.toast(`笼位编号「${nextId}」已存在于该批次中`, 'error');
+      return false;
+    }
+
+    cage.cageId = nextId;
+    cage.label = (patch.label || '').trim() || nextId;
     cage.location = (patch.location || '').trim();
     cage.group = (patch.group || '').trim();
+    if (patch.nextCheckAt !== undefined && String(patch.nextCheckAt).trim()) {
+      cage.nextCheckAt = String(patch.nextCheckAt).trim();
+    }
+    if (patch.checkIntervalDays !== undefined) {
+      cage.checkIntervalDays = Math.max(1, Number(patch.checkIntervalDays) || 3);
+    }
+    if (patch.checkPurpose !== undefined) {
+      cage.checkPurpose = String(patch.checkPurpose || '').trim() || '常规巡检';
+    }
+
+    if (nextId !== cageId) {
+      for (const animal of cohort.animals || []) {
+        if (animal.cageId === cageId) {
+          animal.cageId = nextId;
+        }
+      }
+    }
+
     const res = validateCohort(cohort);
     if (!res.ok) {
       this.toast(res.errors.join('；'), 'error');
       return false;
     }
     await this.adapter.put('cohorts', res.data);
+
+    if (nextId !== cageId) {
+      for (const sched of this.state.schedules || []) {
+        let changed = false;
+        const cloned = clone(sched);
+        for (const step of cloned.steps || []) {
+          if (
+            (!step.linkedCohortId || step.linkedCohortId === cohortId) &&
+            Array.isArray(step.linkedCageIds) &&
+            step.linkedCageIds.includes(cageId)
+          ) {
+            step.linkedCageIds = step.linkedCageIds.map((id) => (id === cageId ? nextId : id));
+            changed = true;
+          }
+        }
+        if (changed) {
+          const sRes = validateSchedule(cloned);
+          if (sRes.ok) await this.adapter.put('schedules', sRes.data);
+        }
+      }
+      if (this.state.highlightedCageId === cageId) {
+        this.state.highlightedCageId = nextId;
+      }
+    }
+
     await this.reloadAll();
-    this.toast(`已更新笼位 ${cage.cageId}`, 'success');
+    this.toast(`已更新笼位 ${nextId}`, 'success');
     return true;
   },
 

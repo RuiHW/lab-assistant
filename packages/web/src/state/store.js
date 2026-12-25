@@ -59,7 +59,7 @@ export class LabStore {
       onStateChange: (driveStatus) => {
         if (this.state.ready) {
           this.state.driveStatus = driveStatus;
-          this.emit();
+          this.emit('shell');
         }
       }
     });
@@ -106,6 +106,9 @@ export class LabStore {
 
       // UI selections & filters
       todaySelectedDate: null,
+      todayCalendarMode: 'month', // 'month' | 'week'
+      todayCalendarCursor: null,
+      todayCalendarFilter: 'all', // 'all' | 'step' | 'cage_check' | 'breeding_milestone'
       animalFilter: 'all', // 'all' | 'due'
       selectedCohortFilter: 'all',
       highlightedCageId: null,
@@ -135,6 +138,7 @@ export class LabStore {
       gelNoteProfileId: 'profile-vazyme-dl2000-plus',
       gelNoteSelectedMarkerId: null,
       gelNoteSelectedTarget: null,
+      customMarkerProfiles: [],
 
       selectedWbId: null,
       wbViewMode: 'planner', // 'planner' | 'montage' | 'densitometry'
@@ -383,6 +387,11 @@ export class LabStore {
         ? this.state.recipeTargetVolumeMl
         : currentRecipe?.baseVolumeMl || 100;
 
+    const customProfilesRec = await this.adapter.get('meta', 'custom_marker_profiles_v1').catch(() => null);
+    const customMarkerProfiles = Array.isArray(customProfilesRec?.value)
+      ? customProfilesRec.value.filter((p) => p && p.id && p.name && Array.isArray(p.bands) && p.bands.length >= 2)
+      : [];
+
     this.setState({
       ...loaded,
       selectedPlateId,
@@ -393,7 +402,8 @@ export class LabStore {
       selectedRecipeId,
       weightCohortId,
       selectedProjectId,
-      recipeTargetVolumeMl
+      recipeTargetVolumeMl,
+      customMarkerProfiles
     });
 
     this.notifications
@@ -1035,6 +1045,10 @@ export class LabStore {
     this.state.expandedDilutionIds = [];
     this.state.expandedAuditIds = [];
     this.state.todaySelectedDate = null;
+    this.state.todayCalendarMode = 'month';
+    this.state.todayCalendarCursor = null;
+    this.state.todayCalendarFilter = 'all';
+    this.state.customMarkerProfiles = [];
     this.state.dilutionDraft = createDefaultDilutionDraft();
     await this.reloadAll();
     this.toast('已清空全部本地数据', 'info');

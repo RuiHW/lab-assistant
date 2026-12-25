@@ -13,6 +13,7 @@ import { escapeHtml, formatTimeClock } from './utils/dom.js';
 import { iconHtml } from './components/Icons.js';
 import { renderModalShell } from './components/Modal.js';
 import {
+  getAllDnaMarkerProfiles,
   getGelRuntime,
   handleAddBandOnMarker,
   paintGelCanvas
@@ -358,13 +359,14 @@ export function mountLabApp(rootEl) {
 
   const updateGelSidecar = (gel, reviewedBy = undefined, reviewedAt = undefined) => {
     if (!gel?.gelNote) return;
+    const allProfiles = getAllDnaMarkerProfiles(store.state);
     const gn = gel.gelNote;
     const markers = gn.markers || [];
     const marker =
       markers.find((m) => m.id === store.state.gelNoteSelectedMarkerId) || markers[0] || null;
     const profile = marker
-      ? DEFAULT_MARKER_PROFILES.find((p) => p.id === marker.profileId) || null
-      : DEFAULT_MARKER_PROFILES.find((p) => p.id === store.state.gelNoteProfileId) || null;
+      ? allProfiles.find((p) => p.id === marker.profileId) || null
+      : allProfiles.find((p) => p.id === store.state.gelNoteProfileId) || null;
     const prevBy = reviewedBy !== undefined ? reviewedBy : gn.sidecar?.reviewedBy || null;
     const prevAt = reviewedAt !== undefined ? reviewedAt : gn.sidecar?.reviewedAt || null;
     gn.sidecar = buildGelNoteResultSidecar({
@@ -392,7 +394,10 @@ export function mountLabApp(rootEl) {
     if (toastRoot) toastRoot.innerHTML = renderToastsHtml(store.state);
   };
 
+  let lastRenderedModalRef = null;
+
   const renderModal = () => {
+    lastRenderedModalRef = store.state.modal || null;
     if (modalRoot) modalRoot.innerHTML = renderActiveModal(store.state);
   };
 
@@ -472,7 +477,14 @@ export function mountLabApp(rootEl) {
 
   const renderAll = () => {
     renderShell();
-    renderModal();
+    const curModal = store.state.modal || null;
+    const modalRefChanged = curModal !== lastRenderedModalRef;
+    const isUnfocusedSettingsModal =
+      curModal?.type === 'settings' &&
+      !(modalRoot && typeof document !== 'undefined' && modalRoot.contains(document.activeElement));
+    if (modalRefChanged || isUnfocusedSettingsModal) {
+      renderModal();
+    }
     renderCommand();
     renderToasts();
   };
@@ -505,6 +517,7 @@ export function mountLabApp(rootEl) {
     if (channel === 'toast') renderToasts();
     else if (channel === 'modal') renderModal();
     else if (channel === 'cmd') renderCommand();
+    else if (channel === 'shell') renderShell();
     else renderAll();
   });
 
@@ -612,7 +625,7 @@ export function mountLabApp(rootEl) {
           return;
         }
         await store.saveGelAssay(assayId, (g) => {
-          handleAddBandOnMarker(g, targetMarker.id, pt, entry);
+          handleAddBandOnMarker(g, targetMarker.id, pt, entry, getAllDnaMarkerProfiles(store.state));
           updateGelSidecar(g, null, null);
         });
         store.toast('已补充条带并重新校验 Marker 数量', 'info');

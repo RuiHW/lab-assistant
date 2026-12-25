@@ -2316,3 +2316,363 @@ textarea.lab-input {
   color: var(--lab-text);
 }
 
+/* Unified Calendar View (Month / Week + Agenda) */
+.lab-cal-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.lab-cal-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.lab-cal-filters .lab-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.lab-cal-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(290px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.lab-cal-main {
+  min-width: 0;
+}
+.lab-cal-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  margin-bottom: 4px;
+}
+.lab-cal-weekday {
+  text-align: center;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--lab-text-muted);
+  padding: 4px 0;
+}
+.lab-cal-weekday.is-weekend {
+  opacity: 0.72;
+}
+.lab-cal-month-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+.lab-cal-day {
+  min-width: 0;
+  min-height: 82px;
+  padding: 6px;
+  border: 1px solid var(--lab-border);
+  border-radius: 10px;
+  background: var(--lab-surface-subtle);
+  color: var(--lab-text);
+  font-family: inherit;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+.lab-cal-day:hover {
+  border-color: var(--lab-sage);
+}
+.lab-cal-day.is-outside {
+  opacity: 0.48;
+  background: transparent;
+}
+.lab-cal-day.is-today {
+  border-color: var(--lab-sage);
+  background: var(--lab-sage-soft);
+}
+.lab-cal-day.is-selected {
+  border-color: var(--lab-sage);
+  box-shadow: inset 0 0 0 1.5px var(--lab-sage);
+}
+.lab-cal-day-num {
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.1;
+}
+.lab-cal-pills {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  width: 100%;
+}
+.lab-cal-pill {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 5px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  line-height: 1.4;
+  font-weight: 600;
+}
+.lab-cal-pill.is-step {
+  background: var(--lab-sage-soft);
+  color: var(--lab-sage);
+}
+.lab-cal-pill.is-step-done {
+  background: var(--lab-surface-alt);
+  color: var(--lab-text-muted);
+  text-decoration: line-through;
+}
+.lab-cal-pill.is-cage {
+  background: var(--lab-amber-soft);
+  color: var(--lab-amber);
+}
+.lab-cal-pill.is-breeding {
+  background: rgba(79, 98, 150, 0.14);
+  color: #4F6296;
+}
+[data-theme="dark"] .lab-cal-pill.is-breeding {
+  background: rgba(129, 153, 219, 0.2);
+  color: #B4C5F5;
+}
+.lab-cal-more {
+  font-size: 10px;
+  color: var(--lab-text-muted);
+  padding-left: 2px;
+}
+.lab-cal-dots {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  margin-top: auto;
+}
+.lab-cal-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+.lab-cal-dot.is-step { background: var(--lab-sage); }
+.lab-cal-dot.is-cage { background: var(--lab-amber); }
+.lab-cal-dot.is-breeding { background: #4F6296; }
+[data-theme="dark"] .lab-cal-dot.is-breeding { background: #9CB2EE; }
+
+.lab-cal-week-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+.lab-cal-week-card {
+  min-width: 0;
+  min-height: 140px;
+  padding: 8px;
+  border: 1px solid var(--lab-border);
+  border-radius: 10px;
+  background: var(--lab-surface-subtle);
+  color: var(--lab-text);
+  font-family: inherit;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  cursor: pointer;
+}
+.lab-cal-week-card.is-today {
+  border-color: var(--lab-sage);
+  background: var(--lab-sage-soft);
+}
+.lab-cal-week-card.is-selected {
+  border-color: var(--lab-sage);
+  box-shadow: inset 0 0 0 1.5px var(--lab-sage);
+}
+.lab-cal-week-name {
+  font-size: 12px;
+  font-weight: 700;
+}
+.lab-cal-week-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+}
+.lab-cal-week-count {
+  margin-top: auto;
+}
+.lab-cal-agenda {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--lab-border);
+  border-radius: 12px;
+  background: var(--lab-surface-subtle);
+}
+.lab-cal-agenda-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--lab-border);
+  border-left: 3px solid var(--lab-sage);
+  border-radius: 10px;
+  background: var(--lab-surface);
+}
+.lab-cal-agenda-item.is-cage {
+  border-left-color: var(--lab-amber);
+}
+.lab-cal-agenda-item.is-breeding {
+  border-left-color: #4F6296;
+}
+@media (max-width: 960px) {
+  .lab-cal-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 600px) {
+  .lab-cal-month-grid {
+    gap: 3px;
+  }
+  .lab-cal-day {
+    min-height: 46px;
+    padding: 5px 2px;
+    align-items: center;
+    justify-content: flex-start;
+  }
+  .lab-cal-pills {
+    display: none;
+  }
+  .lab-cal-dots {
+    display: flex;
+  }
+  .lab-cal-week-grid {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 3px;
+  }
+  .lab-cal-week-card {
+    min-height: 76px;
+    padding: 6px 3px;
+    align-items: center;
+    text-align: center;
+  }
+  .lab-cal-week-card .lab-row-between {
+    flex-direction: column;
+    align-items: center;
+    gap: 1px;
+  }
+  .lab-cal-week-list {
+    display: none;
+  }
+  .lab-cal-week-name {
+    font-size: 10.5px;
+  }
+  .lab-cal-week-count {
+    font-size: 9.5px;
+  }
+}
+
+/* Multi-Marker List in GelNote Sidebar */
+.lab-marker-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.lab-marker-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--lab-border);
+  background: var(--lab-surface);
+  color: var(--lab-text);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.lab-marker-chip.is-active {
+  border-color: var(--lab-sage);
+  background: var(--lab-sage-soft);
+  color: var(--lab-sage);
+  font-weight: 600;
+}
+
+/* Simplified Dilution Calculator */
+.lab-dilution-simple-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.lab-dilution-unit-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+}
+.lab-dilution-result-card {
+  padding: 16px;
+  border: 1px solid var(--lab-border);
+  border-radius: 14px;
+  background: var(--lab-surface-subtle);
+}
+.lab-dilution-result-card.is-recommended {
+  border-color: var(--lab-sage);
+}
+.lab-dilution-step-flow {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 10px;
+}
+.lab-dilution-step-card {
+  padding: 12px;
+  border: 1px solid var(--lab-border);
+  border-radius: 10px;
+  background: var(--lab-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.lab-dilution-step-card .lab-dilution-step-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--lab-sage);
+}
+.lab-dilution-advanced {
+  border: 1px solid var(--lab-border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--lab-surface-subtle);
+}
+.lab-dilution-advanced > summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--lab-text-muted);
+}
+.lab-dilution-advanced[open] > summary {
+  margin-bottom: 10px;
+  color: var(--lab-text);
+}
+@media (max-width: 780px) {
+  .lab-dilution-simple-grid,
+  .lab-dilution-step-flow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+

@@ -254,7 +254,7 @@ export function planEndpointHarvest(box, animals, tissues, harvestDate = toLocal
   };
 }
 
-export const DILUTION_UNITS = ['ng/µL', 'µg/mL', 'mg/mL', 'µM', 'nM'];
+export const DILUTION_UNITS = ['ng/µL', 'µg/mL', 'mg/mL', 'mM', 'µM', 'nM'];
 
 export const MOLECULE_PRESETS = [
   { id: 'ssRNA', label: 'ssRNA (sgRNA / mRNA)', daPerUnit: 321.47, offsetDa: 18.02, unitLabel: 'nt', defaultLength: 100 },
@@ -270,6 +270,7 @@ const MASS_UNIT_TO_NG_UL = {
 };
 
 const MOLAR_UNIT_TO_UM = {
+  mM: 1000,
   'µM': 1,
   nM: 0.001
 };
@@ -280,6 +281,7 @@ export function normalizeConcUnit(unit) {
   if (lower === 'ng/µl' || lower === 'ng/ul') return 'ng/µL';
   if (lower === 'µg/ml' || lower === 'ug/ml') return 'µg/mL';
   if (lower === 'mg/ml') return 'mg/mL';
+  if (lower === 'mm') return 'mM';
   if (lower === 'µm' || lower === 'um') return 'µM';
   if (lower === 'nm') return 'nM';
   return null;
@@ -287,7 +289,7 @@ export function normalizeConcUnit(unit) {
 
 export function isMolarUnit(unit) {
   const norm = normalizeConcUnit(unit);
-  return norm === 'µM' || norm === 'nM';
+  return norm === 'mM' || norm === 'µM' || norm === 'nM';
 }
 
 export function computeMolecularWeightDa({
@@ -576,7 +578,7 @@ export function calculateDilutionItem(item = {}, defaults = {}) {
     }
   }
 
-  if (dilutionFactor >= 4 && (lowStock || highVolume)) {
+  if (dilutionFactor >= 4) {
     const desiredFinal2 =
       calcMode === 'fixed_final'
         ? rawFinal
@@ -598,9 +600,11 @@ export function calculateDilutionItem(item = {}, defaults = {}) {
   if (lowStock || lowDiluent) status = 'micro_warning';
   else if (highVolume) status = 'volume_warning';
 
+  const recommendedPlan = (lowStock || highVolume) && twoStepPlan ? 'two_step' : 'one_step';
+
   const suggestionParts = [...warnings];
   if (enlargedPlan) suggestionParts.push(enlargedPlan.summary);
-  if (twoStepPlan) suggestionParts.push(twoStepPlan.summary);
+  if (twoStepPlan && (lowStock || highVolume)) suggestionParts.push(twoStepPlan.summary);
 
   const achievedConc = finalUl > 0 ? roundSmart((stockInTargetUnit * stockUl) / finalUl, 2) : 0;
 
@@ -613,6 +617,7 @@ export function calculateDilutionItem(item = {}, defaults = {}) {
     finalUl,
     achievedConc,
     status,
+    recommendedPlan,
     warnings,
     enlargedPlan,
     twoStepPlan,

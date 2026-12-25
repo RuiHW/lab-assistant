@@ -63,7 +63,12 @@ import {
   formatDilutionCsv,
   parseSopStepsText,
   toLocalDateString,
-  addDaysToDateString
+  addDaysToDateString,
+  shiftMonthDate,
+  getWeekStartDate,
+  buildMonthCalendarDays,
+  buildWeekCalendarDays,
+  collectCalendarEvents
 } from '../src/index.js';
 
 function createSampleFixture() {
@@ -348,10 +353,11 @@ test('planEndpointHarvest deterministically allocates empty/reusable slots', () 
 });
 
 test('dilution unit normalization, MW calculation, and concentration conversion', () => {
-  assert.equal(DILUTION_UNITS.length, 5);
+  assert.equal(DILUTION_UNITS.length, 6);
   assert.equal(MOLECULE_PRESETS.length, 4);
   assert.equal(normalizeConcUnit('ng/uL'), 'ng/µL');
   assert.equal(normalizeConcUnit('ug/ml'), 'µg/mL');
+  assert.equal(normalizeConcUnit('mm'), 'mM');
   assert.equal(normalizeConcUnit('uM'), 'µM');
   assert.equal(normalizeConcUnit('μM'), 'µM');
 
@@ -359,6 +365,7 @@ test('dilution unit normalization, MW calculation, and concentration conversion'
   assert.equal(convertConcentration(1.5, 'mg/mL', 'ng/µL').value, 1500);
   assert.equal(convertConcentration(200, 'µg/mL', 'ng/µL').value, 200);
   // Molar <-> Molar
+  assert.equal(convertConcentration(10, 'mM', 'µM').value, 10000);
   assert.equal(convertConcentration(500, 'nM', 'µM').value, 0.5);
 
   // ssRNA 100 nt (~32.165 kDa): 10 uM -> ~321.65 ng/uL
@@ -830,5 +837,108 @@ test('MIQE 2.0 qPCR: efficiencyFromSlope, Pfaffl vs Livak, log2 Welch + Holm, NT
   assert.match(csv, /Welch_p_Adj_Holm/);
   assert.match(csv, /Is_NTC/);
 });
+
+test('calendar helpers compute month/week grids and aggregate steps, cage checks, and breeding milestones', () => {
+  assert.equal(shiftMonthDate('2026-01-31', 1), '2026-02-28');
+  assert.equal(shiftMonthDate('2026-03-15', -1), '2026-02-15');
+  assert.equal(getWeekStartDate('2026-12-27'), '2026-12-21'); // Sunday -> previous Monday
+  assert.equal(getWeekStartDate('2026-12-21'), '2026-12-21'); // Monday -> same Monday
+
+  const monthDays = buildMonthCalendarDays('2026-12-15');
+  assert.ok(monthDays.length === 35 || monthDays.length === 42);
+  assert.equal(monthDays[0].weekday, '周一');
+  assert.equal(monthDays[monthDays.length - 1].weekday, '周日');
+  assert.ok(monthDays.some((d) => d.date === '2026-12-25' && d.inCurrentMonth));
+
+  const weekDays = buildWeekCalendarDays('2026-12-24');
+  assert.equal(weekDays.length, 7);
+  assert.equal(weekDays[0].date, '2026-12-21');
+  assert.equal(weekDays[6].date, '2026-12-27');
+
+  const events = collectCalendarEvents({
+    today: '2026-12-24',
+    schedules: [
+      {
+        scheduleId: 's1',
+        title: 'PCR 实验',
+        startDate: '2026-12-24',
+        steps: [
+          {
+            stepId: 'st1',
+            title: '配体系',
+            scheduledDate: '2026-12-24',
+            scheduledTime: '10:00',
+            durationMinutes: 20,
+            status: 'pending'
+          }
+        ]
+      }
+    ],
+    cohorts: [
+      {
+        cohortId: 'c1',
+        name: '批次 A',
+        strain: 'C57BL/6J',
+        modelingMethod: 'WT',
+        cages: [{ cageId: 'C1-1', label: 'C1-1', nextCheckAt: '2026-12-24', checkPurpose: '巡检', checkIntervalDays: 3 }],
+        animals: [{ animalId: 'M-1', cageId: 'C1-1', earTag: '1', status: 'alive' }]
+      }
+    ],
+    breedings: [
+      {
+        breedingId: 'b1',
+        name: 'Pair-1',
+        tailSnipDays: 14,
+        weanDays: 21,
+        litters: [{ litterId: 'l1', dob: '2026-12-10', aliveCount: 5, weaned: false }]
+      }
+    ]
+  });
+
+  const dec24 = events['2026-12-24'] || [];
+  assert.equal(dec24.length, 3); // step + cage_check + P14 tail snip
+  assert.ok(dec24.some((e) => e.kind === 'step' && e.title === '配体系'));
+  assert.ok(dec24.some((e) => e.kind === 'cage_check' && e.cageId === 'C1-1'));
+  assert.ok(dec24.some((e) => e.kind === 'breeding_milestone' && e.milestoneType === 'tail_snip'));
+  const dec31 = events['2026-12-31'] || [];
+  assert.ok(dec31.some((e) => e.kind === 'breeding_milestone' && e.milestoneType === 'wean'));
+});
+
+test('dilution mM -> uM recommends two-step when stock volume < minPipetteUl and dna_gel allows unset marker', () => {
+  const res = calculateDilutionItem(
+    { name: 'Drug', stockConc: 10, stockUnit: 'mM' },
+    { calcMode: 'fixed_final', fixedFinalUl: 20, targetConc: 50, targetUnit: 'µM', minPipetteUl: 1 }
+  );
+  assert.equal(res.dilutionFactor, 200);
+  assert.equal(res.recommendedPlan, 'two_step');
+  assert.ok(res.twoStepPlan);
+  assert.equal(res.twoStepPlan.step2.finalUl, 20);
+  assert.ok(res.twoStepPlan.step1.stockUl >= 1);
+  assert.ok(res.twoStepPlan.step2.intermediateUl >= 1);
+
+  const easy = calculateDilutionItem(
+    { name: 'Easy', stockConc: 100, stockUnit: 'ng/µL' },
+    { calcMode: 'fixed_final', fixedFinalUl: 20, targetConc: 20, targetUnit: 'ng/µL', minPipetteUl: 1 }
+  );
+  assert.equal(easy.recommendedPlan, 'one_step');
+  assert.ok(easy.twoStepPlan, 'dilutionFactor >= 4 should still expose twoStepPlan for comparison');
+
+  const gel = validateAssay({
+    assayId: 'gel-unset-1',
+    type: 'dna_gel',
+    name: '无预设 Marker 胶',
+    gelPercent: 1.5,
+    ladderSpec: '',
+    ladderBands: [],
+    lanes: [
+      { laneNumber: 1, label: 'Sample-1', isLadder: false },
+      { laneNumber: 2, label: 'DL2000', isLadder: true, markerProfileId: 'profile-standard-dl2000' }
+    ]
+  });
+  assert.equal(gel.ok, true, gel.errors?.join('; '));
+  assert.equal(gel.data.ladderSpec, '未指定 Marker');
+  assert.equal(gel.data.lanes[1].markerProfileId, 'profile-standard-dl2000');
+});
+
 
 

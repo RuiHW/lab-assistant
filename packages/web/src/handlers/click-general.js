@@ -1,4 +1,4 @@
-import { toLocalDateString } from '../../../shared/src/index.js';
+import { addDaysToDateString, shiftMonthDate, toLocalDateString } from '../../../shared/src/index.js';
 import { triggerBlobDownload } from '../utils/export.js';
 import { clearGelRuntime } from '../components/GelAnnotator.js';
 import { clearCrisprRuntime } from '../components/CrisprQcWorkbench.js';
@@ -17,6 +17,7 @@ import {
   buildSearchItems,
   filterSearchItems
 } from '../components/CommandPalette.js';
+import { readAnimalDetailDraft } from '../tabs/AnimalsTab.js';
 
 export async function handleGeneralClick(ctx, action, actionEl) {
   const { rootEl, store, render } = ctx;
@@ -118,11 +119,45 @@ export async function handleGeneralClick(ctx, action, actionEl) {
 
       // Tab 1: Today
       case 'select-today-date':
-        store.setState({ todaySelectedDate: actionEl.dataset.date || null });
+        store.setState({
+          todaySelectedDate: actionEl.dataset.date || null,
+          todayCalendarCursor: actionEl.dataset.date || store.state.todayCalendarCursor
+        });
         break;
+      case 'today-cal-mode':
+        store.setState({ todayCalendarMode: actionEl.dataset.mode === 'week' ? 'week' : 'month' });
+        break;
+      case 'today-cal-nav': {
+        const dir = actionEl.dataset.dir || 'today';
+        const todayStr = toLocalDateString(new Date());
+        if (dir === 'today') {
+          store.setState({ todaySelectedDate: todayStr, todayCalendarCursor: todayStr });
+        } else {
+          const delta = dir === 'prev' ? -1 : 1;
+          const cursor = store.state.todayCalendarCursor || store.state.todaySelectedDate || todayStr;
+          const mode = store.state.todayCalendarMode === 'week' ? 'week' : 'month';
+          const nextCursor =
+            mode === 'week'
+              ? addDaysToDateString(cursor, delta * 7)
+              : shiftMonthDate(cursor, delta);
+          store.setState({ todayCalendarCursor: nextCursor });
+        }
+        break;
+      }
+      case 'today-cal-filter': {
+        const f = actionEl.dataset.filter || 'all';
+        store.setState({
+          todayCalendarFilter: ['all', 'step', 'cage_check', 'breeding_milestone'].includes(f) ? f : 'all'
+        });
+        break;
+      }
       case 'open-new-schedule-modal':
         store.setState({
-          modal: { type: 'new-schedule', scheduleId: actionEl.dataset.scheduleId || '' }
+          modal: {
+            type: 'new-schedule',
+            scheduleId: actionEl.dataset.scheduleId || '',
+            defaultDate: actionEl.dataset.date || ''
+          }
         });
         break;
       case 'open-edit-step-modal':
@@ -285,13 +320,18 @@ export async function handleGeneralClick(ctx, action, actionEl) {
           }
         });
         break;
-      case 'animal-delete-weight':
+      case 'animal-delete-weight': {
+        const draft = readAnimalDetailDraft(rootEl);
         await store.deleteAnimalWeight(
           actionEl.dataset.cohortId,
           actionEl.dataset.animalId,
           Number(actionEl.dataset.weightIndex)
         );
+        if (store.state.modal?.type === 'animal-detail') {
+          store.setState({ modal: { ...store.state.modal, draft: draft || store.state.modal.draft } });
+        }
         break;
+      }
       case 'weight-group-by':
         store.setState({ weightGroupBy: actionEl.dataset.groupBy === 'genotype' ? 'genotype' : 'group' });
         break;

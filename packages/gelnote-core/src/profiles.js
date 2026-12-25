@@ -78,6 +78,38 @@ export const DEFAULT_MARKER_PROFILES = [
     bands: [10000, 8000, 5000, 2000, 1600, 1000, 700, 500, 400, 300, 200, 100],
     labelSide: 'right',
     note: '来源：1 kb Plus_TianGen.png'
+  },
+  {
+    id: 'profile-standard-dl2000',
+    name: 'DL2000 DNA Marker (Takara/通用)',
+    displayName: 'DL2000',
+    bands: [2000, 1000, 750, 500, 250, 100],
+    labelSide: 'right',
+    note: '标准 6 条带 DL2000 DNA Marker'
+  },
+  {
+    id: 'profile-standard-dl1000',
+    name: 'DL1000 DNA Marker',
+    displayName: 'DL1000',
+    bands: [1000, 700, 500, 400, 300, 200, 100],
+    labelSide: 'right',
+    note: '常用 7 条带 DL1000 DNA Marker'
+  },
+  {
+    id: 'profile-50bp-ladder',
+    name: '50 bp DNA Ladder',
+    displayName: '50 bp Ladder',
+    bands: [500, 400, 300, 250, 200, 150, 100, 50],
+    labelSide: 'right',
+    note: '小片段 PCR / CRISPR 筛查常用'
+  },
+  {
+    id: 'profile-dl10000',
+    name: 'DL10000 DNA Marker',
+    displayName: 'DL10000',
+    bands: [10000, 7000, 4000, 2000, 1000, 500, 250],
+    labelSide: 'right',
+    note: '大片段克隆 / 长片段 PCR 常用'
   }
 ];
 
@@ -206,3 +238,65 @@ export function parseProfilesCsv(text) {
   }
   return out;
 }
+
+/**
+ * Parse a user-entered list of DNA band sizes (bp), deduplicating and sorting descending.
+ */
+export function parseMarkerBandsInput(rawText) {
+  const tokens = String(rawText || '')
+    .split(/[,，;\s\n\r/]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const nums = [];
+  for (const t of tokens) {
+    const clean = t.replace(/bp$/i, '').trim();
+    const n = Number(clean);
+    if (Number.isFinite(n) && n > 0) {
+      nums.push(Math.round(n));
+    }
+  }
+  return Array.from(new Set(nums)).sort((a, b) => b - a);
+}
+
+/**
+ * Validate and build a custom DNA Marker profile suitable for persistence and GelNote detection.
+ */
+export function createCustomMarkerProfile({
+  id = '',
+  name = '',
+  displayName = '',
+  bands = [],
+  labelSide = 'right',
+  note = ''
+} = {}) {
+  const cleanName = String(name || '').trim();
+  const parsedBands = Array.isArray(bands)
+    ? Array.from(new Set(bands.map((v) => Math.round(Number(v))).filter((v) => Number.isFinite(v) && v > 0))).sort((a, b) => b - a)
+    : parseMarkerBandsInput(bands);
+
+  const errors = [];
+  if (!cleanName) errors.push('请输入自定义 Marker 型号名称');
+  if (parsedBands.length < 2) errors.push('至少需要输入 2 条有效的正整数条带 (bp)');
+  if (errors.length > 0) {
+    return { ok: false, profile: null, errors };
+  }
+
+  const profileId =
+    String(id || '').trim() ||
+    `profile-custom-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+
+  return {
+    ok: true,
+    errors: [],
+    profile: {
+      id: profileId,
+      name: cleanName,
+      displayName: String(displayName || '').trim() || cleanName,
+      bands: parsedBands,
+      labelSide: labelSide === 'left' ? 'left' : 'right',
+      note: String(note || '').trim() || '自定义 DNA Marker',
+      custom: true
+    }
+  };
+}
+
