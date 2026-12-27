@@ -383,11 +383,6 @@ function renderInputPanel(state, allAnimals) {
       <div class="lab-card-subhead lab-wrap">
         <div>
           <h2 class="lab-title-md">CRISPR-Cas9 纳米孔扩增子测序离线解析</h2>
-          <p class="lab-help-text">${
-            isCrispresso2
-              ? '通过 Windows WSL2 / Conda 调用本地 CRISPResso2（支持 NHEJ + 精准 Insert/HDR -e 模式），输出统一矢量报告并可同步至手机查看。'
-              : '100% 本地浏览器解析 BGZF/BAM 与 FASTQ，原始测序文件绝不上传云端；仅轻量质控结果随工作区同步。'
-          }</p>
         </div>
         <div class="lab-row-inline lab-wrap" style="gap: 8px;">
           <div class="lab-pill-group" role="group" aria-label="选择分析引擎">
@@ -472,7 +467,7 @@ function renderInputPanel(state, allAnimals) {
               ${
                 preview
                   ? `
-                    <div style="margin-top: 10px;">
+                    <div style="margin-top: 8px;">
                       <div class="lab-row-inline lab-wrap" style="margin-bottom: 8px;">
                         <span class="lab-badge lab-badge--sage">已匹配 ${preview.matched.length} 组样本</span>
                         ${
@@ -537,7 +532,7 @@ function renderInputPanel(state, allAnimals) {
           `
       }
 
-      <div class="lab-grid-2" style="margin-top: 12px;">
+      <div class="lab-grid-2" style="margin-top: 16px;">
         ${
           !isBatch
             ? `
@@ -556,7 +551,7 @@ function renderInputPanel(state, allAnimals) {
             : `
               <label class="lab-field">
                 <span class="lab-label-sm">已连接动物总数（分析后可在下方逐一绑定回写）</span>
-                <div class="lab-text-xs lab-text-muted" style="padding: 9px 10px; background: var(--lab-surface-subtle); border-radius: 8px;">
+                <div class="lab-text-xs lab-text-muted" style="padding: 8px; background: var(--lab-surface-subtle); border-radius: 8px;">
                   当前档案共 ${allAnimals.length} 只实验动物 · 支持批量输出与单个体关联
                 </div>
               </label>
@@ -575,7 +570,7 @@ function renderInputPanel(state, allAnimals) {
         </label>
       </div>
 
-      <label class="lab-field" style="margin-top: 10px;">
+      <label class="lab-field" style="margin-top: 8px;">
         <span class="lab-label-sm">野生型参考扩增子全长序列（FASTA / .seq / 纯 ACGT${isBatch ? '；单样本若已有各自 .seq 则自动优先使用' : ''}）*</span>
         <textarea
           rows="3"
@@ -608,7 +603,7 @@ function renderInputPanel(state, allAnimals) {
                 envName: draft.crispressoEnvName || 'crispresso2'
               });
               return `
-                <label class="lab-field" style="margin-top: 10px;">
+                <label class="lab-field" style="margin-top: 8px;">
                   <span class="lab-label-sm">可选：HDR / 预期 Insert 全长序列（<code>--expected_hdr_amplicon_seq</code>，留空仅测 Indel）</span>
                   <textarea
                     rows="2"
@@ -619,11 +614,11 @@ function renderInputPanel(state, allAnimals) {
                   >${escapeHtml(draft.expectedHdrSeq)}</textarea>
                 </label>
 
-                <div class="lab-inset-box" style="margin-top: 10px;">
+                <div class="lab-inset-box" style="margin-top: 8px;">
                   <div class="lab-row-between lab-wrap">
                     <div>
                       <div class="lab-label-sm">本地 CRISPResso2 环境（Windows WSL2 / macOS Conda）</div>
-                      <div class="lab-text-xs ${envSt?.available ? 'lab-text-sage' : 'lab-text-muted'}" style="margin-top: 2px;">
+                      <div class="lab-text-xs ${envSt?.available ? 'lab-text-sage' : 'lab-text-muted'}" style="margin-top: 4px;">
                         ${
                           envSt
                             ? escapeHtml(`${envSt.available ? '✓ ' : ''}${envSt.version ? `${envSt.version} · ` : ''}${envSt.message}`)
@@ -641,7 +636,7 @@ function renderInputPanel(state, allAnimals) {
                     <summary class="lab-text-xs lab-text-sage" style="cursor: pointer; font-weight: 600;">
                       展开 CRISPResso2 纳米孔参数与 Win/Mac 安装命令预览（默认 Q≥${draft.crispressoMinQ || 20} · 首尾屏蔽 ${draft.crispressoEdgeMaskBp !== '' ? draft.crispressoEdgeMaskBp : `自动 ${autoEdge}`} bp · ${draft.crispressoNProcesses || 4} 核）
                     </summary>
-                    <div class="lab-grid-4" style="margin-top: 10px;">
+                    <div class="lab-grid-4" style="margin-top: 8px;">
                       <label class="lab-field">
                         <span class="lab-label-sm">Conda 环境名</span>
                         <input type="text" class="lab-input lab-mono" data-action="crispr-draft-input" data-field="crispressoEnvName" value="${escapeHtml(draft.crispressoEnvName || 'crispresso2')}" />
@@ -659,22 +654,22 @@ function renderInputPanel(state, allAnimals) {
                         <input type="number" min="1" max="16" class="lab-input lab-mono" data-action="crispr-draft-input" data-field="crispressoNProcesses" value="${escapeHtml(draft.crispressoNProcesses || 4)}" />
                       </label>
                     </div>
-                    <div class="lab-label-sm" style="margin-top: 10px;">命令预览</div>
-                    <pre class="lab-mono lab-text-xs" style="background: var(--lab-surface-subtle); padding: 8px; border-radius: 6px; overflow-x: auto; margin-top: 4px;">${escapeHtml(cmdPreview)}</pre>
-                    <div class="lab-label-sm" style="margin-top: 10px;">Windows WSL2 + Miniforge + CRISPResso2 安装脚本</div>
-                    <pre class="lab-mono lab-text-xs" style="background: var(--lab-surface-subtle); padding: 8px; border-radius: 6px; overflow-x: auto; margin-top: 4px;">${escapeHtml(installScript)}</pre>
-                    <div class="lab-label-sm" style="margin-top: 10px;">macOS (M 系列 / Intel) + Miniforge + CRISPResso2 安装脚本</div>
-                    <pre class="lab-mono lab-text-xs" style="background: var(--lab-surface-subtle); padding: 8px; border-radius: 6px; overflow-x: auto; margin-top: 4px;">${escapeHtml(macInstallScript)}</pre>
+                    <div class="lab-label-sm" style="margin-top: 8px;">命令预览</div>
+                    <pre class="lab-mono lab-text-xs" style="background: var(--lab-surface-subtle); padding: 8px; border-radius: 4px; overflow-x: auto; margin-top: 4px;">${escapeHtml(cmdPreview)}</pre>
+                    <div class="lab-label-sm" style="margin-top: 8px;">Windows WSL2 + Miniforge + CRISPResso2 安装脚本</div>
+                    <pre class="lab-mono lab-text-xs" style="background: var(--lab-surface-subtle); padding: 8px; border-radius: 4px; overflow-x: auto; margin-top: 4px;">${escapeHtml(installScript)}</pre>
+                    <div class="lab-label-sm" style="margin-top: 8px;">macOS (M 系列 / Intel) + Miniforge + CRISPResso2 安装脚本</div>
+                    <pre class="lab-mono lab-text-xs" style="background: var(--lab-surface-subtle); padding: 8px; border-radius: 4px; overflow-x: auto; margin-top: 4px;">${escapeHtml(macInstallScript)}</pre>
                   </details>
                 </div>
               `;
             })()
           : `
-            <details style="margin-top: 10px;">
+            <details style="margin-top: 8px;">
               <summary class="lab-text-xs lab-text-sage" style="cursor: pointer; font-weight: 600;">
                 展开质控阈值与外显子 / 内含子模式参数（当前：${draft.isCodingExon ? '编码外显子模式' : '内含子/大片段模式'} · ReadQ≥${draft.minReadQ} · WinQ≥${draft.minWinQ}）
               </summary>
-              <div class="lab-grid-4" style="margin-top: 10px;">
+              <div class="lab-grid-4" style="margin-top: 8px;">
                 <label class="lab-row-inline lab-text-sm" style="align-items: center;">
                   <input
                     type="checkbox"
@@ -728,7 +723,7 @@ function renderInputPanel(state, allAnimals) {
           `
       }
 
-      <div class="lab-row-between lab-wrap" style="margin-top: 14px;">
+      <div class="lab-row-between lab-wrap" style="margin-top: 16px;">
         <div class="lab-text-xs lab-text-muted">
           ${draft.running ? escapeHtml(draft.progressText || '正在本地高速解析，请稍候…') : '计算完全离线进行，结果保存于分子实验记录并随云端自动同步。'}
         </div>
@@ -782,13 +777,11 @@ function renderBatchComparisonCard(state, filteredAssays) {
       <div class="lab-card-subhead lab-wrap">
         <div>
           <h3 class="lab-title-md">多样本批量编辑效率汇总（${filteredAssays.length} 个样本）</h3>
-          <p class="lab-help-text">
-            ${
-              summary.negCtrlSampleName
-                ? `已指定阴性对照「${escapeHtml(summary.negCtrlSampleName)}」，自动扣减本底假阳性噪音 ${summary.baselineNoisePct.toFixed(2)}%。`
-                : '可在右侧选择任意 WT 阴性对照样本，自动扣减测序本底噪音率。'
-            }
-          </p>
+          ${
+            summary.negCtrlSampleName
+              ? `<p class="lab-help-text">已指定阴性对照「${escapeHtml(summary.negCtrlSampleName)}」，自动扣减本底假阳性噪音 ${summary.baselineNoisePct.toFixed(2)}%。</p>`
+              : ''
+          }
         </div>
 
         <div class="lab-row-inline lab-wrap">
@@ -814,7 +807,7 @@ function renderBatchComparisonCard(state, filteredAssays) {
         ${batchSvg}
       </div>
 
-      <div class="lab-table-wrap" style="margin-top: 12px;">
+      <div class="lab-table-wrap" style="margin-top: 16px;">
         <table class="lab-table">
           <thead>
             <tr>
@@ -1035,7 +1028,7 @@ export function renderCrisprQcView(state, crisprAssays) {
           </div>
         </div>
 
-        <div class="lab-inset-box" style="margin-top: 12px;">
+        <div class="lab-inset-box" style="margin-top: 16px;">
           <div class="lab-row-between lab-wrap">
             <div class="lab-text-xs lab-mono">
               质控漏斗：Raw ${qc.rawFastqReads || 0} → 短片段(&lt;100bp) ${qc.shortReadsLt100 || 0} → 多联体(&gt;${current.thresholds?.maxLen ?? 260}bp) ${qc.concatemersGtMaxlen || 0} → 低质量 ${qc.lowQualityReadsLtMinQ || 0} → Primary BAM ${qc.primaryBamReads || 0} → Strict QC ${qc.strictQcPassedReads || 0}
@@ -1044,7 +1037,7 @@ export function renderCrisprQcView(state, crisprAssays) {
           </div>
         </div>
 
-        <div class="lab-inset-box" style="margin-top: 12px;">
+        <div class="lab-inset-box" style="margin-top: 16px;">
           <div class="lab-row-between lab-wrap">
             <div>
               <div class="lab-label-sm">动物个体基因型档案联动</div>
@@ -1090,7 +1083,6 @@ export function renderCrisprQcView(state, crisprAssays) {
         <div class="lab-card-subhead lab-wrap">
           <div>
             <h3 class="lab-title-md">横版三联矢量图谱 (1440 × 1000)</h3>
-            <p class="lab-help-text">含 Top 7 等位基因网格对齐图（Panel A）、全长逐碱基 Indel 分布与内源阴性对照对比曲线（Panel B）及 Indel 尺寸分布柱状图（Panel C）。</p>
           </div>
           <div class="lab-pill-group">
             <button
@@ -1108,7 +1100,7 @@ export function renderCrisprQcView(state, crisprAssays) {
           </div>
         </div>
 
-        <div class="lab-btn-row lab-wrap" style="margin-bottom: 12px;">
+        <div class="lab-btn-row lab-wrap" style="margin-bottom: 16px;">
           <button type="button" class="lab-btn lab-btn--primary lab-btn--sm" data-action="crispr-export-png" data-assay-id="${escapeHtml(current.assayId)}">导出 2× Retina PNG (2880×2000)</button>
           <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="crispr-export-svg" data-assay-id="${escapeHtml(current.assayId)}">导出矢量 SVG</button>
           <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="crispr-export-qc-csv" data-assay-id="${escapeHtml(current.assayId)}">质控汇总 CSV</button>
@@ -1125,7 +1117,6 @@ export function renderCrisprQcView(state, crisprAssays) {
         <div class="lab-card-subhead">
           <div>
             <h3 class="lab-title-md">Top ${current.topAlleles?.length || 0} 等位基因明细（展示窗口 ${(current.windows?.dispWs0 || 0) + 1}–${current.windows?.dispWe0 || 0} bp）</h3>
-            <p class="lab-help-text">插入突变会在规范序列中以 <code>+碱基</code> 标注，支持完整导出 CSV。</p>
           </div>
         </div>
         <div class="lab-table-wrap">

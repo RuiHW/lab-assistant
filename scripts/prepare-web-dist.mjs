@@ -43,7 +43,7 @@ export async function prepareWebDist(targetOutDir = outDir, options = {}) {
     ? `  <script>window.__LAB_CONFIG__=${JSON.stringify(labConfig).replace(/</g, '\\u003c')};</script>\n`
     : '';
 
-  const distSw = `const CACHE_NAME = 'lab-assistant-dist-v8';
+  const distSw = `const CACHE_NAME = 'lab-assistant-dist-v9';
 const PRECACHE_ASSETS = [
   './index.html',
   './privacy.html',
@@ -103,7 +103,7 @@ self.addEventListener('fetch', (event) => {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#005BAC" />
+  <meta name="theme-color" content="#1E5A94" />
   <meta name="description" content="Lab Assistant (湿实验科学助手) — Local-first wet-lab workbench for animal cohorts, cryoboxes, qPCR, gel analysis, and optional Google Drive sync." />
   <title>个人湿实验科学助手 · Lab Assistant</title>
   <link rel="manifest" href="./manifest.webmanifest" />
@@ -113,7 +113,7 @@ self.addEventListener('fetch', (event) => {
 <body style="margin: 0; padding: 0;">
   <div id="app"></div>
   <noscript>
-    <main style="max-width: 720px; margin: 40px auto; padding: 20px; font-family: sans-serif; line-height: 1.6;">
+    <main style="max-width: 720px; margin: 24px auto; padding: 16px; font-family: sans-serif; line-height: 1.6;">
       <h1>Lab Assistant (湿实验科学助手)</h1>
       <p>Local-first wet-lab workbench for animal cohorts, cryobox storage, qPCR, WB/agarose gel analysis, CRISPR amplicon QC, and optional Google Drive (<code>drive.file</code>) sync.</p>
       <p><a href="./privacy.html">Privacy Policy / 隐私政策</a> · <a href="https://github.com/RuiHW/lab-assistant">GitHub</a></p>

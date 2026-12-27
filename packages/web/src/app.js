@@ -1,5 +1,6 @@
 import {
   getCageCheckStatus,
+  getCoordsInRect,
   toLocalDateString
 } from '../../shared/src/index.js';
 import {
@@ -86,7 +87,7 @@ function renderActiveModal(state) {
                 <div class="lab-theme-swatches" aria-hidden="true">
                   ${t.swatches.map((hex) => `<span class="lab-theme-swatch" style="background: ${hex};"></span>`).join('')}
                 </div>
-                <div class="lab-row-between" style="width: 100%; gap: 6px;">
+                <div class="lab-row-between" style="width: 100%; gap: 8px;">
                   <span class="lab-text-strong lab-text-sm">${escapeHtml(t.name)}</span>
                   ${activeTheme === t.id ? `<span class="lab-badge lab-badge--sage">当前</span>` : `<span class="lab-badge lab-badge--neutral">${t.scheme === 'dark' ? '深色' : '浅色'}</span>`}
                 </div>
@@ -99,26 +100,6 @@ function renderActiveModal(state) {
       footerHtml: `
         <button type="button" class="lab-btn lab-btn--secondary" data-action="toggle-theme">明暗快速切换</button>
         <button type="button" class="lab-btn lab-btn--primary" data-action="close-modal">完成</button>
-      `
-    });
-  }
-  if (state.modal.type === 'confirm-clear-all') {
-    return renderModalShell({
-      title: '确认清空全部本地数据',
-      subtitle: '此操作将永久删除当前设备上的全部实验数据与凝胶原图（不含已同步云端数据），建议先导出 JSON 备份。',
-      size: 'sm',
-      bodyHtml: `
-        <div class="lab-tip-callout">
-          <div class="lab-tip-icon">${iconHtml('alert', 'w-5 h-5')}</div>
-          <div>
-            <div class="lab-tip-title">高风险不可逆操作</div>
-            <div class="lab-tip-body">确认清空动物批次、冻存盒、孔板、胶图、SOP、配方、稀释记录及审计日志吗？</div>
-          </div>
-        </div>
-      `,
-      footerHtml: `
-        <button type="button" class="lab-btn lab-btn--secondary" data-action="close-modal">取消</button>
-        <button type="button" class="lab-btn lab-btn--danger-soft" data-action="confirm-clear-all-submit">确认全部清空</button>
       `
     });
   }
@@ -188,16 +169,73 @@ function renderToastsHtml(state) {
     .join('');
 }
 
+function renderLoadingSkeletonShell() {
+  return `
+    <div class="lab-shell" aria-busy="true" aria-label="正在加载工作台">
+      <aside class="lab-rail" aria-hidden="true">
+        <div class="lab-rail-top">
+          <div class="lab-skel" style="width: 34px; height: 34px; border-radius: 8px;"></div>
+        </div>
+        <div class="lab-rail-nav">
+          ${[0, 1, 2, 3, 4].map(() => `<div class="lab-skel" style="width: 44px; height: 42px; border-radius: 8px;"></div>`).join('')}
+        </div>
+        <div class="lab-rail-bottom">
+          <div class="lab-skel" style="width: 32px; height: 32px; border-radius: 8px;"></div>
+          <div class="lab-skel" style="width: 32px; height: 32px; border-radius: 8px;"></div>
+        </div>
+      </aside>
+      <div class="lab-workspace">
+        <header class="lab-header">
+          <div class="lab-header-inner">
+            <div class="lab-stack-xs" style="gap: 8px;">
+              <div class="lab-skel" style="width: 72px; height: 22px;"></div>
+              <div class="lab-skel" style="width: 210px; height: 12px;"></div>
+            </div>
+            <div class="lab-row-inline" style="gap: 8px;">
+              <div class="lab-skel" style="width: 90px; height: 28px; border-radius: 9999px;"></div>
+              <div class="lab-skel" style="width: 68px; height: 24px; border-radius: 9999px;"></div>
+              <div class="lab-skel" style="width: 32px; height: 32px; border-radius: 8px;"></div>
+            </div>
+          </div>
+        </header>
+        <main class="lab-main">
+          <div class="lab-stack-lg">
+            <section class="lab-card lab-stack-sm">
+              <div class="lab-skel" style="width: 140px; height: 12px;"></div>
+              <div class="lab-skel" style="width: 260px; height: 24px;"></div>
+              <div class="lab-skel" style="width: 62%; height: 14px;"></div>
+            </section>
+            <div class="lab-grid-2">
+              <section class="lab-card lab-stack-sm">
+                <div class="lab-skel" style="width: 150px; height: 18px;"></div>
+                <div class="lab-skel" style="width: 100%; height: 52px;"></div>
+                <div class="lab-skel" style="width: 100%; height: 52px;"></div>
+              </section>
+              <section class="lab-card lab-stack-sm">
+                <div class="lab-skel" style="width: 130px; height: 18px;"></div>
+                <div class="lab-skel" style="width: 100%; height: 52px;"></div>
+                <div class="lab-skel" style="width: 100%; height: 52px;"></div>
+              </section>
+            </div>
+            <section class="lab-card lab-stack-sm">
+              <div class="lab-skel" style="width: 180px; height: 20px;"></div>
+              <div class="lab-skel" style="width: 100%; height: 220px; border-radius: 8px;"></div>
+            </section>
+          </div>
+        </main>
+      </div>
+    </div>
+    <div class="lab-nav-mobile" aria-hidden="true">
+      ${[0, 1, 2, 3, 4].map(() => `<div class="lab-skel" style="flex: 1; height: 34px; margin: 0 4px;"></div>`).join('')}
+    </div>
+  `;
+}
+
 function renderAppShellInner(state) {
   const themeMeta = getThemeMeta(state.theme);
   const theme = themeMeta.id;
   if (!state.ready) {
-    return `
-      <div class="lab-main" style="text-align: center; padding-top: 80px;">
-        <div class="lab-title-md">正在加载个人湿实验工作台…</div>
-        <p class="lab-help-text">初始化本地离线存储…</p>
-      </div>
-    `;
+    return renderLoadingSkeletonShell();
   }
 
   const dueCount = countDueCages(state);
@@ -294,7 +332,6 @@ function renderAppShellInner(state) {
                 <span class="lab-brand-mark lab-brand-mark--mobile">${iconHtml('flask', 'w-5 h-5')}</span>
                 <div>
                   <h1 class="lab-brand-title">${escapeHtml(currentTabMeta.label)}</h1>
-                  <div class="lab-brand-sub">湿实验科学助手 · 动物 / 冻存 / 跑胶 / qPCR / 测序</div>
                 </div>
               </div>
 
@@ -327,7 +364,7 @@ function renderAppShellInner(state) {
                   <span class="lab-sync-dot ${driveDotClass}"></span>
                   <span>Drive ${escapeHtml(driveBadgeText)}</span>
                 </button>
-                <span class="lab-badge ${state.backendInfo.persistent ? 'lab-badge--sage' : 'lab-badge--neutral'}">
+                <span class="lab-badge ${state.backendInfo.persistent ? 'lab-badge--neutral' : 'lab-badge--amber'}">
                   ${escapeHtml(storageShortLabel)}
                 </span>
                 <button
@@ -497,6 +534,9 @@ export function mountLabApp(rootEl) {
 
     if (shellRoot) {
       shellRoot.innerHTML = renderAppShellInner(store.state);
+      shellRoot.querySelectorAll('input[type="checkbox"][data-indeterminate="true"]').forEach((el) => {
+        el.indeterminate = true;
+      });
     }
 
     if (store.state.activeTab === 'molecular' && store.state.molecularSubTab === 'gel') {
@@ -617,6 +657,67 @@ export function mountLabApp(rootEl) {
 
   bindCanvasPointerHandlers(ctx);
 
+  // QuantStudio 3/5 (Q3) mouse-only drag box-select for qpcr-q3-grid
+  let q3DragState = null;
+  let suppressNextQ3Click = false;
+  const resolveActiveQpcrPlate = () => {
+    const qpcrPlates = store.state.assays.filter((a) => a.type === 'plate_96' && a.assaySubtype === 'qPCR');
+    return qpcrPlates.find((p) => p.assayId === store.state.selectedQpcrPlateId) || qpcrPlates[0] || null;
+  };
+  const clearQ3DragPreview = () => {
+    rootEl.querySelectorAll('[data-grid-id="qpcr-q3-grid"].is-drag-selecting').forEach((el) => {
+      el.classList.remove('is-drag-selecting');
+    });
+  };
+  rootEl.addEventListener('pointerdown', (event) => {
+    if (event.pointerType !== 'mouse' || event.button !== 0) return;
+    const cell = event.target.closest?.('[data-grid-id="qpcr-q3-grid"][data-coord]');
+    if (!cell) return;
+    const plate = resolveActiveQpcrPlate();
+    if (!plate) return;
+    q3DragState = {
+      startCoord: cell.dataset.coord,
+      curCoord: cell.dataset.coord,
+      rows: plate.rows,
+      cols: plate.cols,
+      additive: Boolean(event.ctrlKey || event.metaKey || store.state.qpcrMultiSelectMode),
+      moved: false
+    };
+  });
+  rootEl.addEventListener('pointermove', (event) => {
+    if (!q3DragState || event.pointerType !== 'mouse') return;
+    const targetEl = document.elementFromPoint?.(event.clientX, event.clientY) || event.target;
+    const cell = targetEl?.closest?.('[data-grid-id="qpcr-q3-grid"][data-coord]');
+    if (!cell) return;
+    const nextCoord = cell.dataset.coord;
+    if (nextCoord === q3DragState.curCoord) return;
+    q3DragState.curCoord = nextCoord;
+    q3DragState.moved = true;
+    const rectCoords = new Set(getCoordsInRect(q3DragState.startCoord, q3DragState.curCoord, q3DragState.rows, q3DragState.cols));
+    rootEl.querySelectorAll('[data-grid-id="qpcr-q3-grid"][data-coord]').forEach((el) => {
+      el.classList.toggle('is-drag-selecting', rectCoords.has(el.dataset.coord));
+    });
+  });
+  if (typeof window !== 'undefined') {
+    window.addEventListener('pointerup', () => {
+      if (!q3DragState) return;
+      const ds = q3DragState;
+      q3DragState = null;
+      clearQ3DragPreview();
+      if (!ds.moved) return;
+      const rectCoords = getCoordsInRect(ds.startCoord, ds.curCoord, ds.rows, ds.cols);
+      if (rectCoords.length <= 1) return;
+      suppressNextQ3Click = true;
+      const base = ds.additive ? (store.state.selectedWellCoords || []) : [];
+      const merged = Array.from(new Set([...base, ...rectCoords]));
+      store.setState({
+        selectedWellCoords: merged,
+        selectedWellCoord: ds.curCoord,
+        wellSelectionAnchor: ds.startCoord
+      });
+    });
+  }
+
   // Click delegation
   rootEl.addEventListener('click', async (event) => {
     // Handle grid cells first
@@ -634,6 +735,39 @@ export function mountLabApp(rootEl) {
         const list = store.state.plateListFilter === 'all' ? allPlates : generalPlates;
         return list.find((p) => p.assayId === store.state.selectedPlateId) || list[0] || null;
       };
+      if (gridId === 'qpcr-q3-grid') {
+        if (suppressNextQ3Click) {
+          suppressNextQ3Click = false;
+          return;
+        }
+        const plate = resolveActivePlate();
+        if (!plate) return;
+        const curList = Array.isArray(store.state.selectedWellCoords) && store.state.selectedWellCoords.length > 0
+          ? store.state.selectedWellCoords
+          : (store.state.selectedWellCoord ? [store.state.selectedWellCoord] : []);
+        if (event.shiftKey && store.state.wellSelectionAnchor) {
+          const rect = getCoordsInRect(store.state.wellSelectionAnchor, coord, plate.rows, plate.cols);
+          const next = (event.ctrlKey || event.metaKey)
+            ? Array.from(new Set([...curList, ...rect]))
+            : rect;
+          store.setState({ selectedWellCoords: next, selectedWellCoord: coord });
+        } else if (event.ctrlKey || event.metaKey || store.state.qpcrMultiSelectMode) {
+          const exists = curList.includes(coord);
+          const next = exists ? curList.filter((c) => c !== coord) : [...curList, coord];
+          store.setState({
+            selectedWellCoords: next,
+            selectedWellCoord: next[next.length - 1] || null,
+            wellSelectionAnchor: coord
+          });
+        } else {
+          store.setState({
+            selectedWellCoords: [coord],
+            selectedWellCoord: coord,
+            wellSelectionAnchor: coord
+          });
+        }
+        return;
+      }
       if (gridId === 'bench-plate-grid' || gridId === 'bench-grid') {
         const activePlate = resolveActivePlate();
         if (activePlate) await store.toggleWellChecked(activePlate.assayId, coord);

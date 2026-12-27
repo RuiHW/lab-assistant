@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import {
   DILUTION_UNITS,
   MOLECULE_PRESETS,
+  suggestPipetteRange,
+  formatVolumeUl,
   validateGridDimensions,
   rowIndexToLabel,
   formatCoord,
@@ -31,6 +33,12 @@ import {
   computeWelchTTest,
   renderQpcrChartSvg,
   formatQpcrCsv,
+  getCoordsInRect,
+  getRowCoords,
+  getColCoords,
+  getAllPlateCoords,
+  deriveQpcrDefinitions,
+  applyQpcrBatchAssignment,
   clamp,
   roundNum,
   calcMean,
@@ -407,9 +415,10 @@ test('calculateDilutionItem handles fixed_stock, fixed_final, micro warnings, en
   );
   assert.equal(lowDilRow.status, 'micro_warning');
   assert.ok(lowDilRow.enlargedPlan);
-  assert.equal(lowDilRow.enlargedPlan.stockUl, 3.2);
-  assert.equal(lowDilRow.enlargedPlan.diluentUl, 0.5);
-  assert.equal(lowDilRow.enlargedPlan.finalUl, 3.7);
+  assert.equal(lowDilRow.enlargedPlan.stockUl, 3.25);
+  assert.equal(lowDilRow.enlargedPlan.diluentUl, 0.52);
+  assert.equal(lowDilRow.enlargedPlan.finalUl, 3.77);
+  assert.equal(lowDilRow.enlargedPlan.achievedConc, 50);
 
   // 3. Stock < target -> insufficient
   const lowStock = calculateDilutionItem(
@@ -994,7 +1003,207 @@ test('buildQpcrAutoLayout and calculatePerGeneMasterMix generate gene-grouped pl
   assert.equal(geneMix.totalWells, 18);
   assert.equal(geneMix.items[0].wellCount, 9);
   assert.equal(geneMix.items[0].reagents[0].totalUl, 99);
+  assert.equal(layout.qpcrPatch.targets.length, 2);
+  assert.equal(layout.qpcrPatch.targets[0].isRef, true);
+  assert.equal(layout.qpcrPatch.samples.length, 2);
+  assert.equal(layout.wells.A7.task, 'N');
+  assert.equal(layout.wells.A1.task, 'U');
 });
+
+test('QuantStudio 3/5 Q3 helpers handle selection geometry, auto-hydration, batch assign, Task N/S, and schema roundtrip', () => {
+  // Selection geometry
+  assert.deepEqual(getCoordsInRect('B3', 'A2', 8, 12), ['A2', 'A3', 'B2', 'B3']);
+  assert.equal(getRowCoords(0, 12).length, 12);
+  assert.equal(getRowCoords(0, 12)[11], 'A12');
+  assert.equal(getColCoords(2, 8).length, 8);
+  assert.equal(getColCoords(2, 8)[7], 'H3');
+  assert.equal(getAllPlateCoords(8, 12).length, 96);
+
+  // Legacy plate auto-hydration via deriveQpcrDefinitions
+  const legacyPlate = {
+    assayId: 'q3-legacy',
+    name: 'Q3 Legacy',
+    type: 'plate_96',
+    rows: 8,
+    cols: 12,
+    groups: [{ groupId: 'g1', name: 'Gapdh', color: '#1E5A94' }],
+    masterMix: { reactionVolumeUl: 20, overagePercent: 10, reagents: [] },
+    qpcr: { refGenes: ['Gapdh'], sampleGroups: { 'WT-1': 'WT' } },
+    wells: {
+      A1: { coord: 'A1', gene: 'Gapdh', sampleName: 'WT-1', checked: false },
+      A2: { coord: 'A2', gene: 'Gapdh', sampleName: 'NTC', checked: false }
+    }
+  };
+  const derived = deriveQpcrDefinitions(legacyPlate);
+  assert.equal(derived.targets.length, 1);
+  assert.equal(derived.targets[0].isRef, true);
+  assert.equal(derived.samples.length, 1); // NTC excluded from sample list
+  assert.equal(derived.samples[0].group, 'WT');
+
+  // Batch assign Target, Sample, Task N/S + Quantity, and clear
+  let plate = {
+    assayId: 'q3-test',
+    name: 'Q3 Plate',
+    type: 'plate_96',
+    rows: 8,
+    cols: 12,
+    groups: [],
+    masterMix: { reactionVolumeUl: 20, overagePercent: 10, reagents: [] },
+    qpcr: {
+      showProbeCols: true,
+      targets: [
+        { targetId: 't-ref', name: 'Gapdh', color: '#1E5A94', isRef: true, reporter: 'FAM', quencher: 'NFQ-MGB', comments: '' },
+        { targetId: 't-goi', name: 'Il6', color: '#386650', isRef: false, reporter: 'SYBR', quencher: 'None', comments: '' }
+      ],
+      samples: [
+        { sampleId: 's-1', name: 'Ctrl-1', color: '#4A6E8A', group: 'Ctrl', comments: '' },
+        { sampleId: 's-2', name: 'KO-1', color: '#5D7B6F', group: 'KO', comments: '' }
+      ]
+    },
+    wells: {}
+  };
+  plate = applyQpcrBatchAssignment(plate, ['A1', 'A2', 'A3'], { kind: 'assign-target', targetId: 't-ref', assign: true });
+  plate = applyQpcrBatchAssignment(plate, ['A1', 'A2'], { kind: 'assign-sample', sampleId: 's-1', assign: true });
+  plate = applyQpcrBatchAssignment(plate, ['A3'], { kind: 'set-task', task: 'N' });
+  plate = applyQpcrBatchAssignment(plate, ['B1'], { kind: 'assign-target', targetId: 't-goi', assign: true });
+  plate = applyQpcrBatchAssignment(plate, ['B1'], { kind: 'set-task', task: 'S', quantity: 1000 });
+  plate = applyQpcrBatchAssignment(plate, ['C1'], { kind: 'assign-target', targetId: 't-goi', assign: true });
+  plate = applyQpcrBatchAssignment(plate, ['C1'], { kind: 'assign-target', targetId: 't-goi', assign: false });
+
+  assert.equal(plate.wells.A1.gene, 'Gapdh');
+  assert.equal(plate.wells.A1.reporter, 'FAM');
+  assert.equal(plate.wells.A1.sampleName, 'Ctrl-1');
+  assert.equal(plate.wells.A1.sampleGroup, 'Ctrl');
+  assert.equal(plate.wells.A3.task, 'N');
+  assert.equal(plate.wells.A3.sampleName, 'NTC');
+  assert.equal(plate.wells.B1.task, 'S');
+  assert.equal(plate.wells.B1.quantity, 1000);
+  assert.equal(plate.wells.C1, undefined, 'unassigning sole field should remove empty well');
+
+  // validateAssay roundtrip preserves Q3 fields
+  const validated = validateAssay(plate);
+  assert.equal(validated.ok, true, validated.errors?.join('; '));
+  assert.equal(validated.data.qpcr.showProbeCols, true);
+  assert.equal(validated.data.qpcr.targets.length, 2);
+  assert.equal(validated.data.qpcr.samples.length, 2);
+  assert.equal(validated.data.wells.A3.task, 'N');
+  assert.equal(validated.data.wells.B1.task, 'S');
+  assert.equal(validated.data.wells.B1.quantity, 1000);
+  assert.equal(validated.data.wells.A1.reporter, 'FAM');
+
+  // computeQpcrDdct isolates Task N (even with arbitrary sample name!) and excludes Task S from bio stats
+  const ddctPlate = structuredClone(validated.data);
+  ddctPlate.wells.A1.ct = 18.0;
+  ddctPlate.wells.A2.ct = 18.1;
+  ddctPlate.wells.A3.sampleName = 'WaterBlank';
+  ddctPlate.wells.A3.ct = 30.0; // Task N must trigger NTC fail even without "NTC" name!
+  ddctPlate.wells.B1.ct = 22.0; // Task S must NOT appear in bio samples or targets
+  const res = computeQpcrDdct(ddctPlate);
+  assert.equal(res.ntcSummary.totalNtcWells, 1);
+  assert.equal(res.ntcSummary.status, 'fail');
+  assert.ok(!res.allSamples.includes('WaterBlank'));
+  assert.ok(!res.allSamples.includes('Standard'));
+  const b1Row = res.wellRows.find((r) => r.coord === 'B1');
+  assert.equal(b1Row.task, 'S');
+  assert.equal(b1Row.quantity, 1000);
+  assert.equal(b1Row.isStandard, true);
+  assert.equal(res.targets.find((t) => t.gene === 'Il6'), undefined);
+
+  // Clear wells
+  const cleared = applyQpcrBatchAssignment(validated.data, ['A1', 'A2', 'A3', 'B1'], { kind: 'clear-wells' });
+  assert.equal(Object.keys(cleared.wells).length, 0);
+});
+
+test('dilution exact precision, pipette ranges, flexible two-step, and per-row V1 override', () => {
+  // 1. formatVolumeUl keeps 2 decimals when needed without noisy trailing zeros
+  assert.equal(formatVolumeUl(3), '3');
+  assert.equal(formatVolumeUl(6.9), '6.9');
+  assert.equal(formatVolumeUl(6.99), '6.99');
+  assert.equal(formatVolumeUl(0.91), '0.91');
+  assert.equal(formatVolumeUl(0.055), '0.055');
+  assert.equal(formatVolumeUl(0), '0');
+
+  // 2. suggestPipetteRange across full lab pipette set + minPipetteUl=1 floor
+  assert.equal(suggestPipetteRange(0.15, 0.2).id, 'UNDER');
+  assert.equal(suggestPipetteRange(0.2, 0.2).id, 'P2');
+  assert.equal(suggestPipetteRange(0.91, 0.2).id, 'P2');
+  assert.equal(suggestPipetteRange(2, 0.2).id, 'P2');
+  assert.equal(suggestPipetteRange(6.9, 0.2).id, 'P10');
+  assert.equal(suggestPipetteRange(10, 0.2).id, 'P10');
+  assert.equal(suggestPipetteRange(15, 0.2).id, 'P20');
+  assert.equal(suggestPipetteRange(100, 0.2).id, 'P200');
+  assert.equal(suggestPipetteRange(500, 0.2).id, 'P1000');
+  assert.equal(suggestPipetteRange(1200, 0.2).id, 'MULTI');
+  assert.equal(suggestPipetteRange(0.91, 1).id, 'UNDER');
+  assert.equal(suggestPipetteRange(1, 1).id, 'P10');
+
+  // 3. 330 -> 100 with fixed_stock = 3 uL gives exact 6.9 / 9.9 and P10 tags
+  const r330 = calculateDilutionItem(
+    { name: 'sgRNA-330', stockConc: 330, stockUnit: 'ng/µL' },
+    { calcMode: 'fixed_stock', fixedStockUl: 3, targetConc: 100, targetUnit: 'ng/µL', minPipetteUl: 0.2 }
+  );
+  assert.equal(r330.status, 'ok');
+  assert.equal(r330.stockUl, 3);
+  assert.equal(r330.diluentUl, 6.9);
+  assert.equal(r330.finalUl, 9.9);
+  assert.equal(r330.achievedConc, 100);
+  assert.equal(r330.isExactConc, true);
+  assert.equal(r330.stockPipette.id, 'P10');
+  assert.equal(r330.diluentPipette.id, 'P10');
+
+  // 4. Explicit two-step plan for moderate factor (D = 3.3) hits exact 100 ng/uL
+  assert.ok(r330.twoStepPlan);
+  assert.equal(r330.twoStepPlan.achievedConc, 100);
+  assert.equal(r330.twoStepPlan.isExactConc, true);
+  assert.ok(r330.twoStepPlan.step1.stockUl >= 0.2);
+  assert.ok(r330.twoStepPlan.step2.intermediateUl >= 0.2);
+
+  // 5. 333 -> 100 with fixed_stock = 3 uL keeps 0.01 uL precision (6.99 / 9.99, NOT rounded to 7.0)
+  const r333 = calculateDilutionItem(
+    { name: 'sgRNA-333', stockConc: 333, stockUnit: 'ng/µL' },
+    { calcMode: 'fixed_stock', fixedStockUl: 3, targetConc: 100, targetUnit: 'ng/µL', minPipetteUl: 0.2 }
+  );
+  assert.equal(r333.diluentUl, 6.99);
+  assert.equal(r333.finalUl, 9.99);
+  assert.equal(r333.achievedConc, 100);
+  assert.equal(r333.isExactConc, true);
+
+  // 6. 330 -> 100 with fixed_final = 3 uL fits P2 (0.2-2 uL) and exposes exact zero-drift exactPlan
+  const r330Final = calculateDilutionItem(
+    { name: 'sgRNA-330-final', stockConc: 330, stockUnit: 'ng/µL' },
+    { calcMode: 'fixed_final', fixedFinalUl: 3, targetConc: 100, targetUnit: 'ng/µL', minPipetteUl: 0.2 }
+  );
+  assert.equal(r330Final.status, 'ok');
+  assert.equal(r330Final.stockUl, 0.91);
+  assert.equal(r330Final.diluentUl, 2.09);
+  assert.equal(r330Final.stockPipette.id, 'P2');
+  assert.equal(r330Final.isExactConc, false);
+  assert.ok(r330Final.exactPlan);
+  assert.equal(r330Final.exactPlan.stockUl, 0.9);
+  assert.equal(r330Final.exactPlan.diluentUl, 2.07);
+  assert.equal(r330Final.exactPlan.finalUl, 2.97);
+  assert.equal(r330Final.exactPlan.achievedConc, 100);
+
+  // 7. Batch per-row fixedStockUl: blank inherits default 1 uL, explicit value overrides
+  const batch = calculateBatchDilution({
+    calcMode: 'fixed_stock',
+    fixedStockUl: 1,
+    targetConc: 50,
+    targetUnit: 'ng/µL',
+    minPipetteUl: 0.2,
+    items: [
+      { rowId: 'a', name: 'Row-Default', stockConc: 500, stockUnit: 'ng/µL', fixedStockUl: '' },
+      { rowId: 'b', name: 'Row-Override', stockConc: 500, stockUnit: 'ng/µL', fixedStockUl: 3 }
+    ]
+  });
+  assert.equal(batch.items[0].stockUl, 1);
+  assert.equal(batch.items[0].diluentUl, 9);
+  assert.equal(batch.items[0].finalUl, 10);
+  assert.equal(batch.items[1].stockUl, 3);
+  assert.equal(batch.items[1].diluentUl, 27);
+  assert.equal(batch.items[1].finalUl, 30);
+});
+
 
 
 

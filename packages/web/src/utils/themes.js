@@ -6,8 +6,8 @@ export const THEME_CATALOG = [
     name: '同济蓝白',
     subtitle: '纯白卡片 · 浅冰蓝底 · 经典同济蓝',
     scheme: 'light',
-    metaColor: '#005BAC',
-    swatches: ['#F4F7FB', '#FFFFFF', '#005BAC', '#0D3B66']
+    metaColor: '#1E5A94',
+    swatches: ['#F4F7FB', '#FFFFFF', '#1E5A94', '#1A4B7A']
   },
   {
     id: 'tongji-dark',
@@ -15,7 +15,7 @@ export const THEME_CATALOG = [
     subtitle: '深海蓝黑 · 暗室看荧光胶/WB 护眼',
     scheme: 'dark',
     metaColor: '#0D1520',
-    swatches: ['#0D1520', '#152030', '#4EA1F3', '#1F6FEB']
+    swatches: ['#0D1520', '#152030', '#5A9AD6', '#2B67A1']
   },
   {
     id: 'light',
@@ -55,7 +55,7 @@ export const THEME_CATALOG = [
     subtitle: '低蓝光米黄纸底 · 久看数据不刺眼',
     scheme: 'light',
     metaColor: '#7A5632',
-    swatches: ['#F7F1E5', '#FFFDF8', '#7A5632', '#4F6B4E']
+    swatches: ['#F7F1E5', '#FCF9F2', '#7A5632', '#4F6B4E']
   }
 ];
 

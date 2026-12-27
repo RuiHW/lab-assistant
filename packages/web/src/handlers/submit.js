@@ -9,6 +9,7 @@ import {
   triggerElnMarkdownExport
 } from '../tabs/NotebookTab.js';
 import { readAnimalDetailDraft } from '../tabs/AnimalsTab.js';
+import { setCryoPhotoDraft } from '../components/CryoPhotoImport.js';
 import { saveVisionConfig } from '../utils/vision-ai.js';
 
 export function bindSubmitHandlers(ctx) {
@@ -539,8 +540,13 @@ export function bindSubmitHandlers(ctx) {
         model: String(fd.get('model') || '').trim(),
         apiKey: String(fd.get('apiKey') || '').trim()
       });
-      store.toast('已保存视觉 AI 配置（仅存本机，不上传云端）', 'success');
-      store.setState({ modal: { type: 'settings', rev: Date.now() } });
+      store.toast('已保存视觉识别密钥（仅保存在当前设备）', 'success');
+      if (form.dataset.stayModal === 'cryo-photo-import') {
+        setCryoPhotoDraft({ showAiConfig: false });
+        store.setState({ modal: { type: 'cryo-photo-import', rev: Date.now() } });
+      } else {
+        store.setState({ modal: { type: 'settings', rev: Date.now() } });
+      }
     } else if (formType === 'android-oauth-manual-callback') {
       await store.completeManualOAuthCallback(String(fd.get('callbackUrl') || ''));
     } else if (formType === 'save-notification-prefs') {

@@ -67,6 +67,12 @@ export async function handleGeneralClick(ctx, action, actionEl) {
         setCryoPhotoDraft({ manualStage: true, error: '' });
         store.setState({ modal: { type: 'cryo-photo-import', rev: Date.now() } });
         break;
+      case 'cryo-photo-toggle-ai-config': {
+        const draft = getCryoPhotoDraft();
+        setCryoPhotoDraft({ showAiConfig: !draft.showAiConfig });
+        store.setState({ modal: { type: 'cryo-photo-import', rev: Date.now() } });
+        break;
+      }
       case 'cryo-photo-toggle-zoom': {
         const draft = getCryoPhotoDraft();
         setCryoPhotoDraft({ photoZoomed: !draft.photoZoomed });
@@ -678,7 +684,10 @@ export async function handleGeneralClick(ctx, action, actionEl) {
         await store.openAndroidAppSettings();
         break;
       case 'open-clear-all-modal':
-        store.setState({ modal: { type: 'confirm-clear-all' } });
+        store.setState({ modal: { ...(store.state.modal || {}), type: 'settings', confirmClearAll: true } });
+        break;
+      case 'cancel-clear-all-inline':
+        store.setState({ modal: { ...(store.state.modal || {}), type: 'settings', confirmClearAll: false } });
         break;
       case 'confirm-clear-all-submit':
         for (const a of store.state.assays) clearGelRuntime(a.assayId);
@@ -688,22 +697,50 @@ export async function handleGeneralClick(ctx, action, actionEl) {
         await store.clearAllData();
         store.setState({ modal: null });
         break;
-      case 'confirm-delete':
-        store.setState({
-          modal: {
-            type: 'confirm-delete',
-            entityType: actionEl.dataset.entityType,
-            entityId: actionEl.dataset.entityId,
-            parentId: actionEl.dataset.parentId || '',
-            label: actionEl.dataset.label || '所选记录'
-          }
-        });
+      case 'confirm-delete': {
+        const inlineTarget = {
+          entityType: actionEl.dataset.entityType,
+          entityId: actionEl.dataset.entityId,
+          parentId: actionEl.dataset.parentId || '',
+          label: actionEl.dataset.label || '所选记录'
+        };
+        if (store.state.modal?.type === 'animal-detail') {
+          const draft = readAnimalDetailDraft(rootEl);
+          store.setState({
+            modal: {
+              ...store.state.modal,
+              ...(draft ? { draft } : {}),
+              confirmDeleteInline: inlineTarget
+            }
+          });
+        } else {
+          store.setState({
+            modal: {
+              type: 'confirm-delete',
+              ...inlineTarget
+            }
+          });
+        }
+        break;
+      }
+      case 'cancel-inline-delete':
+        if (store.state.modal) {
+          const draft = store.state.modal.type === 'animal-detail' ? readAnimalDetailDraft(rootEl) : null;
+          store.setState({
+            modal: {
+              ...store.state.modal,
+              ...(draft ? { draft } : {}),
+              confirmDeleteInline: null
+            }
+          });
+        }
         break;
       case 'confirm-delete-submit': {
         const m = store.state.modal;
-        if (!m || m.type !== 'confirm-delete') break;
-        if (m.entityType === 'assays') clearGelRuntime(m.entityId);
-        await store.deleteEntityConfirmed(m);
+        const target = m?.type === 'confirm-delete' ? m : m?.confirmDeleteInline || null;
+        if (!target) break;
+        if (target.entityType === 'assays') clearGelRuntime(target.entityId);
+        await store.deleteEntityConfirmed(target);
         store.setState({ modal: null });
         break;
       }

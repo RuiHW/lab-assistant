@@ -195,8 +195,8 @@ export function paintGelCanvas(rootEl, state, storageAdapter, onHydrated, draftD
 
   if (draftDragBox) {
     ctx.save();
-    ctx.strokeStyle = '#FBBF24';
-    ctx.fillStyle = 'rgba(251, 191, 36, 0.16)';
+    ctx.strokeStyle = '#D9AE5B';
+    ctx.fillStyle = 'rgba(217, 174, 91, 0.16)';
     ctx.lineWidth = 2;
     ctx.setLineDash([6, 4]);
     const x = Math.min(draftDragBox.x1, draftDragBox.x2);
@@ -276,9 +276,7 @@ export function renderGelAnnotatorSection(state, gel) {
       <section class="lab-card">
         <div class="lab-card-subhead lab-wrap">
           <div>
-            <div class="lab-eyebrow">GelNote 高速胶图引擎 · 256-LUT + 独立 Blob 原图存储</div>
             <h2 class="lab-title-md">导入真实电泳胶图并自动检测 Marker</h2>
-            <p class="lab-help-text">原图像素永不修改；条带数与 Marker 不一致时严格提示，绝不静默错标 bp。</p>
           </div>
           <div class="lab-btn-row lab-wrap">
             <label class="lab-btn lab-btn--primary lab-btn--glove lab-file-label">
@@ -315,7 +313,7 @@ export function renderGelAnnotatorSection(state, gel) {
             导出 2× / 600 DPI PNG
           </button>
           <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="gelnote-export-project" data-assay-id="${escapeHtml(gel.assayId)}">
-            导出 .gelnote.json
+            导出胶图工程文件
           </button>
         </div>
       </div>
@@ -353,7 +351,7 @@ export function renderGelAnnotatorSection(state, gel) {
             data-assay-id="${escapeHtml(gel.assayId)}"
             data-tool="${escapeHtml(tool)}"
           ></canvas>
-          <div class="lab-text-xs lab-text-muted" style="margin-top: 6px;">
+          <div class="lab-text-xs lab-text-muted" style="margin-top: 8px;">
             ${
               tool === 'marker'
                 ? '提示：在胶图上按住左键拖拽框选 Marker 泳道，可连续框选多个 Marker（各自独立选型号）。'
@@ -369,7 +367,7 @@ export function renderGelAnnotatorSection(state, gel) {
         <aside class="lab-gelnote-sidebar lab-stack-sm">
           <div class="lab-inset-box">
             <div class="lab-row-between">
-              <span class="lab-label-sm">图像几何与 256-LUT 增强</span>
+              <span class="lab-label-sm">旋转裁剪与亮度对比度</span>
               <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="gelnote-reset-proc" data-assay-id="${escapeHtml(gel.assayId)}">重置</button>
             </div>
             <div class="lab-btn-row-tight lab-wrap" style="margin-top: 8px;">
@@ -378,7 +376,7 @@ export function renderGelAnnotatorSection(state, gel) {
               <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="gelnote-geom" data-op="mirrorX" data-assay-id="${escapeHtml(gel.assayId)}">水平镜像</button>
               <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="gelnote-geom" data-op="autoCrop" data-assay-id="${escapeHtml(gel.assayId)}">自动裁边</button>
             </div>
-            <div class="lab-stack-xs" style="margin-top: 10px;">
+            <div class="lab-stack-xs" style="margin-top: 8px;">
               <label class="lab-row-between lab-text-xs">
                 <span>亮度 (<span class="lab-mono">${proc.brightness}</span>)</span>
                 <input type="range" min="0.4" max="2.2" step="0.05" value="${proc.brightness}" data-action="gelnote-proc-slider" data-key="brightness" data-assay-id="${escapeHtml(gel.assayId)}" />
@@ -448,7 +446,7 @@ export function renderGelAnnotatorSection(state, gel) {
                           <div class="lab-tip-icon">${iconHtml('alert', 'w-4')}</div>
                           <div class="lab-text-xs">${escapeHtml(selectedMarker.warning)}</div>
                         </div>`
-                      : `<div class="lab-text-xs lab-text-sage" style="margin-top: 6px;">
+                      : `<div class="lab-text-xs lab-text-sage" style="margin-top: 8px;">
                           ✓ 条带数匹配 (${selectedMarker.bands.length}/${selectedProfile?.bands?.length || '?'}) · 置信度 ${Math.round((selectedMarker.confidence || 0) * 100)}%
                         </div>`
                   }
@@ -456,7 +454,7 @@ export function renderGelAnnotatorSection(state, gel) {
                     ${(selectedMarker.bands || [])
                       .map(
                         (b, idx) => `
-                          <div class="lab-row-between lab-text-xs" style="padding: 4px 6px; background: var(--lab-surface); border-radius: 6px; border: 1px solid var(--lab-border);">
+                          <div class="lab-row-between lab-text-xs" style="padding: 4px 8px; background: var(--lab-surface); border-radius: 4px; border: 1px solid var(--lab-border);">
                             <span class="lab-mono">#${idx + 1} · ${b.bp ? `<strong>${b.bp} bp</strong>` : '<span class="lab-text-danger">未赋值</span>'}</span>
                             <div class="lab-btn-row-tight">
                               <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="gelnote-split-band" data-assay-id="${escapeHtml(gel.assayId)}" data-marker-id="${escapeHtml(selectedMarker.id)}" data-band-id="${escapeHtml(b.id)}">拆分双带</button>
@@ -476,7 +474,7 @@ export function renderGelAnnotatorSection(state, gel) {
                     </button>
                   </div>
                 `
-                : `<div class="lab-text-xs lab-text-muted" style="margin-top: 6px;">尚未框选 Marker 泳道，请在左侧胶图拖拽框选。</div>`
+                : `<div class="lab-text-xs lab-text-muted" style="margin-top: 8px;">尚未框选 Marker 泳道，请在左侧胶图拖拽框选。</div>`
             }
           </div>
 
@@ -489,7 +487,7 @@ export function renderGelAnnotatorSection(state, gel) {
             </div>
             ${
               annotations.length > 0
-                ? `<div class="lab-stack-xs" style="margin-top: 6px; max-height: 110px; overflow-y: auto;">
+                ? `<div class="lab-stack-xs" style="margin-top: 8px; max-height: 110px; overflow-y: auto;">
                     ${annotations
                       .map(
                         (a) => `

@@ -271,7 +271,7 @@ async function verifyZeroDemoAndResponsive(page, label) {
       biobankReagentsZero: counts.biobank.includes('抗体与试剂库 (0)'),
       biobankDilZero: counts.biobank.includes('稀释计算器 (0)'),
       biobankRecZero: counts.biobank.includes('Buffer / 试剂换算器 (0)'),
-      biobankSopZero: counts.biobank.includes('SOP 模板与 AI 回滚 (0)'),
+      biobankSopZero: counts.biobank.includes('SOP 模板与变更记录 (0)'),
       todayEmpty: counts.today.includes('新建日程 / 步骤') && !counts.today.includes('C57BL/6J')
     };
   `);
@@ -576,6 +576,9 @@ async function runFullFeatureWorkflow(page, label) {
 
     document.querySelectorAll('[data-action="open-animal-detail"]')[1].click();
     document.querySelector('.lab-modal [data-action="confirm-delete"]').click();
+    const inlineAnimalConfirmOk =
+      Boolean(document.querySelector('.lab-modal form[data-form="edit-animal"]')) &&
+      Boolean(document.querySelector('.lab-modal .lab-inline-confirm'));
     document.querySelector('[data-action="confirm-delete-submit"]').click();
     await new Promise((r) => setTimeout(r, 150));
     const afterAnimalBtns = document.querySelectorAll('[data-action="open-animal-detail"]').length;
@@ -588,6 +591,7 @@ async function runFullFeatureWorkflow(page, label) {
       tmrShownOk,
       dismissedTodayOk,
       animalDraftPreserved,
+      inlineAnimalConfirmOk,
       genotypeUpdated: document.body.innerText.includes('sgRNA+/+'),
       beforeAnimalBtns,
       afterAnimalBtns
@@ -597,6 +601,7 @@ async function runFullFeatureWorkflow(page, label) {
   assert.ok(animalRes.cageModalSurvived && animalRes.cageRenamedOk, `${label} Cage modal protection/rename failed: ${JSON.stringify(animalRes)}`);
   assert.ok(animalRes.tmrShownOk && animalRes.dismissedTodayOk, `${label} Cage 1-day advance / auto-dismiss failed: ${JSON.stringify(animalRes)}`);
   assert.ok(animalRes.animalDraftPreserved, `${label} Animal detail draft preservation failed: ${JSON.stringify(animalRes)}`);
+  assert.ok(animalRes.inlineAnimalConfirmOk, `${label} Animal detail delete confirmation must stay inline (no nested modal)`);
   assert.equal(animalRes.beforeAnimalBtns, 3);
   assert.equal(animalRes.afterAnimalBtns, 2);
 
@@ -720,14 +725,51 @@ async function runFullFeatureWorkflow(page, label) {
       throw new Error('Reagent stock cycle ok -> low failed');
     }
 
-    // Dilution Calculator: starts in simplified single mode with mM->uM, auto two-step recommendation & plan toggle
+    // Dilution Calculator: starts in simplified single + fixed_stock (V1) + P2 (0.2-2 uL) mode
     document.querySelector('[data-action="set-biobank-subtab"][data-subtab="dilution"]').click();
     await new Promise((r) => setTimeout(r, 80));
     const singleDefaultOk =
       Boolean(document.querySelector('[data-dilution-single-output]')) &&
       !document.querySelector('.lab-dilution-table') &&
-      document.querySelector('details.lab-dilution-advanced')?.hasAttribute('open') === false;
+      document.querySelector('details.lab-dilution-advanced')?.hasAttribute('open') === false &&
+      Boolean(document.querySelector('[data-action="dilution-set-calc-mode"][data-mode="fixed_stock"].is-active')) &&
+      Boolean(document.querySelector('[data-action="dilution-set-min-pipette"][data-min-ul="0.2"].is-active')) &&
+      !document.body.innerText.includes('输入初始浓度、目标浓度和体积') &&
+      !document.body.innerText.includes('需要归档留存时可保存记录或导出 CSV');
 
+    // Exact V1 test: 330 -> 100 with 3 uL stock = 6.9 uL water / 9.9 uL final (exact 100, P10)
+    const tConcInit = document.querySelector('[data-action="dilution-param-input"][data-field="targetConc"]');
+    tConcInit.value = '100';
+    tConcInit.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector('[data-action="dilution-quick-vol"][data-mode="fixed_stock"][data-volume="3"]')?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const sConc330 = document.querySelector('[data-action="dilution-single-input"][data-field="stockConc"]');
+    sConc330.value = '330';
+    sConc330.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 120));
+    const exactV1Text = document.querySelector('[data-dilution-single-output]')?.innerText || '';
+    const exactV1Ok =
+      exactV1Text.includes('6.9') &&
+      exactV1Text.includes('9.9') &&
+      exactV1Text.includes('P10') &&
+      exactV1Text.includes('精确 100');
+
+    // Explicit 1-step / 2-step toggle button works even for moderate factor (3.3x)
+    document.querySelector('[data-action="dilution-set-plan-view"][data-plan-view="two_step"]')?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const explicitTwoStep330Ok =
+      (document.querySelector('[data-dilution-single-output]')?.innerText || '').includes('①') &&
+      (document.querySelector('[data-dilution-single-output]')?.innerText || '').includes('②');
+    document.querySelector('[data-action="dilution-set-plan-view"][data-plan-view="one_step"]')?.click();
+    await new Promise((r) => setTimeout(r, 80));
+
+    // Switch to fixed_final (V2) + P10 (1-10 uL) and test 5000 -> 50 (10 uL final)
+    document.querySelector('[data-action="dilution-set-calc-mode"][data-mode="fixed_final"]')?.click();
+    document.querySelector('[data-action="dilution-set-min-pipette"][data-min-ul="1"]')?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const tConc50 = document.querySelector('[data-action="dilution-param-input"][data-field="targetConc"]');
+    tConc50.value = '50';
+    tConc50.dispatchEvent(new Event('input', { bubbles: true }));
     const targetVolInput = document.querySelector('[data-action="dilution-param-input"][data-field="fixedFinalUl"]');
     targetVolInput.value = '10';
     targetVolInput.dispatchEvent(new Event('input', { bubbles: true }));
@@ -735,13 +777,12 @@ async function runFullFeatureWorkflow(page, label) {
     sConc.value = '5000';
     sConc.dispatchEvent(new Event('input', { bubbles: true }));
     await new Promise((r) => setTimeout(r, 120));
-    const singleText = document.body.innerText;
-    const singleTwoStepOk = singleText.includes('两步') && singleText.includes('①') && singleText.includes('②');
-
-    // Toggle to one-step comparison
-    document.querySelector('[data-action="dilution-set-plan-view"][data-plan-view="one_step"]')?.click();
-    await new Promise((r) => setTimeout(r, 80));
     const oneStepToggleOk = document.body.innerText.includes('放大一步');
+
+    document.querySelector('[data-action="dilution-set-plan-view"][data-plan-view="two_step"]')?.click();
+    await new Promise((r) => setTimeout(r, 100));
+    const singleText = document.body.innerText;
+    const singleTwoStepOk = explicitTwoStep330Ok && singleText.includes('两步') && singleText.includes('①') && singleText.includes('②');
 
     // Test mM -> uM
     const tUnit = document.querySelector('[data-action="dilution-param-select"][data-field="targetUnit"]');
@@ -788,10 +829,13 @@ async function runFullFeatureWorkflow(page, label) {
     await new Promise((r) => setTimeout(r, 200));
     const csvDl = window.__capturedDownloads.find((d) => d.text.includes('HighStock-sgRNA') || d.type.includes('csv'));
 
-    // Switch to batch mode and verify Excel paste (fixed_stock=1 uL)
+    // Switch to batch mode and verify Excel paste + per-row V1 override (fixed_stock=1 uL, P2 0.2 uL)
     document.querySelector('[data-action="dilution-set-input-mode"][data-mode="batch"]').click();
     await new Promise((r) => setTimeout(r, 80));
     document.querySelector('[data-action="dilution-set-calc-mode"][data-mode="fixed_stock"]').click();
+    document.querySelector('[data-action="dilution-quick-vol"][data-mode="fixed_stock"][data-volume="1"]')?.click();
+    document.querySelector('[data-action="dilution-set-min-pipette"][data-min-ul="0.2"]')?.click();
+    document.querySelector('[data-action="dilution-set-plan-view"][data-plan-view="one_step"]')?.click();
     document.querySelector('[data-action="dilution-toggle-paste"]').click();
     const ta = document.querySelector('[data-action="dilution-paste-input"]');
     ta.value = 'sgRNA-1\\t500\\nsgRNA-2\\t58\\nsgRNA-3\\t30';
@@ -799,9 +843,28 @@ async function runFullFeatureWorkflow(page, label) {
     document.querySelector('[data-action="dilution-apply-paste"][data-mode="replace"]').click();
     await new Promise((r) => setTimeout(r, 120));
 
-    const rowNames = [...document.querySelectorAll('[data-action="dilution-row-input"][data-field="name"]')].map((el) => el.value);
+    const rowInputs = [...document.querySelectorAll('[data-action="dilution-row-input"][data-field="name"]')];
+    const rowNames = rowInputs.map((el) => el.value);
+    const row1Id = rowInputs[0]?.dataset.rowId;
+    const row1DilBefore = document.querySelector('[data-dilution-cell="diluent"][data-row-id="' + row1Id + '"]')?.textContent?.trim();
+    const row1FinalBefore = document.querySelector('[data-dilution-cell="final"][data-row-id="' + row1Id + '"]')?.textContent?.trim();
+
+    // Override row 1 fixedStockUl -> 3 uL (live update without losing focus)
+    const row1VolInput = document.querySelector('[data-action="dilution-row-input"][data-field="fixedStockUl"][data-row-id="' + row1Id + '"]');
+    row1VolInput.value = '3';
+    row1VolInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 80));
+    const row1DilAfter = document.querySelector('[data-dilution-cell="diluent"][data-row-id="' + row1Id + '"]')?.textContent?.trim();
+    const row1FinalAfter = document.querySelector('[data-dilution-cell="final"][data-row-id="' + row1Id + '"]')?.textContent?.trim();
+
     const batchText = document.body.innerText;
-    const batchHasSgrna1 = rowNames.includes('sgRNA-1') && batchText.includes('10×') && batchText.includes('9.0') && batchText.includes('10.0');
+    const batchHasSgrna1 =
+      rowNames.includes('sgRNA-1') &&
+      batchText.includes('10×') &&
+      row1DilBefore === '9' &&
+      row1FinalBefore === '10' &&
+      row1DilAfter === '27' &&
+      row1FinalAfter === '30';
     const batchHasMicroWarn = rowNames.includes('sgRNA-2') && batchText.includes('微量移液提醒') && batchText.includes('放大一步');
     const batchHasLowConc = rowNames.includes('sgRNA-3') && batchText.includes('原液浓度不足');
 
@@ -816,7 +879,7 @@ async function runFullFeatureWorkflow(page, label) {
       recipeBlankOk,
       recipeEditOk,
       sopCreated,
-      singleDefaultOk,
+      singleDefaultOk: singleDefaultOk && exactV1Ok,
       batchHasSgrna1,
       batchHasMicroWarn,
       batchHasLowConc,
@@ -1277,7 +1340,57 @@ async function runFullFeatureWorkflow(page, label) {
     npf.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await new Promise((r) => setTimeout(r, 150));
 
-    // Step 1: auto-layout wizard
+    // Step 1A: QuantStudio 3/5 (Q3) custom Targets/Samples + row multi-select + checkbox assignment
+    document.querySelector('[data-action="q3-add-target"]')?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const tNameInput = document.querySelector('input[data-action="q3-edit-target-name"]');
+    if (!tNameInput) throw new Error('Q3 target row did not render');
+    tNameInput.value = 'Actb';
+    tNameInput.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 80));
+    document.querySelector('[data-action="q3-toggle-target-ref"]')?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const q3RefActive = document.querySelector('[data-action="q3-toggle-target-ref"]')?.classList.contains('is-ref');
+    if (!q3RefActive) throw new Error('Q3 ref gene toggle did not activate');
+
+    document.querySelector('[data-action="q3-add-sample"]')?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const sNameInput = document.querySelector('input[data-action="q3-edit-sample-name"]');
+    const sGrpInput = document.querySelector('input[data-action="q3-edit-sample-group"]');
+    sNameInput.value = 'WT-1';
+    sNameInput.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 80));
+    sGrpInput.value = 'WT';
+    sGrpInput.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 80));
+
+    // Select entire row A (12 wells) and assign Actb + WT-1 via checkboxes
+    document.querySelector('[data-action="q3-select-row"][data-row="0"]')?.click();
+    await new Promise((r) => setTimeout(r, 60));
+    const selBadge = document.querySelector('[data-q3-selection-count]')?.textContent || '';
+    if (!selBadge.includes('12')) throw new Error('Expected row A to select 12 wells, got: ' + selBadge);
+    const tCb = document.querySelector('input[data-action="q3-assign-target"]');
+    tCb.checked = true;
+    tCb.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 80));
+    const sCb = document.querySelector('input[data-action="q3-assign-sample"]');
+    sCb.checked = true;
+    sCb.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 80));
+    // Set A12 to Task N (Negative control)
+    document.querySelector('[data-grid-id="qpcr-q3-grid"][data-coord="A12"]')?.click();
+    await new Promise((r) => setTimeout(r, 60));
+    document.querySelector('[data-action="q3-set-wells-task"][data-task="N"]')?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const a1Text = document.querySelector('[data-grid-id="qpcr-q3-grid"][data-coord="A1"]')?.innerText || '';
+    const a12IsN = document.querySelector('[data-grid-id="qpcr-q3-grid"][data-coord="A12"]')?.classList.contains('is-task-n');
+    if (!a1Text.includes('Actb') || !a1Text.includes('WT-1') || !a12IsN) {
+      throw new Error('Q3 cell assignment failed: A1=' + a1Text + ', A12_isN=' + a12IsN);
+    }
+    const q3MixCards = document.querySelectorAll('.lab-qpcr-mix-card').length;
+    if (q3MixCards !== 1) throw new Error('Expected 1 per-gene Master Mix card after Q3 assignment, got ' + q3MixCards);
+
+    // Step 1B: Quick Setup auto-layout wizard
     document.querySelector('[data-action="open-qpcr-auto-layout-modal"]')?.click();
     await new Promise((r) => setTimeout(r, 60));
     const alf = document.querySelector('form[data-form="qpcr-auto-layout"]');
@@ -1676,11 +1789,15 @@ async function runFullFeatureWorkflow(page, label) {
     await new Promise((r) => setTimeout(r, 120));
 
     document.querySelector('[data-action="open-clear-all-modal"]').click();
+    const inlineClearConfirmOk =
+      Boolean(document.querySelector('.lab-modal form[data-form="save-google-client-id"]')) &&
+      Boolean(document.querySelector('.lab-modal .lab-inline-confirm'));
     document.querySelector('[data-action="confirm-clear-all-submit"]').click();
     await new Promise((r) => setTimeout(r, 250));
 
     return {
       defaultTime,
+      inlineClearConfirmOk,
       nativeDialogs: window.__nativeDialogCalls,
       clearedOk: (() => {
         document.querySelector('[data-action="switch-tab"][data-tab="animals"]').click();
@@ -1689,6 +1806,7 @@ async function runFullFeatureWorkflow(page, label) {
     };
   `);
   assert.equal(settingsRes.defaultTime, '09:00', `${label} default reminder time should be 09:00`);
+  assert.ok(settingsRes.inlineClearConfirmOk, `${label} Settings clear-all confirmation must stay inline (no nested modal)`);
   assert.deepEqual(settingsRes.nativeDialogs, [], `${label} must never call window.confirm or window.prompt`);
   assert.ok(settingsRes.clearedOk, `${label} clear all local data did not reset animals to 0`);
 }

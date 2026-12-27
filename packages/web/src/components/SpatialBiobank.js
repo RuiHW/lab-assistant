@@ -22,8 +22,8 @@ export function renderSpatialBiobank(state) {
       <div class="lab-card lab-empty-state">
         <div class="lab-empty-icon">${iconHtml('thermometer', 'w-5 h-5')}</div>
         <div class="lab-title-md">尚无冻存盒</div>
-        <p class="lab-help-text" style="max-width: 440px; margin: 6px auto 16px;">
-          首页仅展示简洁的冻存盒名称卡片，点击任意卡片即可进入该盒的独立网格详情页。
+        <p class="lab-empty-desc">
+          按温区整理冻存盒与样本位置。
         </p>
         <div class="lab-btn-row lab-wrap" style="justify-content: center;">
           <button type="button" class="lab-btn lab-btn--secondary" data-action="open-cryo-photo-modal" data-mode="new">
@@ -102,7 +102,7 @@ export function renderSpatialBiobank(state) {
                     >
                       <div class="lab-spatial-box-name">${escapeHtml(box.name)}</div>
                       <div class="lab-row-between" style="width: 100%; gap: 8px;">
-                        <span class="lab-row-inline lab-text-xs lab-text-muted" style="gap: 6px; min-width: 0;">
+                        <span class="lab-row-inline lab-text-xs lab-text-muted" style="gap: 8px; min-width: 0;">
                           <span class="lab-spatial-zone-dot is-${meta.tone}"></span>
                           <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(meta.label)}${locParts ? ` · ${escapeHtml(locParts)}` : ''}</span>
                         </span>

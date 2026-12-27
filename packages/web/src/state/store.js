@@ -130,6 +130,9 @@ export class LabStore {
       plateViewMode: 'design', // legacy fallback
       qpcrSelectedGene: null,
       selectedWellCoord: null,
+      selectedWellCoords: [],
+      wellSelectionAnchor: null,
+      qpcrMultiSelectMode: false,
       platePaintGroupId: null, // null = inspect/edit mode, string = quick group paint
       plateBenchMode: false,
       benchGroupFilter: 'all',

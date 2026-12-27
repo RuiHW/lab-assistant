@@ -17,6 +17,7 @@ import { getAllDnaMarkerProfiles, renderGelAnnotatorSection } from '../component
 import { renderWbWorkbench } from '../components/WbWorkbench.js';
 import { renderCrisprQcView } from '../components/CrisprQcWorkbench.js';
 import { renderQpcrWorkbench } from '../components/QpcrWorkbench.js';
+import { renderQpcrPlateDesigner } from '../components/QpcrPlateDesigner.js';
 
 function bpToPercentY(bp, minBp = 80, maxBp = 2200) {
   const clamped = Math.max(minBp, Math.min(maxBp, bp));
@@ -48,16 +49,12 @@ function renderPlateView(state, allPlates) {
     return `
       <div class="lab-stack-md">
         ${filterBarHtml}
-        <div class="lab-card">
-          <div class="lab-row-between lab-wrap">
-            <div>
-              <h3 class="lab-title-md">${filterMode === 'general' && allPlates.length > 0 ? '暂无通用孔板' : '暂无孔板实验'}</h3>
-              <p class="lab-help-text">用于普通 PCR、ELISA、BCA、细胞铺板等加样打卡；qPCR 实验已独立至左侧「qPCR 定量分析」标签页。</p>
-            </div>
-            <button type="button" class="lab-btn lab-btn--primary" data-action="open-new-plate-modal" data-default-subtype="PCR">
-              ${iconHtml('plus', 'w-4 h-4')} 新建通用孔板
-            </button>
-          </div>
+        <div class="lab-card lab-empty-state">
+          <div class="lab-empty-icon">${iconHtml('molecular', 'w-5 h-5')}</div>
+          <h3 class="lab-title-md">${filterMode === 'general' && allPlates.length > 0 ? '暂无通用孔板' : '暂无孔板实验'}</h3>
+          <button type="button" class="lab-btn lab-btn--primary" data-action="open-new-plate-modal" data-default-subtype="PCR">
+            ${iconHtml('plus', 'w-4 h-4')} 新建通用孔板
+          </button>
         </div>
       </div>
     `;
@@ -134,7 +131,7 @@ function renderPlateView(state, allPlates) {
         <div class="lab-card-subhead lab-wrap">
           <div>
             <h2 class="lab-title-md">${escapeHtml(plate.name)}</h2>
-            <p class="lab-help-text">${escapeHtml(plate.notes || '点击孔位查看或编辑详情；选择下方分组进入快速上色模式。')}</p>
+            ${plate.notes ? `<p class="lab-help-text">${escapeHtml(plate.notes)}</p>` : ''}
           </div>
           <div class="lab-pill-group">
             <button
@@ -184,9 +181,8 @@ function renderPlateView(state, allPlates) {
 
       <div class="lab-grid-2">
         <section class="lab-card">
-          <div class="lab-row-between" style="margin-bottom: 12px;">
+          <div class="lab-row-between" style="margin-bottom: 16px;">
             <div>
-              <div class="lab-eyebrow">当前选中孔位</div>
               <h3 class="lab-title-md lab-mono">${escapeHtml(selectedCoord)} ${selectedWell?.label ? `· ${escapeHtml(selectedWell.label)}` : '(空孔)'}</h3>
             </div>
             <button
@@ -255,7 +251,7 @@ function renderPlateView(state, allPlates) {
                 <input type="text" name="notes" class="lab-input" value="${escapeHtml(selectedWell?.notes || '')}" placeholder="可选" />
               </label>
             </div>
-            <div class="lab-btn-row" style="margin-top: 6px;">
+            <div class="lab-btn-row" style="margin-top: 8px;">
               <button type="submit" class="lab-btn lab-btn--primary">保存孔位设置</button>
               ${
                 selectedWell
@@ -269,7 +265,6 @@ function renderPlateView(state, allPlates) {
         <section class="lab-card">
           <div class="lab-card-subhead lab-wrap">
             <div>
-              <div class="lab-eyebrow">自动配液核算</div>
               <h3 class="lab-title-md">整板 Master Mix 配液单</h3>
             </div>
             <div class="lab-row-inline lab-wrap">
@@ -297,7 +292,7 @@ function renderPlateView(state, allPlates) {
             </div>
           </div>
 
-          <div class="lab-inset-box lab-inset-box--sage" style="margin-bottom: 12px;">
+          <div class="lab-inset-box lab-inset-box--sage" style="margin-bottom: 16px;">
             <div class="lab-row-between lab-wrap">
               <span class="lab-text-sm">已设置孔数：<strong class="lab-mono">${mix.occupiedCount} 孔</strong></span>
               <span class="lab-text-sm">按 +${mix.overagePercent}% 余量折算：<strong class="lab-mono">${mix.effectiveReactions} 反应</strong></span>
@@ -350,7 +345,7 @@ function renderQpcrTabView(state, allPlates) {
       <div class="lab-card lab-empty-state">
         <div class="lab-empty-icon">${iconHtml('barChart', 'w-5 h-5')}</div>
         <h3 class="lab-title-md">一站式 qPCR 定量工作台</h3>
-        <p class="lab-help-text" style="max-width: 520px; margin: 6px auto 16px;">
+        <p class="lab-empty-desc">
           按「① 一键自动布板 & 分基因 Master Mix 配液 → ② 逐孔防串孔加样打卡 → ③ 导入 Ct 值、MIQE 2.0 质控、ΔΔCt / Pfaffl 统计与 Prism CSV / SVG 出图」闭环完成实验。
         </p>
         <div class="lab-btn-row lab-wrap" style="justify-content: center;">
@@ -402,154 +397,12 @@ function renderQpcrTabView(state, allPlates) {
   if (step === 'design') {
     bodyHtml = `
       <div class="lab-stack-lg">
-        <section class="lab-card">
-          <div class="lab-card-subhead lab-wrap">
-            <div>
-              <h2 class="lab-title-md">${escapeHtml(plate.name)}</h2>
-              <p class="lab-help-text">推荐使用「一键自动排板向导」按基因与复孔自动布板，也可点选下方基因涂色或点孔微调。</p>
-            </div>
-            <div class="lab-pill-group lab-wrap">
-              <button
-                type="button"
-                class="lab-pill ${state.platePaintGroupId === null ? 'is-active' : ''}"
-                data-action="set-plate-paint-group"
-                data-group-id=""
-              >
-                点选查看 / 编辑
-              </button>
-              ${(plate.groups || [])
-                .map(
-                  (g) => `
-                    <button
-                      type="button"
-                      class="lab-pill ${state.platePaintGroupId === g.groupId ? 'is-active' : ''}"
-                      data-action="set-plate-paint-group"
-                      data-group-id="${escapeHtml(g.groupId)}"
-                    >
-                      <span class="lab-dot" style="background: ${escapeHtml(g.color)};"></span>
-                      涂色：${escapeHtml(g.name)}
-                    </button>
-                  `
-                )
-                .join('')}
-              <button
-                type="button"
-                class="lab-btn lab-btn--ghost lab-btn--sm"
-                data-action="open-edit-plate-groups-modal"
-                data-assay-id="${escapeHtml(plate.assayId)}"
-              >
-                管理分组
-              </button>
-            </div>
-          </div>
-
-          ${renderLabGrid({
-            gridId: 'plate-grid',
-            rows: plate.rows,
-            cols: plate.cols,
-            mode: 'plate',
-            itemsByCoord: plate.wells || {},
-            groupsById,
-            selectedCoords: [selectedCoord]
-          })}
-        </section>
-
-        <section class="lab-card">
-          <div class="lab-row-between lab-wrap" style="margin-bottom: 12px;">
-            <div>
-              <div class="lab-eyebrow">当前选中孔位（qPCR 属性）</div>
-              <h3 class="lab-title-md lab-mono">${escapeHtml(selectedCoord)} ${selectedWell?.sampleName || selectedWell?.label ? `· ${escapeHtml(selectedWell.sampleName || selectedWell.label)}` : '(空孔)'}</h3>
-            </div>
-            <button
-              type="button"
-              class="lab-btn ${selectedWell?.checked ? 'lab-btn--primary' : 'lab-btn--secondary'} lab-btn--sm"
-              data-action="toggle-well-checked"
-              data-assay-id="${escapeHtml(plate.assayId)}"
-              data-coord="${escapeHtml(selectedCoord)}"
-            >
-              ${iconHtml('check', 'w-4 h-4')} ${selectedWell?.checked ? '已加样打卡' : '标记已加样'}
-            </button>
-          </div>
-          <form class="lab-stack-sm" data-form="edit-plate-well" data-assay-id="${escapeHtml(plate.assayId)}" data-coord="${escapeHtml(selectedCoord)}">
-            <div class="lab-grid-3">
-              <label class="lab-field">
-                <span class="lab-label-sm">样本名 (Sample)</span>
-                <input type="text" name="sampleName" class="lab-input" value="${escapeHtml(selectedWell?.sampleName || '')}" placeholder="如：Ctrl-1 / NTC" />
-              </label>
-              <label class="lab-field">
-                <span class="lab-label-sm">生物分组 (Group)</span>
-                <input type="text" name="sampleGroup" class="lab-input" value="${escapeHtml(selectedWell?.sampleGroup || '')}" placeholder="如：Control / Treat" />
-              </label>
-              <label class="lab-field">
-                <span class="lab-label-sm">基因名 (Target / Ref)</span>
-                <input type="text" name="gene" class="lab-input lab-mono" value="${escapeHtml(selectedWell?.gene || '')}" placeholder="如：Gapdh / Il6" />
-              </label>
-            </div>
-            <div class="lab-grid-3">
-              <label class="lab-field">
-                <span class="lab-label-sm">显示标签 (可选)</span>
-                <input type="text" name="label" class="lab-input" value="${escapeHtml(selectedWell?.label || '')}" placeholder="自动：样本 · 基因" />
-              </label>
-              <label class="lab-field">
-                <span class="lab-label-sm">条件分组</span>
-                <select name="groupId" class="lab-input">
-                  <option value="">未分组</option>
-                  ${(plate.groups || [])
-                    .map(
-                      (g) =>
-                        `<option value="${escapeHtml(g.groupId)}" ${selectedWell?.groupId === g.groupId ? 'selected' : ''}>${escapeHtml(g.name)}</option>`
-                    )
-                    .join('')}
-                </select>
-              </label>
-              <label class="lab-field">
-                <span class="lab-label-sm">Ct 值 (选填)</span>
-                <input type="number" step="0.001" min="0" max="55" name="ct" class="lab-input lab-mono" value="${selectedWell?.ct != null ? escapeHtml(String(selectedWell.ct)) : ''}" placeholder="如：18.42" />
-              </label>
-            </div>
-            <div class="lab-grid-2">
-              <label class="lab-field">
-                <span class="lab-label-sm">关联小鼠 (animalId)</span>
-                <select name="animalId" class="lab-input">
-                  <option value="">无关联小鼠</option>
-                  ${allAnimals
-                    .map(
-                      (a) =>
-                        `<option value="${escapeHtml(a.animalId)}" ${selectedWell?.animalId === a.animalId ? 'selected' : ''}>${escapeHtml(a.animalId)} (${escapeHtml(a.group)} · ${escapeHtml(a.genotype)})</option>`
-                    )
-                    .join('')}
-                </select>
-              </label>
-              <label class="lab-field">
-                <span class="lab-label-sm">关联冻存管 (sampleId)</span>
-                <select name="sampleId" class="lab-input">
-                  <option value="">无关联冻存样本</option>
-                  ${allCryoSamples
-                    .map(
-                      (s) =>
-                        `<option value="${escapeHtml(s.sampleId)}" ${selectedWell?.sampleId === s.sampleId ? 'selected' : ''}>${escapeHtml(s.coord)} · ${escapeHtml(s.label)}</option>`
-                    )
-                    .join('')}
-                </select>
-              </label>
-            </div>
-            <div class="lab-btn-row" style="margin-top: 4px;">
-              <button type="submit" class="lab-btn lab-btn--primary">保存孔位</button>
-              ${
-                selectedWell
-                  ? `<button type="button" class="lab-btn lab-btn--ghost" data-action="clear-plate-well" data-assay-id="${escapeHtml(plate.assayId)}" data-coord="${escapeHtml(selectedCoord)}">清空此孔</button>`
-                  : ''
-              }
-            </div>
-          </form>
-        </section>
+        ${renderQpcrPlateDesigner(state, plate, { allAnimals, allCryoSamples, groupsById })}
 
         <section class="lab-card lab-stack-md">
           <div class="lab-card-subhead lab-wrap">
             <div>
-              <div class="lab-eyebrow">分基因自动配液核算</div>
               <h3 class="lab-title-md">每基因 Master Mix 配液单（+${geneMix.overagePercent}% 余量）</h3>
-              <p class="lab-help-text">按板内每个基因独立汇总孔数与预混体积，避免漏算引物或预混液不足。</p>
             </div>
             <div class="lab-row-inline lab-wrap">
               <label class="lab-row-inline">
@@ -612,7 +465,7 @@ function renderQpcrTabView(state, allPlates) {
                                 .join('')}
                             </tbody>
                           </table>
-                          <div class="lab-text-xs lab-text-muted lab-mono" style="margin-top: 6px;">
+                          <div class="lab-text-xs lab-text-muted lab-mono" style="margin-top: 8px;">
                             本管 Master Mix 合计：${gm.totalMixUl} µL（单孔反应体系 ${gm.reactionVolumeUl} µL）
                           </div>
                         </article>
@@ -622,8 +475,7 @@ function renderQpcrTabView(state, allPlates) {
                 </div>`
               : `<div class="lab-empty-inline">暂未排布任何孔位。点击上方「一键自动排板向导」或点孔填写后即可自动生成每基因独立配液单。</div>`
           }
-          <div class="lab-row-between lab-wrap">
-            <span class="lab-text-xs lab-text-muted">配液完成后进入下一步逐孔打卡，防止漏加或串孔。</span>
+          <div class="lab-row-between lab-wrap" style="justify-content: flex-end;">
             <button type="button" class="lab-btn lab-btn--primary lab-btn--sm" data-action="set-qpcr-step" data-step="bench">
               下一步：加样打卡 →
             </button>
@@ -640,7 +492,6 @@ function renderQpcrTabView(state, allPlates) {
             <div>
               <div class="lab-eyebrow">步骤 2 · 防串孔加样打卡</div>
               <h3 class="lab-title-md">已加样 <span class="lab-mono">${mix.checkedCount} / ${mix.occupiedCount}</span> 孔（${pct}%）</h3>
-              <p class="lab-help-text">点击下方任意孔位即可实时打卡/取消；可按基因高亮逐排加样。</p>
             </div>
             <div class="lab-btn-row lab-wrap">
               <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="enter-bench-mode">
@@ -707,7 +558,7 @@ function renderQpcrTabView(state, allPlates) {
               )
               .join('')}
           </select>
-          <span class="lab-badge lab-badge--sage">${plate.rows}×${plate.cols}</span>
+          <span class="lab-badge lab-badge--neutral">${plate.rows}×${plate.cols}</span>
           <span class="lab-badge lab-badge--neutral lab-mono">已设 ${mix.occupiedCount} 孔 · Ct ${ctFilledCount} 孔</span>
         </div>
 
@@ -743,21 +594,21 @@ function renderQpcrTabView(state, allPlates) {
         <button type="button" class="lab-qpcr-step-btn ${step === 'design' ? 'is-active' : ''}" data-action="set-qpcr-step" data-step="design">
           <span class="lab-qpcr-step-num">1</span>
           <span>
-            <strong style="display: block; font-size: 13px;">布板与配液</strong>
+            <strong style="display: block; font-size: 14px;">布板与配液</strong>
             <span class="lab-text-xs lab-text-muted">${geneMix.geneCount} 基因 · ${mix.occupiedCount} 孔</span>
           </span>
         </button>
         <button type="button" class="lab-qpcr-step-btn ${step === 'bench' ? 'is-active' : ''}" data-action="set-qpcr-step" data-step="bench">
           <span class="lab-qpcr-step-num">2</span>
           <span>
-            <strong style="display: block; font-size: 13px;">加样打卡</strong>
+            <strong style="display: block; font-size: 14px;">加样打卡</strong>
             <span class="lab-text-xs lab-text-muted">已加 ${mix.checkedCount} / ${mix.occupiedCount} 孔</span>
           </span>
         </button>
         <button type="button" class="lab-qpcr-step-btn ${step === 'analyze' ? 'is-active' : ''}" data-action="set-qpcr-step" data-step="analyze">
           <span class="lab-qpcr-step-num">3</span>
           <span>
-            <strong style="display: block; font-size: 13px;">Ct 导入与分析出图</strong>
+            <strong style="display: block; font-size: 14px;">Ct 导入与分析出图</strong>
             <span class="lab-text-xs lab-text-muted">MIQE 2.0 · ${ctFilledCount} 孔有 Ct</span>
           </span>
         </button>
@@ -777,7 +628,6 @@ function renderBenchOverlay(state, plate) {
     <div class="lab-bench-overlay" role="dialog" aria-modal="true">
       <div class="lab-bench-header">
         <div>
-          <div class="lab-eyebrow">全屏台面逐孔加样打卡（防串孔模式）</div>
           <h2 class="lab-title-lg">${escapeHtml(plate.name)}</h2>
         </div>
         <div class="lab-row-inline lab-wrap">
@@ -838,16 +688,12 @@ function renderGelView(state, gels) {
   const gel = gels.find((g) => g.assayId === state.selectedGelId) || gels[0];
   if (!gel) {
     return `
-      <div class="lab-card">
-        <div class="lab-row-between">
-          <div>
-            <h3 class="lab-title-md">暂无核酸电泳记录</h3>
-            <p class="lab-help-text">支持泳道可视化与基因型直接回写动物表。</p>
-          </div>
-          <button type="button" class="lab-btn lab-btn--primary" data-action="open-new-gel-modal">
-            ${iconHtml('plus', 'w-4 h-4')} 新建电泳胶
-          </button>
-        </div>
+      <div class="lab-card lab-empty-state">
+        <div class="lab-empty-icon">${iconHtml('layers', 'w-5 h-5')}</div>
+        <h3 class="lab-title-md">暂无核酸电泳记录</h3>
+        <button type="button" class="lab-btn lab-btn--primary" data-action="open-new-gel-modal">
+          ${iconHtml('plus', 'w-4 h-4')} 新建电泳胶
+        </button>
       </div>
     `;
   }
@@ -947,13 +793,13 @@ function renderGelView(state, gels) {
       ${state.gelViewMode !== 'virtual' ? renderGelAnnotatorSection(state, gel) : ''}
 
       ${
-        state.gelViewMode === 'virtual' || !gel.gelNote?.mediaId
+        state.gelViewMode === 'virtual'
           ? `
       <section class="lab-card">
         <div class="lab-card-subhead lab-wrap">
           <div>
             <h2 class="lab-title-md">${escapeHtml(gel.name)} · 虚拟泳道示意图</h2>
-            <p class="lab-help-text">${escapeHtml(gel.notes || '依据各 Marker 泳道对数迁移率绘制条带位置；可把任意泳道切换为 Marker 并独立选型号。')}</p>
+            ${gel.notes ? `<p class="lab-help-text">${escapeHtml(gel.notes)}</p>` : ''}
           </div>
           <div class="lab-row-inline lab-wrap">
             ${(gel.genotypeRules || [])
@@ -1003,7 +849,7 @@ function renderGelView(state, gels) {
                           lane.isLadder
                             ? `<span class="lab-badge lab-badge--neutral">${escapeHtml(mp?.displayName || 'Marker')}</span>`
                             : lane.calledGenotype
-                              ? `<span class="lab-badge ${lane.syncedToAnimal ? 'lab-badge--sage' : 'lab-badge--amber'}">${escapeHtml(lane.calledGenotype)}</span>`
+                              ? `<span class="lab-badge ${lane.syncedToAnimal ? 'lab-badge--neutral' : 'lab-badge--amber'}">${escapeHtml(lane.calledGenotype)}</span>`
                               : `<span class="lab-text-xs lab-text-muted">-</span>`
                         }
                       </div>
@@ -1023,7 +869,6 @@ function renderGelView(state, gels) {
         <div class="lab-card-subhead lab-wrap">
           <div>
             <h3 class="lab-title-md">泳道标注与基因型回写</h3>
-            <p class="lab-help-text">任意泳道均可切换为 Marker 并独立选择型号；样本泳道修改基因型后可一键回写动物表。</p>
           </div>
           <div class="lab-btn-row-tight lab-wrap">
             <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="open-custom-marker-modal">
@@ -1384,7 +1229,7 @@ export function renderMolecularModal(state) {
             </div>
             ${
               primers.length > 0
-                ? `<div class="lab-row-inline lab-wrap" style="gap: 6px;">
+                ? `<div class="lab-row-inline lab-wrap" style="gap: 8px;">
                     <span class="lab-text-xs lab-text-muted">从试剂库引物快速追加目的基因：</span>
                     ${primers
                       .slice(0, 12)
@@ -1479,7 +1324,7 @@ export function renderMolecularModal(state) {
               ).join('')}
             </div>
 
-            <div class="lab-grid-2" style="margin-top: 12px;">
+            <div class="lab-grid-2" style="margin-top: 16px;">
               <label class="lab-field">
                 <span class="lab-label-sm">自定义行数 (1–16，A–P)</span>
                 <input type="number" name="rows" class="lab-input lab-mono" min="1" max="16" value="${rows}" data-action="plate-custom-dim-input" required />
@@ -1525,7 +1370,7 @@ export function renderMolecularModal(state) {
       bodyHtml: `
         <form id="edit-plate-groups-form" data-form="edit-plate-groups" data-assay-id="${escapeHtml(plate.assayId)}" class="lab-stack-md">
           <label class="lab-field">
-            <span class="lab-label-sm">分组列表（至少 1 个）*</span>
+            <span class="lab-label-sm">分组列表（每行格式：分组名称 | 颜色HEX，可选）*</span>
             <textarea name="groupsText" rows="6" class="lab-input lab-mono" required placeholder="Control | #3F6F58&#10;Treatment | #C27A2C">${escapeHtml(groupsText)}</textarea>
           </label>
         </form>
@@ -1575,24 +1420,27 @@ export function renderMolecularModal(state) {
   if (modal.type === 'new-gel') {
     const allProfiles = getAllDnaMarkerProfiles(state);
     const customProfiles = allProfiles.filter((p) => p.custom);
+    const d = modal.draft || {};
+    const selProfileId = d.markerProfileId !== undefined ? d.markerProfileId : 'profile-standard-dl2000';
+    const selPlacement = d.markerPlacement || 'first';
     return renderModalShell({
       title: '新建琼脂糖核酸电泳胶图',
-      subtitle: '可下拉选择预设/自定义 Marker 并自由设定位置，创建后也能随时把任意泳道改为不同型号的 Marker',
+      subtitle: '可下拉选择预设或自定义 Marker，创建后也可在泳道表自由调整',
       bodyHtml: `
         <form id="new-gel-form" data-form="new-gel" class="lab-stack-md">
           <div class="lab-grid-2">
             <label class="lab-field">
               <span class="lab-label-sm">胶图名称 *</span>
-              <input type="text" name="name" class="lab-input" placeholder="如：第 2 批子代基因型鉴定" required />
+              <input type="text" name="name" class="lab-input" value="${escapeHtml(d.name || '')}" placeholder="如：第 2 批子代基因型鉴定" required />
             </label>
             <div class="lab-grid-2">
               <label class="lab-field">
                 <span class="lab-label-sm">琼脂糖浓度 (%)</span>
-                <input type="number" name="gelPercent" class="lab-input lab-mono" step="0.1" min="0.5" max="4" value="1.5" required />
+                <input type="number" name="gelPercent" class="lab-input lab-mono" step="0.1" min="0.5" max="4" value="${escapeHtml(String(d.gelPercent ?? '1.5'))}" required />
               </label>
               <label class="lab-field">
                 <span class="lab-label-sm">总泳道数</span>
-                <input type="number" name="laneCount" class="lab-input lab-mono" min="2" max="24" value="8" required />
+                <input type="number" name="laneCount" class="lab-input lab-mono" min="2" max="24" value="${escapeHtml(String(d.laneCount ?? '8'))}" required />
               </label>
             </div>
           </div>
@@ -1600,18 +1448,41 @@ export function renderMolecularModal(state) {
           <div class="lab-inset-box lab-stack-sm">
             <div class="lab-row-between lab-wrap">
               <span class="lab-label-sm">初始 DNA Marker（可选）</span>
-              <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="open-custom-marker-modal">
-                + 管理自定义型号
+              <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="new-gel-toggle-inline-marker">
+                ${modal.showInlineMarkerForm ? '收起新建型号' : '+ 新建自定义型号'}
               </button>
             </div>
+            ${
+              modal.showInlineMarkerForm
+                ? `<div class="lab-inset-box lab-stack-xs" data-inline-marker-panel="true" style="background: var(--lab-surface);">
+                    <div class="lab-grid-2">
+                      <label class="lab-field">
+                        <span class="lab-text-xs lab-text-muted">型号名称 *</span>
+                        <input type="text" class="lab-input lab-input--sm" data-inline-marker-field="name" placeholder="如：实验室自配 8 带 Marker" />
+                      </label>
+                      <label class="lab-field">
+                        <span class="lab-text-xs lab-text-muted">简称（选填）</span>
+                        <input type="text" class="lab-input lab-input--sm" data-inline-marker-field="displayName" placeholder="如：Custom-8" />
+                      </label>
+                    </div>
+                    <label class="lab-field">
+                      <span class="lab-text-xs lab-text-muted">条带大小 bp（逗号或空格分隔）*</span>
+                      <input type="text" class="lab-input lab-input--sm lab-mono" data-inline-marker-field="bandsText" placeholder="如：3000, 2000, 1000, 750, 500, 250, 100" />
+                    </label>
+                    <div class="lab-btn-row lab-wrap">
+                      <button type="button" class="lab-btn lab-btn--primary lab-btn--sm" data-action="new-gel-add-inline-marker">添加并选中此型号</button>
+                    </div>
+                  </div>`
+                : ''
+            }
             <label class="lab-field">
               <span class="lab-text-xs lab-text-muted">选择 Marker 型号</span>
               <select name="markerProfileId" class="lab-input">
-                <option value="">暂不预设（建好后在泳道表自由指定）</option>
+                <option value="" ${selProfileId === '' ? 'selected' : ''}>暂不预设（建好后在泳道表自由指定）</option>
                 <optgroup label="内置 DNA Marker">
                   ${DEFAULT_MARKER_PROFILES.map(
                     (p) =>
-                      `<option value="${escapeHtml(p.id)}" ${p.id === 'profile-standard-dl2000' ? 'selected' : ''}>${escapeHtml(p.name)} (${p.bands.length}条 · ${p.bands[p.bands.length - 1]}–${p.bands[0]} bp)</option>`
+                      `<option value="${escapeHtml(p.id)}" ${p.id === selProfileId ? 'selected' : ''}>${escapeHtml(p.name)} (${p.bands.length}条 · ${p.bands[p.bands.length - 1]}–${p.bands[0]} bp)</option>`
                   ).join('')}
                 </optgroup>
                 ${
@@ -1620,7 +1491,7 @@ export function renderMolecularModal(state) {
                         ${customProfiles
                           .map(
                             (p) =>
-                              `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)} (${p.bands.length}条 · ${p.bands[p.bands.length - 1]}–${p.bands[0]} bp)</option>`
+                              `<option value="${escapeHtml(p.id)}" ${p.id === selProfileId ? 'selected' : ''}>${escapeHtml(p.name)} (${p.bands.length}条 · ${p.bands[p.bands.length - 1]}–${p.bands[0]} bp)</option>`
                           )
                           .join('')}
                       </optgroup>`
@@ -1632,15 +1503,15 @@ export function renderMolecularModal(state) {
               <label class="lab-field">
                 <span class="lab-text-xs lab-text-muted">初始 Marker 泳道分布</span>
                 <select name="markerPlacement" class="lab-input">
-                  <option value="none">先不锁定泳道（建好后任意勾选）</option>
-                  <option value="first" selected>仅第 1 道 (L1)</option>
-                  <option value="both">左右双侧 (L1 + 末道)</option>
-                  <option value="custom">自定义多泳道号</option>
+                  <option value="none" ${selPlacement === 'none' ? 'selected' : ''}>先不锁定泳道（建好后任意勾选）</option>
+                  <option value="first" ${selPlacement === 'first' ? 'selected' : ''}>仅第 1 道 (L1)</option>
+                  <option value="both" ${selPlacement === 'both' ? 'selected' : ''}>左右双侧 (L1 + 末道)</option>
+                  <option value="custom" ${selPlacement === 'custom' ? 'selected' : ''}>自定义多泳道号</option>
                 </select>
               </label>
               <label class="lab-field">
                 <span class="lab-text-xs lab-text-muted">自定义泳道号（仅选自定义时生效）</span>
-                <input type="text" name="markerLanesCustom" class="lab-input lab-mono" placeholder="如：1, 8, 16" />
+                <input type="text" name="markerLanesCustom" class="lab-input lab-mono" value="${escapeHtml(d.markerLanesCustom || '')}" placeholder="如：1, 8, 16" />
               </label>
             </div>
           </div>
@@ -1701,10 +1572,10 @@ export function renderMolecularModal(state) {
                 ? customProfiles
                     .map(
                       (p) => `
-                        <div class="lab-row-between lab-wrap" style="padding: 8px 10px; background: var(--lab-surface); border: 1px solid var(--lab-border); border-radius: 8px;">
+                        <div class="lab-row-between lab-wrap" style="padding: 8px; background: var(--lab-surface); border: 1px solid var(--lab-border); border-radius: 8px;">
                           <div>
                             <div class="lab-text-strong lab-text-sm">${escapeHtml(p.name)} <span class="lab-badge lab-badge--neutral">${p.bands.length} 条</span></div>
-                            <div class="lab-text-xs lab-mono lab-text-muted" style="margin-top: 2px;">${escapeHtml(p.bands.join(', '))} bp</div>
+                            <div class="lab-text-xs lab-mono lab-text-muted" style="margin-top: 4px;">${escapeHtml(p.bands.join(', '))} bp</div>
                           </div>
                           <button
                             type="button"
@@ -1758,7 +1629,7 @@ export function renderMolecularModal(state) {
               <span class="lab-label-sm">总泳道数 (含 Marker)</span>
               <input type="number" name="laneCount" class="lab-input lab-mono" min="2" max="20" value="10" required />
             </label>
-            <label class="lab-row-inline" style="cursor: pointer; padding-top: 22px;">
+            <label class="lab-row-inline" style="cursor: pointer; padding-top: 24px;">
               <input type="checkbox" name="dualMarkers" checked />
               <span class="lab-text-sm">左右双侧点加 Marker</span>
             </label>

@@ -32,7 +32,7 @@ export function renderSettingsModal(state) {
   const rt = runtime || { platform: 'web', label: 'Web / PWA 浏览器', isNative: false, isDesktop: false, isMobile: false };
 
   const driveBadgeClass = ds.authorized
-    ? 'lab-badge--sage'
+    ? 'lab-badge--neutral'
     : ds.configured
       ? 'lab-badge--amber'
       : 'lab-badge--neutral';
@@ -49,16 +49,16 @@ export function renderSettingsModal(state) {
 
   const oauthModeLabel =
     rt.platform === 'tauri'
-      ? '桌面端 OAuth PKCE 本地回环'
+      ? '桌面浏览器安全登录'
       : rt.platform === 'capacitor'
         ? state.googleClientSecret
-          ? 'Android 本地 127.0.0.1 回环 + Chrome PKCE'
-          : 'Android 外部 Chrome + Scheme PKCE'
-        : 'Web GIS OAuth 2.0';
+          ? 'Android 本地安全登录'
+          : 'Android Chrome 安全登录'
+        : '网页安全登录';
 
   const permBadgeClass =
     state.notificationPermission === 'granted'
-      ? 'lab-badge--sage'
+      ? 'lab-badge--neutral'
       : state.notificationPermission === 'denied'
         ? 'lab-badge--danger'
         : 'lab-badge--neutral';
@@ -74,36 +74,34 @@ export function renderSettingsModal(state) {
   const desktopSectionHtml =
     backendInfo.backend === 'tauri-fs'
       ? `
-        <div style="margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--lab-border);">
-          <div class="lab-label-sm">桌面端本地共享分片目录（与 MCP Server 共用同一数据源）</div>
+        <div style="margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--lab-border);">
+          <div class="lab-label-sm">本地数据目录</div>
           <div class="lab-text-xs lab-mono" style="margin-top: 4px; word-break: break-all;">
             ${escapeHtml(state.desktopDataDir || backendInfo.dataDir || '默认应用数据目录')}
           </div>
           <div class="lab-btn-row lab-wrap" style="margin-top: 8px;">
-            <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="pick-desktop-data-dir">选择本地同步目录（如 Google Drive 同步盘）</button>
-            <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="refresh-desktop-disk">立即从磁盘重载</button>
-            <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="copy-mcp-config">复制桌面 AI MCP 配置 JSON</button>
+            <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="pick-desktop-data-dir">选择本地同步目录</button>
+            <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="refresh-desktop-disk">重新读取磁盘数据</button>
+            <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="copy-mcp-config">复制桌面 AI 连接配置</button>
           </div>
           ${
             state.mcpConfigSnippet
               ? `<details style="margin-top: 8px;">
-                  <summary class="lab-text-xs lab-text-sage" style="cursor: pointer; font-weight: 600;">查看桌面 AI 客户端 MCP 配置示例</summary>
-                  <pre class="lab-mono lab-text-xs" style="margin-top: 6px; padding: 8px; background: var(--lab-surface); border: 1px solid var(--lab-border); border-radius: 8px; overflow-x: auto;">${escapeHtml(state.mcpConfigSnippet)}</pre>
+                  <summary class="lab-text-xs lab-text-sage" style="cursor: pointer; font-weight: 600;">查看桌面 AI 连接配置</summary>
+                  <pre class="lab-mono lab-text-xs" style="margin-top: 8px; padding: 8px; background: var(--lab-surface); border: 1px solid var(--lab-border); border-radius: 8px; overflow-x: auto;">${escapeHtml(state.mcpConfigSnippet)}</pre>
                 </details>`
               : ''
           }
         </div>
       `
-      : `
-        <p class="lab-help-text" style="margin-top: 6px;">
-          提示：在 Windows / macOS 桌面客户端中，可直接选择电脑上的 Google Drive 同步文件夹，实现与本地 MCP Server 零延迟读写同一份数据；Android 原生端自动存放在 App 私有持久目录防止清理浏览器缓存丢数据。
-        </p>
-      `;
+      : rt.platform === 'capacitor'
+        ? `<p class="lab-help-text" style="margin-top: 8px;">数据自动保存在应用私有目录，清理浏览器缓存不会丢失。</p>`
+        : `<p class="lab-help-text" style="margin-top: 8px;">数据保存在当前浏览器本地存储，可配合下方备份或云盘同步迁移。</p>`;
 
   const conflictsHtml =
     ds.conflicts && ds.conflicts.length > 0
       ? `
-        <div class="lab-tip-callout" style="margin-top: 10px;">
+        <div class="lab-tip-callout" style="margin-top: 8px;">
           <div class="lab-tip-body">
             <strong>检测到 ${ds.conflicts.length} 个云端并发冲突副本（未静默覆盖）：</strong>
             ${ds.conflicts
@@ -147,12 +145,12 @@ export function renderSettingsModal(state) {
       <section class="lab-inset-box">
         <div class="lab-row-between lab-wrap">
           <div>
-            <div class="lab-label-sm">冻存盒拍照 AI 识别配置（BYOK · 仅存本机）</div>
-            <div class="lab-text-xs lab-text-muted">支持 Gemini / 通义千问 VL / OpenAI 兼容接口；API Key 仅保存于本机 localStorage，绝不上传云盘或导出到 JSON 备份。</div>
+            <div class="lab-label-sm">冻存盒拍照 AI 识别配置（自填密钥 · 仅存本机）</div>
+            <div class="lab-text-xs lab-text-muted">支持 Gemini / 通义千问 VL / OpenAI 兼容接口；密钥仅保存在当前设备，绝不上传云盘或导出备份。</div>
           </div>
-          <span class="lab-badge ${visionReady ? 'lab-badge--sage' : 'lab-badge--neutral'}">${visionReady ? '已配置' : '未配置（离线快录可用）'}</span>
+          <span class="lab-badge lab-badge--neutral">${visionReady ? '已配置' : '未配置（离线快录可用）'}</span>
         </div>
-        <form class="lab-stack-xs" style="margin-top: 10px;" data-form="save-vision-ai-config">
+        <form class="lab-stack-xs" style="margin-top: 8px;" data-form="save-vision-ai-config">
           <div class="lab-grid-2">
             <label class="lab-field">
               <span class="lab-text-xs lab-text-muted">模型服务商</span>
@@ -178,10 +176,10 @@ export function renderSettingsModal(state) {
             </label>
           </div>
           <div class="lab-btn-row lab-wrap" style="margin-top: 4px;">
-            <button type="submit" class="lab-btn lab-btn--primary lab-btn--sm">保存视觉 AI 配置</button>
+            <button type="submit" class="lab-btn lab-btn--primary lab-btn--sm">保存视觉识别配置</button>
             ${
               visionReady
-                ? `<button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="clear-vision-ai-config">清除本机 Key</button>`
+                ? `<button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="clear-vision-ai-config">清除本机密钥</button>`
                 : ''
             }
           </div>
@@ -194,11 +192,10 @@ export function renderSettingsModal(state) {
             <div class="lab-label-sm">当前运行环境：${escapeHtml(rt.label)}</div>
             <div class="lab-text-strong">${escapeHtml(backendInfo.label)}</div>
           </div>
-          <span class="lab-badge ${backendInfo.persistent ? 'lab-badge--sage' : 'lab-badge--amber'}">
+          <span class="lab-badge ${backendInfo.persistent ? 'lab-badge--neutral' : 'lab-badge--amber'}">
             ${backendInfo.persistent ? '离线持久化已就绪' : '临时内存会话'}
           </span>
         </div>
-        <p class="lab-help-text">所有读写优先落盘到本地持久存储（凝胶原图二进制独立存放），无网秒开、滑块调图零阻塞。</p>
         ${desktopSectionHtml}
       </section>
 
@@ -211,8 +208,8 @@ export function renderSettingsModal(state) {
           <span class="lab-badge ${permBadgeClass}">${escapeHtml(permBadgeText)}</span>
         </div>
 
-        <form class="lab-stack-sm" style="margin-top: 10px;" data-form="save-notification-prefs">
-          <div class="lab-row-inline lab-wrap" style="gap: 14px;">
+        <form class="lab-stack-sm" style="margin-top: 8px;" data-form="save-notification-prefs">
+          <div class="lab-row-inline lab-wrap" style="gap: 16px;">
             <label class="lab-row-inline lab-text-sm">
               <input type="checkbox" name="timerAlerts" ${np.timerAlerts ? 'checked' : ''} />
               <span>实验步骤倒计时结束闹钟</span>
@@ -245,7 +242,7 @@ export function renderSettingsModal(state) {
 
         ${(() => {
           const credFormHtml = `
-            <form class="lab-stack-xs" style="margin-top: 10px;" data-form="save-google-client-id">
+            <form class="lab-stack-xs" style="margin-top: 8px;" data-form="save-google-client-id">
               <div class="lab-row-inline lab-wrap">
                 <input
                   type="text"
@@ -268,7 +265,7 @@ export function renderSettingsModal(state) {
             </form>
           `;
           const connectBtnsHtml = `
-            <div class="lab-btn-row" style="margin-top: 10px;">
+            <div class="lab-btn-row" style="margin-top: 8px;">
               ${
                 !ds.authorized
                   ? `<button type="button" class="lab-btn lab-btn--primary" data-action="drive-connect" ${!ds.configured ? 'title="请先填写并保存 Client ID"' : ''}>连接并授权 Google Drive</button>`
@@ -349,19 +346,19 @@ export function renderSettingsModal(state) {
 
         ${
           ds.lastSyncAt
-            ? `<div class="lab-text-xs lab-text-muted" style="margin-top: 6px;">上次同步：${escapeHtml(formatIsoShort(ds.lastSyncAt))}</div>`
+            ? `<div class="lab-text-xs lab-text-muted" style="margin-top: 8px;">上次同步：${escapeHtml(formatIsoShort(ds.lastSyncAt))}</div>`
             : ''
         }
         ${
           ds.lastError
-            ? `<div class="lab-text-xs lab-text-danger" style="margin-top: 6px;">同步提示：${escapeHtml(ds.lastError)}</div>`
+            ? `<div class="lab-text-xs lab-text-danger" style="margin-top: 8px;">同步提示：${escapeHtml(ds.lastError)}</div>`
             : ''
         }
         ${conflictsHtml}
 
-        <details style="margin-top: 10px;">
+        <details style="margin-top: 8px;">
           <summary class="lab-text-xs lab-text-sage" style="cursor: pointer; font-weight: 600;">查看 Google Cloud 三端 Client ID 配置向导 & 胶图隐私边界</summary>
-          <ol class="lab-text-xs lab-text-muted" style="padding-left: 18px; margin: 8px 0 0; line-height: 1.6;">
+          <ol class="lab-text-xs lab-text-muted" style="padding-left: 16px; margin: 8px 0 0; line-height: 1.6;">
             <li>在 Google Cloud Console 启用 <strong>Google Drive API</strong>，作用域添加 <code>https://www.googleapis.com/auth/drive.file</code>。</li>
             <li><strong>Web / PWA</strong>：创建「Web 应用」OAuth 客户端 ID；<strong>Windows / Mac 桌面直连</strong>：创建「桌面应用」OAuth 客户端（填 Client ID + Secret）或直连本地同步盘；<strong>Android APK</strong>：创建「Android」OAuth 客户端（包名 <code>com.labassistant.app</code>，并勾选 <em>Enable custom URI scheme</em>），或填写桌面端凭据走 <code>127.0.0.1</code> 回环。</li>
             <li><strong>原图与测序安全边界</strong>：胶图原始照片默认仅存本地存储；CRISPR 原始 <code>.bam</code>/<code>.fastq</code>/<code>.seq</code> 文件绝不上传云盘。</li>
@@ -381,9 +378,9 @@ export function renderSettingsModal(state) {
                   <div class="lab-label-sm">小米 HyperOS / Android 2×4 今日待办桌面小部件</div>
                   <div class="lab-text-xs lab-text-muted">无需打开 App，在手机桌面实时查看今日实验步骤、运行中倒计时及逾期/今日巡检笼位（支持系统深色模式，跨日零点自动离线刷新）。</div>
                 </div>
-                <span class="lab-badge lab-badge--sage">2×4 卡片就绪</span>
+                <span class="lab-badge lab-badge--neutral">2×4 卡片就绪</span>
               </div>
-              <div class="lab-btn-row lab-wrap" style="margin-top: 10px;">
+              <div class="lab-btn-row lab-wrap" style="margin-top: 8px;">
                 <button type="button" class="lab-btn lab-btn--primary lab-btn--sm" data-action="android-pin-widget">一键添加 2×4 今日待办小部件</button>
                 <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="android-open-settings">打开小米省电与自启动设置</button>
               </div>
@@ -396,9 +393,8 @@ export function renderSettingsModal(state) {
       }
 
       <section class="lab-inset-box">
-        <div class="lab-label-sm">JSON 完整数据备份与迁移</div>
-        <p class="lab-help-text">随时导出全部 8 类分片数据（含稀释记录）为 JSON 备份，或从本地备份恢复。</p>
-        <div class="lab-btn-row" style="margin-top: 10px;">
+        <div class="lab-label-sm">数据备份与恢复</div>
+        <div class="lab-btn-row" style="margin-top: 8px;">
           <button type="button" class="lab-btn lab-btn--primary" data-action="export-backup">导出完整 JSON 备份</button>
           <label class="lab-btn lab-btn--secondary lab-file-label">
             导入 JSON 恢复
@@ -406,13 +402,24 @@ export function renderSettingsModal(state) {
           </label>
           <button type="button" class="lab-btn lab-btn--danger-soft" data-action="open-clear-all-modal">清空全部本地数据</button>
         </div>
+        ${
+          state.modal?.confirmClearAll
+            ? `<div class="lab-inline-confirm" style="margin-top: 16px;">
+                <span class="lab-text-sm"><strong>确认永久清空当前设备的全部本地数据？</strong>（不含已同步云端数据，此操作不可撤销）</span>
+                <div class="lab-btn-row-tight">
+                  <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="cancel-clear-all-inline">取消</button>
+                  <button type="button" class="lab-btn lab-btn--danger-soft lab-btn--sm" data-action="confirm-clear-all-submit">确认全部清空</button>
+                </div>
+              </div>`
+            : ''
+        }
       </section>
     </div>
   `;
 
   return renderModalShell({
     title: '存储、系统提醒、Google Drive 同步与备份',
-    subtitle: `${rt.label} · 分片持久存储 · MCP 共享与多端同步`,
+    subtitle: `${rt.label} · 存储、提醒、云盘同步与备份`,
     size: 'lg',
     bodyHtml,
     footerHtml: `<button type="button" class="lab-btn lab-btn--secondary" data-action="close-modal">完成</button>`

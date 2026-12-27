@@ -37,6 +37,9 @@ export {
 export {
   DILUTION_UNITS,
   MOLECULE_PRESETS,
+  PIPETTE_RANGES,
+  suggestPipetteRange,
+  formatVolumeUl,
   toLocalDateString,
   addDaysToDateString,
   diffDaysBetweenDates,
@@ -67,7 +70,15 @@ export {
   renderQpcrChartSvg,
   formatQpcrCsv,
   buildQpcrAutoLayout,
-  calculatePerGeneMasterMix
+  calculatePerGeneMasterMix,
+  QPCR_GENE_COLORS,
+  QPCR_SAMPLE_COLORS,
+  getCoordsInRect,
+  getRowCoords,
+  getColCoords,
+  getAllPlateCoords,
+  deriveQpcrDefinitions,
+  applyQpcrBatchAssignment
 } from './qpcr.js';
 
 export {

@@ -93,7 +93,7 @@ export const biobankMethods = {
           animalId,
           tissueType,
           harvestDate: String(s.harvestDate || '').trim() || existing?.harvestDate || today,
-          color: existing?.color || '#005BAC',
+          color: existing?.color || '#1E5A94',
           status: 'stored',
           notes: String(s.notes || '').trim()
         };
@@ -139,7 +139,7 @@ export const biobankMethods = {
         animalId,
         tissueType,
         harvestDate: String(s.harvestDate || '').trim() || today,
-        color: '#005BAC',
+        color: '#1E5A94',
         status: 'stored',
         notes: String(s.notes || '').trim()
       };

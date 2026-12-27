@@ -11,7 +11,7 @@ export const REAGENT_CATEGORY_META = [
 ];
 
 export const REAGENT_STOCK_META = {
-  ok: { label: '充足', badge: 'sage' },
+  ok: { label: '充足', badge: 'neutral' },
   low: { label: '偏低', badge: 'amber' },
   empty: { label: '耗尽', badge: 'danger' }
 };
@@ -41,7 +41,7 @@ export function renderReagentInventory(state) {
       <div class="lab-card lab-empty-state">
         <div class="lab-empty-icon">${iconHtml('vial', 'w-5 h-5')}</div>
         <div class="lab-title-md">抗体与试剂库为空</div>
-        <p class="lab-help-text" style="max-width: 460px; margin: 6px auto 16px;">
+        <p class="lab-empty-desc">
           统一记录一抗、二抗、引物/sgRNA 与质粒/病毒的货号、分子量、稀释比与存放位置；录入的一抗可在 WB 规划页一键带入。
         </p>
         <button type="button" class="lab-btn lab-btn--primary" data-action="open-new-reagent-modal">
@@ -101,7 +101,7 @@ export function renderReagentInventory(state) {
                     <article class="lab-card lab-stack-sm">
                       <div class="lab-row-between lab-wrap">
                         <div class="lab-row-inline lab-wrap">
-                          <span class="lab-badge lab-badge--info">${escapeHtml(catLabel(r.category))}</span>
+                          <span class="lab-badge lab-badge--neutral">${escapeHtml(catLabel(r.category))}</span>
                           <span class="lab-title-sm">${escapeHtml(r.name)}</span>
                         </div>
                         <button
@@ -144,7 +144,7 @@ export function renderReagentInventory(state) {
                             data-entity-type="reagents"
                             data-entity-id="${escapeHtml(r.reagentId)}"
                             data-label="${escapeHtml(r.name)}"
-                          >删</button>
+                          >删除</button>
                         </div>
                       </div>
                     </article>

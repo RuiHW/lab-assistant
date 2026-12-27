@@ -8,7 +8,7 @@
  */
 
 import { renderScatterBarChartSvg } from './charts.js';
-import { formatCoord } from './grid.js';
+import { formatCoord, parseCoord } from './grid.js';
 import { calcMean, calcSampleSd, clamp, csvCell, escXml, inferGroupName, roundNum } from './utils.js';
 
 function normalizeWellCoord(raw) {
@@ -414,17 +414,20 @@ export function computeQpcrDdct(plate) {
     if (!gene || (!hasValidCt && !undetermined)) continue;
 
     const sampleName = String(w.sampleName || w.label || w.coord || '').trim();
-    const isNtc = isNtcSampleName(sampleName);
+    const rawTask = String(w.task || '').trim().toUpperCase();
+    const task = rawTask === 'N' || rawTask === 'S' ? rawTask : 'U';
+    const isStandard = task === 'S';
+    const isNtc = !isStandard && (task === 'N' || isNtcSampleName(sampleName));
     const explicitGroup = String(sampleGroupsCfg[sampleName] || w.sampleGroup || '').trim();
-    const group = isNtc ? 'NTC' : (explicitGroup || inferSampleGroupName(sampleName));
-    if (!isNtc && explicitGroup && !sampleGroupHint.has(sampleName)) {
+    const group = isNtc ? 'NTC' : isStandard ? 'Standard' : (explicitGroup || inferSampleGroupName(sampleName));
+    if (!isNtc && !isStandard && explicitGroup && !sampleGroupHint.has(sampleName)) {
       sampleGroupHint.set(sampleName, explicitGroup);
     }
 
-    geneSet.add(gene);
+    if (!isStandard) geneSet.add(gene);
     if (isNtc) {
       ntcSampleSet.add(sampleName);
-    } else {
+    } else if (!isStandard) {
       bioSampleSet.add(sampleName);
     }
     wellRows.push({
@@ -432,10 +435,13 @@ export function computeQpcrDdct(plate) {
       sampleName,
       group,
       gene,
+      task,
+      quantity: isStandard && w.quantity !== null && w.quantity !== undefined && Number.isFinite(Number(w.quantity)) ? Number(w.quantity) : null,
       ct: hasValidCt ? roundNum(ctNum, 3) : null,
       undetermined,
       excluded: Boolean(w.excluded),
-      isNtc
+      isNtc,
+      isStandard
     });
   }
 
@@ -455,9 +461,10 @@ export function computeQpcrDdct(plate) {
   const refUsesEff = activeRefGenes.some((rg) => getGeneEffPct(rg) !== 100);
   const usesEfficiencyCorrection = refUsesEff || targetGenes.some((tg) => getGeneEffPct(tg) !== 100);
 
-  // Technical replicate aggregation: (sampleName, gene)
+  // Technical replicate aggregation: (sampleName, gene) — exclude Task S standards from bio/NTC stats
   const techMap = new Map();
   for (const row of wellRows) {
+    if (row.isStandard) continue;
     const key = `${row.sampleName}\u0000${row.gene}`;
     if (!techMap.has(key)) techMap.set(key, []);
     techMap.get(key).push(row);
@@ -923,15 +930,26 @@ export function formatQpcrCsv(result, plateName = 'qPCR') {
   return '\uFEFF' + lines.join('\r\n');
 }
 
-const QPCR_GENE_COLORS = [
-  '#005BAC',
+export const QPCR_GENE_COLORS = [
+  '#1E5A94',
   '#386650',
-  '#C27A2C',
+  '#9E6624',
   '#5B46A8',
   '#B93829',
-  '#0E7490',
+  '#226796',
   '#4F6296',
   '#7A5632'
+];
+
+export const QPCR_SAMPLE_COLORS = [
+  '#4A6E8A',
+  '#5D7B6F',
+  '#8F6A4A',
+  '#6D5B8E',
+  '#8E5555',
+  '#3F7278',
+  '#6B705C',
+  '#7C627A'
 ];
 
 function uniqueStrings(list) {
@@ -944,6 +962,320 @@ function uniqueStrings(list) {
     out.push(s);
   }
   return out;
+}
+
+/**
+ * Return all coordinates in the inclusive rectangle between startCoord and endCoord.
+ */
+export function getCoordsInRect(startCoord, endCoord, rows = 8, cols = 12) {
+  const a = parseCoord(startCoord);
+  const b = parseCoord(endCoord);
+  if (!a || !b) return [];
+  const safeRows = Math.max(1, Math.min(16, Number.parseInt(rows, 10) || 8));
+  const safeCols = Math.max(1, Math.min(24, Number.parseInt(cols, 10) || 12));
+  const r1 = clamp(Math.min(a.row, b.row), 0, safeRows - 1);
+  const r2 = clamp(Math.max(a.row, b.row), 0, safeRows - 1);
+  const c1 = clamp(Math.min(a.col, b.col), 0, safeCols - 1);
+  const c2 = clamp(Math.max(a.col, b.col), 0, safeCols - 1);
+  const out = [];
+  for (let r = r1; r <= r2; r += 1) {
+    for (let c = c1; c <= c2; c += 1) {
+      out.push(formatCoord(r, c));
+    }
+  }
+  return out;
+}
+
+export function getRowCoords(rowIndex, cols = 12) {
+  const r = Number.parseInt(rowIndex, 10);
+  const safeCols = Math.max(1, Math.min(24, Number.parseInt(cols, 10) || 12));
+  if (!Number.isInteger(r) || r < 0 || r >= 16) return [];
+  const out = [];
+  for (let c = 0; c < safeCols; c += 1) {
+    out.push(formatCoord(r, c));
+  }
+  return out;
+}
+
+export function getColCoords(colIndex, rows = 8) {
+  const c = Number.parseInt(colIndex, 10);
+  const safeRows = Math.max(1, Math.min(16, Number.parseInt(rows, 10) || 8));
+  if (!Number.isInteger(c) || c < 0 || c >= 24) return [];
+  const out = [];
+  for (let r = 0; r < safeRows; r += 1) {
+    out.push(formatCoord(r, c));
+  }
+  return out;
+}
+
+export function getAllPlateCoords(rows = 8, cols = 12) {
+  const safeRows = Math.max(1, Math.min(16, Number.parseInt(rows, 10) || 8));
+  const safeCols = Math.max(1, Math.min(24, Number.parseInt(cols, 10) || 12));
+  const out = [];
+  for (let r = 0; r < safeRows; r += 1) {
+    for (let c = 0; c < safeCols; c += 1) {
+      out.push(formatCoord(r, c));
+    }
+  }
+  return out;
+}
+
+function formatQpcrWellLabel(well) {
+  const sample = String(well?.sampleName || '').trim();
+  const gene = String(well?.gene || '').trim();
+  if (sample && gene) return `${sample} · ${gene}`;
+  return sample || gene || '';
+}
+
+function isQpcrWellEmpty(well) {
+  if (!well) return true;
+  const task = String(well.task || 'U').toUpperCase();
+  return !(
+    well.gene ||
+    well.sampleName ||
+    well.label ||
+    well.sampleId ||
+    well.animalId ||
+    well.ct !== null && well.ct !== undefined && well.ct !== '' ||
+    well.undetermined ||
+    well.checked ||
+    task !== 'U'
+  );
+}
+
+/**
+ * Derive QuantStudio 3/5 Targets & Samples lists from plate.qpcr, auto-hydrating
+ * any genes or samples already assigned inside plate.wells without mutating plate.
+ */
+export function deriveQpcrDefinitions(plate) {
+  const qpcr = plate?.qpcr || {};
+  const refSet = new Set(Array.isArray(qpcr.refGenes) ? qpcr.refGenes.map((g) => String(g || '').trim()).filter(Boolean) : []);
+  const groupColorByName = new Map();
+  for (const g of plate?.groups || []) {
+    const gName = String(g?.name || '').trim();
+    if (gName && g?.color) groupColorByName.set(gName, g.color);
+  }
+  const sampleGroupsCfg = qpcr.sampleGroups && typeof qpcr.sampleGroups === 'object' ? qpcr.sampleGroups : {};
+
+  const targets = Array.isArray(qpcr.targets)
+    ? qpcr.targets.map((t, idx) => ({
+        targetId: String(t.targetId || `tgt-${idx + 1}`).trim(),
+        name: String(t.name || '').trim(),
+        color: String(t.color || QPCR_GENE_COLORS[idx % QPCR_GENE_COLORS.length]),
+        isRef: Boolean(t.isRef || (t.name && refSet.has(String(t.name).trim()))),
+        reporter: String(t.reporter || '').trim(),
+        quencher: String(t.quencher || '').trim(),
+        comments: String(t.comments || '').trim()
+      }))
+    : [];
+  const seenTargetNames = new Set(targets.map((t) => t.name).filter(Boolean));
+  const usedTargetIds = new Set(targets.map((t) => t.targetId));
+
+  const samples = Array.isArray(qpcr.samples)
+    ? qpcr.samples.map((s, idx) => ({
+        sampleId: String(s.sampleId || `smp-${idx + 1}`).trim(),
+        name: String(s.name || '').trim(),
+        color: String(s.color || QPCR_SAMPLE_COLORS[idx % QPCR_SAMPLE_COLORS.length]),
+        group: String(s.group || (s.name ? sampleGroupsCfg[s.name] : '') || '').trim(),
+        comments: String(s.comments || '').trim()
+      }))
+    : [];
+  const seenSampleNames = new Set(samples.map((s) => s.name).filter(Boolean));
+  const usedSampleIds = new Set(samples.map((s) => s.sampleId));
+
+  const makeUniqueId = (prefix, usedSet) => {
+    let n = usedSet.size + 1;
+    let id = `${prefix}-${n}`;
+    while (usedSet.has(id)) {
+      n += 1;
+      id = `${prefix}-${n}`;
+    }
+    usedSet.add(id);
+    return id;
+  };
+
+  for (const w of Object.values(plate?.wells || {})) {
+    if (!w) continue;
+    const gene = String(w.gene || '').trim();
+    if (gene && !seenTargetNames.has(gene)) {
+      seenTargetNames.add(gene);
+      targets.push({
+        targetId: makeUniqueId('tgt', usedTargetIds),
+        name: gene,
+        color: groupColorByName.get(gene) || QPCR_GENE_COLORS[targets.length % QPCR_GENE_COLORS.length],
+        isRef: refSet.has(gene),
+        reporter: String(w.reporter || '').trim(),
+        quencher: String(w.quencher || '').trim(),
+        comments: ''
+      });
+    }
+    const sampleName = String(w.sampleName || '').trim();
+    const isNtc = String(w.task || '').toUpperCase() === 'N' || isNtcSampleName(sampleName);
+    if (sampleName && !isNtc && !seenSampleNames.has(sampleName)) {
+      seenSampleNames.add(sampleName);
+      samples.push({
+        sampleId: makeUniqueId('smp', usedSampleIds),
+        name: sampleName,
+        color: QPCR_SAMPLE_COLORS[samples.length % QPCR_SAMPLE_COLORS.length],
+        group: String(sampleGroupsCfg[sampleName] || w.sampleGroup || '').trim() || inferSampleGroupName(sampleName),
+        comments: ''
+      });
+    }
+  }
+
+  return { targets, samples };
+}
+
+/**
+ * Pure batch assignment helper mimicking QuantStudio 3/5 "Assign Targets and Samples".
+ * Mutates a shallowly cloned copy of plate (does not mutate the input object).
+ */
+export function applyQpcrBatchAssignment(plate, coords, op = {}) {
+  const safeRows = Math.max(1, Math.min(16, Number.parseInt(plate?.rows, 10) || 8));
+  const safeCols = Math.max(1, Math.min(24, Number.parseInt(plate?.cols, 10) || 12));
+  const validCoords = uniqueStrings(coords)
+    .map((c) => parseCoord(c))
+    .filter((p) => p && p.row < safeRows && p.col < safeCols)
+    .map((p) => p.coord);
+
+  const next = {
+    ...plate,
+    groups: Array.isArray(plate?.groups) ? plate.groups.map((g) => ({ ...g })) : [],
+    wells: { ...(plate?.wells || {}) },
+    qpcr: {
+      ...(plate?.qpcr || {}),
+      sampleGroups: { ...(plate?.qpcr?.sampleGroups || {}) }
+    }
+  };
+  const { targets, samples } = deriveQpcrDefinitions(next);
+  next.qpcr.targets = targets;
+  next.qpcr.samples = samples;
+
+  const ensureWell = (coord) => {
+    const existing = next.wells[coord];
+    if (existing) return { ...existing, coord };
+    return {
+      coord,
+      label: '',
+      groupId: '',
+      concentration: '',
+      sampleId: null,
+      animalId: null,
+      cohortId: null,
+      gene: '',
+      sampleName: '',
+      sampleGroup: '',
+      task: 'U',
+      quantity: null,
+      reporter: '',
+      quencher: '',
+      ct: null,
+      undetermined: false,
+      excluded: false,
+      checked: false,
+      notes: ''
+    };
+  };
+
+  const ensureGroupForTarget = (target) => {
+    let grp = next.groups.find((g) => String(g.name || '').trim() === target.name);
+    if (!grp) {
+      let idx = next.groups.length + 1;
+      let groupId = `grp-gene-${idx}`;
+      const existingIds = new Set(next.groups.map((g) => g.groupId));
+      while (existingIds.has(groupId)) {
+        idx += 1;
+        groupId = `grp-gene-${idx}`;
+      }
+      grp = { groupId, name: target.name, color: target.color || QPCR_GENE_COLORS[(idx - 1) % QPCR_GENE_COLORS.length] };
+      next.groups.push(grp);
+    }
+    return grp;
+  };
+
+  const kind = op?.kind || '';
+  if (kind === 'clear-wells') {
+    for (const coord of validCoords) {
+      delete next.wells[coord];
+    }
+  } else if (kind === 'assign-target') {
+    const target = targets.find((t) => t.targetId === op.targetId);
+    if (target) {
+      const assign = Boolean(op.assign);
+      const grp = assign && target.name ? ensureGroupForTarget(target) : null;
+      for (const coord of validCoords) {
+        const w = ensureWell(coord);
+        if (assign) {
+          w.gene = target.name;
+          w.groupId = grp ? grp.groupId : '';
+          w.reporter = target.reporter || '';
+          w.quencher = target.quencher || '';
+        } else if (w.gene === target.name) {
+          w.gene = '';
+          w.groupId = '';
+          w.reporter = '';
+          w.quencher = '';
+        }
+        w.label = formatQpcrWellLabel(w);
+        if (isQpcrWellEmpty(w)) delete next.wells[coord];
+        else next.wells[coord] = w;
+      }
+    }
+  } else if (kind === 'assign-sample') {
+    const sample = samples.find((s) => s.sampleId === op.sampleId);
+    if (sample) {
+      const assign = Boolean(op.assign);
+      const sampleIsNtc = isNtcSampleName(sample.name);
+      if (assign && sample.name && !sampleIsNtc && sample.group) {
+        next.qpcr.sampleGroups[sample.name] = sample.group;
+      }
+      for (const coord of validCoords) {
+        const w = ensureWell(coord);
+        if (assign) {
+          w.sampleName = sample.name;
+          w.sampleGroup = sampleIsNtc ? 'NTC' : (sample.group || inferSampleGroupName(sample.name));
+          if (sampleIsNtc) {
+            w.task = 'N';
+            w.quantity = null;
+          } else if (w.task === 'N') {
+            w.task = 'U';
+          }
+        } else if (w.sampleName === sample.name) {
+          w.sampleName = '';
+          w.sampleGroup = '';
+        }
+        w.label = formatQpcrWellLabel(w);
+        if (isQpcrWellEmpty(w)) delete next.wells[coord];
+        else next.wells[coord] = w;
+      }
+    }
+  } else if (kind === 'set-task') {
+    const rawTask = String(op.task || 'U').toUpperCase();
+    const task = rawTask === 'N' || rawTask === 'S' ? rawTask : 'U';
+    const qtyRaw = op.quantity;
+    const qtyNum = qtyRaw !== undefined && qtyRaw !== null && String(qtyRaw).trim() !== '' ? Number(qtyRaw) : null;
+    const validQty = task === 'S' && qtyNum !== null && Number.isFinite(qtyNum) && qtyNum > 0 ? qtyNum : null;
+    for (const coord of validCoords) {
+      const w = ensureWell(coord);
+      w.task = task;
+      w.quantity = task === 'S' ? (op.keepQuantity ? w.quantity : validQty) : null;
+      if (task === 'N') {
+        if (!w.sampleName) {
+          w.sampleName = 'NTC';
+          w.sampleGroup = 'NTC';
+        }
+      } else if (w.sampleName === 'NTC') {
+        w.sampleName = '';
+        w.sampleGroup = '';
+      }
+      w.label = formatQpcrWellLabel(w);
+      if (isQpcrWellEmpty(w)) delete next.wells[coord];
+      else next.wells[coord] = w;
+    }
+  }
+
+  next.qpcr.refGenes = next.qpcr.targets.filter((t) => t.isRef && t.name).map((t) => t.name);
+  return next;
 }
 
 /**
@@ -1009,6 +1341,22 @@ export function buildQpcrAutoLayout({
     color: QPCR_GENE_COLORS[idx % QPCR_GENE_COLORS.length]
   }));
   const groupIdByGene = new Map(allGenes.map((gene, idx) => [gene, groups[idx].groupId]));
+  const targets = allGenes.map((gene, idx) => ({
+    targetId: `tgt-${idx + 1}`,
+    name: gene,
+    color: QPCR_GENE_COLORS[idx % QPCR_GENE_COLORS.length],
+    isRef: cleanRefs.includes(gene),
+    reporter: '',
+    quencher: '',
+    comments: ''
+  }));
+  const sampleDefs = cleanSamples.map((s, idx) => ({
+    sampleId: `smp-${idx + 1}`,
+    name: s.name,
+    color: QPCR_SAMPLE_COLORS[idx % QPCR_SAMPLE_COLORS.length],
+    group: s.group || '',
+    comments: ''
+  }));
 
   const sampleGroups = {};
   for (const s of cleanSamples) {
@@ -1055,6 +1403,10 @@ export function buildQpcrAutoLayout({
             gene,
             sampleName: sample.name,
             sampleGroup: isNtc ? 'NTC' : sample.group,
+            task: isNtc ? 'N' : 'U',
+            quantity: null,
+            reporter: '',
+            quencher: '',
             ct: null,
             undetermined: false,
             excluded: false,
@@ -1083,6 +1435,10 @@ export function buildQpcrAutoLayout({
             gene,
             sampleName: sample.name,
             sampleGroup: isNtc ? 'NTC' : sample.group,
+            task: isNtc ? 'N' : 'U',
+            quantity: null,
+            reporter: '',
+            quencher: '',
             ct: null,
             undetermined: false,
             excluded: false,
@@ -1103,7 +1459,9 @@ export function buildQpcrAutoLayout({
     qpcrPatch: {
       refGenes: cleanRefs,
       controlGroup: resolvedControl,
-      sampleGroups
+      sampleGroups,
+      targets,
+      samples: sampleDefs
     },
     summary: {
       totalWells,
@@ -1137,7 +1495,7 @@ export function calculatePerGeneMasterMix(plate, overageOverride = null) {
       buckets.set(geneKey, {
         gene: geneKey,
         groupId: grp?.groupId || '',
-        color: grp?.color || '#005BAC',
+        color: grp?.color || '#1E5A94',
         wellCount: 0,
         checkedCount: 0
       });

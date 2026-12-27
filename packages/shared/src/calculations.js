@@ -357,92 +357,253 @@ export function convertConcentration(value, fromUnit, toUnit, mwDa = null) {
   return { ok: true, value: uM / MOLAR_UNIT_TO_UM[normTo], needsMw: true, error: '' };
 }
 
-function ceilOneDecimal(val) {
-  return Math.ceil(val * 10 - 1e-9) / 10;
+export const PIPETTE_RANGES = [
+  { id: 'P2', label: '0.2–2 µL', shortLabel: 'P2 (0.2–2 µL)', minUl: 0.2, maxUl: 2, stepUl: 0.01 },
+  { id: 'P10', label: '1–10 µL', shortLabel: 'P10 (1–10 µL)', minUl: 1, maxUl: 10, stepUl: 0.05 },
+  { id: 'P20', label: '2–20 µL', shortLabel: 'P20 (2–20 µL)', minUl: 2, maxUl: 20, stepUl: 0.1 },
+  { id: 'P200', label: '20–200 µL', shortLabel: 'P200 (20–200 µL)', minUl: 20, maxUl: 200, stepUl: 0.2 },
+  { id: 'P1000', label: '100–1000 µL', shortLabel: 'P1000 (100–1000 µL)', minUl: 100, maxUl: 1000, stepUl: 1 }
+];
+
+export function suggestPipetteRange(volUl, minPipetteUl = 0.2) {
+  const vol = Number(volUl);
+  if (!Number.isFinite(vol) || vol <= 0) return null;
+  const minP = Math.max(0.05, Number(minPipetteUl) || 0.2);
+
+  if (minP >= 1 - 1e-9) {
+    if (vol < 1 - 1e-9) {
+      return { id: 'UNDER', label: '<1 µL 低于当前下限', shortLabel: '<1 µL (需P2)', inRange: false };
+    }
+    if (vol <= 10 + 1e-9) {
+      return { ...PIPETTE_RANGES[1], inRange: true };
+    }
+  } else {
+    if (vol < minP - 1e-9) {
+      return { id: 'UNDER', label: '<0.2 µL 超微量', shortLabel: '<0.2 µL (超P2下限)', inRange: false };
+    }
+    if (vol <= 2 + 1e-9) {
+      return { ...PIPETTE_RANGES[0], inRange: true };
+    }
+    if (vol <= 10 + 1e-9) {
+      return { ...PIPETTE_RANGES[1], inRange: true };
+    }
+  }
+
+  if (vol <= 20 + 1e-9) return { ...PIPETTE_RANGES[2], inRange: true };
+  if (vol <= 200 + 1e-9) return { ...PIPETTE_RANGES[3], inRange: true };
+  if (vol <= 1000 + 1e-9) return { ...PIPETTE_RANGES[4], inRange: true };
+  return { id: 'MULTI', label: '>1000 µL 分次移液', shortLabel: '>1000 µL (分次P1000)', inRange: false };
+}
+
+export function formatVolumeUl(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return '-';
+  if (Math.abs(n) < 1e-9) return '0';
+  const decimals = Math.abs(n) < 0.1 ? 3 : 2;
+  return String(roundSmart(n, decimals));
+}
+
+function ceilTwoDecimal(val) {
+  return Math.ceil(val * 100 - 1e-9) / 100;
+}
+
+function isCleanTwoDecimal(val) {
+  return Math.abs(val - roundSmart(val, 2)) < 1e-6;
+}
+
+function decimalCount(val) {
+  if (Math.abs(val - Math.round(val)) < 1e-6) return 0;
+  if (Math.abs(val - roundSmart(val, 1)) < 1e-6) return 1;
+  return 2;
+}
+
+function dedupeNumbers(values, eps = 1e-7) {
+  const out = [];
+  for (const raw of values) {
+    const v = Number(raw);
+    if (!Number.isFinite(v)) continue;
+    if (!out.some((x) => Math.abs(x - v) <= eps)) {
+      out.push(v);
+    }
+  }
+  return out;
 }
 
 function computeTwoStepSerialPlan({
   dilutionFactor,
   stockInTargetUnit,
+  targetConc,
   targetUnit,
+  calcMode,
+  fixedStockUl,
   desiredFinalUl,
   minPipetteUl,
   maxSingleStepUl,
   diluentName
 }) {
-  if (!(dilutionFactor >= 4)) return null;
-  const minP = Math.max(0.05, Number(minPipetteUl) || 0.5);
+  if (!(dilutionFactor >= 1.5 - 1e-9)) return null;
+  const minP = Math.max(0.05, Number(minPipetteUl) || 0.2);
   const maxSingle = Math.max(50, Number(maxSingleStepUl) || 1500);
   const sqrtD = Math.sqrt(dilutionFactor);
+  const effTargetConc = Number.isFinite(targetConc) && targetConc > 0 ? targetConc : stockInTargetUnit / dilutionFactor;
 
-  const rawCandidates = [2, 4, 5, 8, 10, 20, 25, 40, 50, 100, 200, 250, 500, 1000];
+  const baseDivisors = [1.25, 1.5, 2, 2.5, 3, 4, 5, 8, 10, 20, 25, 40, 50, 100, 200, 250, 500, 1000];
+  const niceD2Divisors = [1.5, 2, 2.5, 3, 4, 5, 8, 10, 20, 25, 40, 50, 100, 200, 250, 500];
+  const rawCandidates = [...baseDivisors];
   const roundedSqrt = Math.round(sqrtD);
   if (roundedSqrt > 1 && roundedSqrt < dilutionFactor) {
     rawCandidates.push(roundedSqrt);
   }
-  const candidates = Array.from(new Set(rawCandidates))
-    .filter((d1) => d1 > 1.2 && d1 < dilutionFactor * 0.95)
-    .sort((a, b) => Math.abs(Math.log(a / sqrtD)) - Math.abs(Math.log(b / sqrtD)));
-
-  const finalTargets = [];
-  const baseFinal2 = roundSmart(
-    Math.min(maxSingle, Math.max(2 * minP, desiredFinalUl > maxSingle ? 20 : desiredFinalUl)),
-    1
-  );
-  finalTargets.push(baseFinal2);
-  for (const fallbackVol of [20, 50, 100]) {
-    if (fallbackVol <= maxSingle && !finalTargets.includes(fallbackVol) && fallbackVol >= 2 * minP) {
-      finalTargets.push(fallbackVol);
+  for (const d2Nice of niceD2Divisors) {
+    const d1FromNice = dilutionFactor / d2Nice;
+    if (d1FromNice > 1.05 && d1FromNice < dilutionFactor / 1.05) {
+      rawCandidates.push(roundSmart(d1FromNice, 4));
     }
   }
+
+  const candidates = dedupeNumbers(rawCandidates)
+    .filter((d1) => d1 > 1.05 && d1 < dilutionFactor / 1.05)
+    .sort((a, b) => Math.abs(Math.log(a / sqrtD)) - Math.abs(Math.log(b / sqrtD)));
+
+  const primaryFinal2 = roundSmart(
+    Math.min(maxSingle, Math.max(2 * minP, desiredFinalUl > maxSingle ? 20 : desiredFinalUl)),
+    2
+  );
+  const rawFinalTargets =
+    calcMode === 'fixed_stock'
+      ? [primaryFinal2, 4, 5, 8, 10, 20, 50, 100]
+      : [primaryFinal2, 10, 20, 50, 100];
+  const finalTargets = dedupeNumbers(rawFinalTargets).filter(
+    (v) => v >= 2 * minP - 1e-9 && v <= maxSingle + 1e-9
+  );
+
+  const rawStep1Ins =
+    calcMode === 'fixed_stock'
+      ? [roundSmart(fixedStockUl, 2), 1, 2, 0.5, 0.2, 3, 5, 10, ceilTwoDecimal(minP)]
+      : [1, 2, 5, 10, 0.5, 0.2, ceilTwoDecimal(minP)];
+  const step1InCandidates = dedupeNumbers(rawStep1Ins).filter(
+    (v) => v >= minP - 1e-9 && v <= maxSingle
+  );
+
+  let best = null;
+
+  const evaluatePair = ({ d1, d2, step1In, step2In, step2Final }) => {
+    const step2Dil = roundSmart(step2Final - step2In, 2);
+    if (step2In < minP - 1e-9 || step2Dil < minP - 1e-9 || step2Final > maxSingle + 1e-9) return;
+
+    const step1Final = roundSmart(step1In * d1, 2);
+    const step1Dil = roundSmart(step1Final - step1In, 2);
+    if (step1Dil < minP - 1e-9 || step1Final > maxSingle + 1e-9) return;
+    if (step1Final < step2In - 1e-9) return;
+
+    const actualMid = (stockInTargetUnit * step1In) / step1Final;
+    const achievedConcRaw = (actualMid * step2In) / step2Final;
+    const relErr = Math.abs(achievedConcRaw - effTargetConc) / effTargetConc;
+
+    const reserveMargin = step1Final - step2In;
+    const reservePenalty = reserveMargin >= 1.0 - 1e-9 ? 0 : reserveMargin >= 0.2 - 1e-9 ? 2 : 12;
+    const concPenalty = relErr < 1e-6 ? 0 : relErr * 100000;
+    const modePenalty =
+      calcMode === 'fixed_final'
+        ? Math.abs(step2Final - primaryFinal2) < 1e-6
+          ? 0
+          : 80
+        : Math.abs(step1In - fixedStockUl) < 1e-6
+          ? 0
+          : step1In <= fixedStockUl + 1e-9
+            ? 15
+            : 60;
+    const balancePenalty = Math.abs(Math.log(d1 / sqrtD)) * 5;
+    const cleanPenalty =
+      (decimalCount(step1In) + decimalCount(step1Dil) + decimalCount(step2In) + decimalCount(step2Dil)) * 1.5;
+    const comfortPenalty = (step1In < 0.5 - 1e-9 ? 2 : 0) + (step2In < 0.5 - 1e-9 ? 2 : 0);
+
+    const score = concPenalty + modePenalty + balancePenalty + cleanPenalty + reservePenalty + comfortPenalty;
+    if (!best || score < best.score - 1e-9) {
+      best = {
+        score,
+        d1,
+        d2,
+        step1In,
+        step1Dil,
+        step1Final,
+        step2In,
+        step2Dil,
+        step2Final,
+        actualMid,
+        achievedConcRaw,
+        relErr
+      };
+    }
+  };
 
   for (const targetFinal2 of finalTargets) {
     for (const d1 of candidates) {
       const d2 = dilutionFactor / d1;
-      if (d2 <= 1.05) continue;
-      const step2In = roundSmart(targetFinal2 / d2, 1);
-      const step2Dil = roundSmart(targetFinal2 - step2In, 1);
-      if (step2In < minP - 1e-9 || step2Dil < minP - 1e-9) continue;
+      if (d2 <= 1.05 - 1e-9) continue;
 
-      let step1In = Math.max(1.0, ceilOneDecimal(minP));
-      let step1Final = roundSmart(step1In * d1, 1);
-      let step1Dil = roundSmart(step1Final - step1In, 1);
+      const step2InBase = roundSmart(targetFinal2 / d2, 2);
+      for (const step1In of step1InCandidates) {
+        evaluatePair({ d1, d2, step1In, step2In: step2InBase, step2Final: targetFinal2 });
 
-      while (step1Final < step2In + 1.0 && step1Final <= maxSingle) {
-        step1In = roundSmart(step1In + 0.5, 1);
-        step1Final = roundSmart(step1In * d1, 1);
-        step1Dil = roundSmart(step1Final - step1In, 1);
+        if (calcMode === 'fixed_stock') {
+          const exactStep2InCandidates = dedupeNumbers([
+            Math.floor((targetFinal2 / d2) * 10) / 10,
+            Math.ceil((targetFinal2 / d2) * 10) / 10,
+            Math.round(targetFinal2 / d2),
+            step2InBase
+          ]).filter((v) => v >= minP - 1e-9 && v <= maxSingle);
+          for (const s2In of exactStep2InCandidates) {
+            const s2FinalExact = s2In * d2;
+            if (isCleanTwoDecimal(s2FinalExact)) {
+              evaluatePair({
+                d1,
+                d2,
+                step1In,
+                step2In: roundSmart(s2In, 2),
+                step2Final: roundSmart(s2FinalExact, 2)
+              });
+            }
+          }
+        }
       }
-
-      if (step1Dil < minP - 1e-9) continue;
-      if (step1Final > maxSingle + 1e-9) continue;
-
-      const intermediateConc = roundSmart(stockInTargetUnit / d1, 2);
-      const step2Factor = roundSmart(d2, 2);
-      return {
-        step1Factor: roundSmart(d1, 2),
-        step2Factor,
-        intermediateConc,
-        intermediateUnit: targetUnit,
-        step1: {
-          stockUl: step1In,
-          diluentUl: step1Dil,
-          finalUl: step1Final
-        },
-        step2: {
-          intermediateUl: step2In,
-          diluentUl: step2Dil,
-          finalUl: targetFinal2
-        },
-        summary: `两步稀释: ① 取 ${step1In.toFixed(1)} µL 原液 + ${step1Dil.toFixed(1)} µL ${diluentName}（${roundSmart(d1, 2)}× 中间液 ${intermediateConc} ${targetUnit}）；② 取 ${step2In.toFixed(1)} µL 中间液 + ${step2Dil.toFixed(1)} µL ${diluentName} → ${targetFinal2.toFixed(1)} µL`
-      };
     }
   }
-  return null;
+
+  if (!best) return null;
+
+  const intermediateConc = roundSmart(best.actualMid, 3);
+  const achievedConc = roundSmart(best.achievedConcRaw, 3);
+  const step1Factor = roundSmart(best.d1, 3);
+  const step2Factor = roundSmart(best.d2, 3);
+
+  return {
+    step1Factor,
+    step2Factor,
+    intermediateConc,
+    intermediateUnit: targetUnit,
+    achievedConc,
+    isExactConc: best.relErr <= 1e-4,
+    step1: {
+      stockUl: best.step1In,
+      diluentUl: best.step1Dil,
+      finalUl: best.step1Final,
+      stockPipette: suggestPipetteRange(best.step1In, minP),
+      diluentPipette: suggestPipetteRange(best.step1Dil, minP)
+    },
+    step2: {
+      intermediateUl: best.step2In,
+      diluentUl: best.step2Dil,
+      finalUl: best.step2Final,
+      intermediatePipette: suggestPipetteRange(best.step2In, minP),
+      diluentPipette: suggestPipetteRange(best.step2Dil, minP)
+    },
+    summary: `两步稀释: ① 取 ${formatVolumeUl(best.step1In)} µL 原液 + ${formatVolumeUl(best.step1Dil)} µL ${diluentName}（${step1Factor}× 中间液 ${intermediateConc} ${targetUnit}）；② 取 ${formatVolumeUl(best.step2In)} µL 中间液 + ${formatVolumeUl(best.step2Dil)} µL ${diluentName} → ${formatVolumeUl(best.step2Final)} µL`
+  };
 }
 
 /**
- * Compute single-sample C1*V1 = C2*V2 micro-volume dilution plan (rounded to 0.1 uL).
+ * Compute single-sample C1*V1 = C2*V2 micro-volume dilution plan with up to 0.01 µL precision.
  */
 export function calculateDilutionItem(item = {}, defaults = {}) {
   const merged = { ...defaults, ...item };
@@ -452,9 +613,20 @@ export function calculateDilutionItem(item = {}, defaults = {}) {
   const targetConc = Number(merged.targetConc);
   const targetUnit = normalizeConcUnit(merged.targetUnit || defaults.targetUnit || 'ng/µL') || 'ng/µL';
   const calcMode = merged.calcMode === 'fixed_final' ? 'fixed_final' : 'fixed_stock';
-  const fixedStockUl = Number(merged.fixedStockUl ?? 1);
-  const fixedFinalUl = Number(merged.fixedFinalUl ?? 20);
-  const minPipetteUl = Math.max(0.05, Number(merged.minPipetteUl ?? 0.5) || 0.5);
+
+  const rawFixedStock =
+    item.fixedStockUl !== undefined && item.fixedStockUl !== null && String(item.fixedStockUl).trim() !== ''
+      ? item.fixedStockUl
+      : defaults.fixedStockUl;
+  const fixedStockUl = Number(rawFixedStock ?? 1);
+
+  const rawFixedFinal =
+    item.fixedFinalUl !== undefined && item.fixedFinalUl !== null && String(item.fixedFinalUl).trim() !== ''
+      ? item.fixedFinalUl
+      : defaults.fixedFinalUl;
+  const fixedFinalUl = Number(rawFixedFinal ?? 20);
+
+  const minPipetteUl = Math.max(0.05, Number(merged.minPipetteUl ?? 0.2) || 0.2);
   const maxSingleStepUl = Math.max(50, Number(merged.maxSingleStepUl ?? 1500) || 1500);
   const diluentName = String(merged.diluentName || 'Nuclease-free Water').trim() || 'Nuclease-free Water';
   const moleculeType = merged.moleculeType || 'ssRNA';
@@ -472,6 +644,7 @@ export function calculateDilutionItem(item = {}, defaults = {}) {
     stockUnit,
     targetConc: Number.isFinite(targetConc) ? targetConc : 0,
     targetUnit,
+    exactTargetConc: Number.isFinite(targetConc) ? targetConc : 0,
     stockInTargetUnit: 0,
     mwDa,
     dilutionFactor: 0,
@@ -479,10 +652,14 @@ export function calculateDilutionItem(item = {}, defaults = {}) {
     diluentUl: 0,
     finalUl: 0,
     achievedConc: 0,
+    isExactConc: false,
+    stockPipette: null,
+    diluentPipette: null,
     diluentName,
     status: 'invalid',
     error: '',
     warnings: [],
+    exactPlan: null,
     enlargedPlan: null,
     twoStepPlan: null,
     suggestionText: ''
@@ -523,7 +700,7 @@ export function calculateDilutionItem(item = {}, defaults = {}) {
   }
 
   if (Math.abs(dilutionFactor - 1) <= 1e-6) {
-    const baseVol = roundSmart(calcMode === 'fixed_final' ? fixedFinalUl : fixedStockUl, 1);
+    const baseVol = roundSmart(calcMode === 'fixed_final' ? fixedFinalUl : fixedStockUl, 2);
     return {
       ...baseResult,
       stockInTargetUnit: roundSmart(stockInTargetUnit, 3),
@@ -531,7 +708,10 @@ export function calculateDilutionItem(item = {}, defaults = {}) {
       stockUl: baseVol,
       diluentUl: 0,
       finalUl: baseVol,
-      achievedConc: roundSmart(targetConc, 2),
+      achievedConc: roundSmart(targetConc, 3),
+      isExactConc: true,
+      stockPipette: suggestPipetteRange(baseVol, minPipetteUl),
+      diluentPipette: null,
       status: 'ok',
       suggestionText: '原液已达目标浓度，无需加稀释液'
     };
@@ -541,9 +721,15 @@ export function calculateDilutionItem(item = {}, defaults = {}) {
   const rawFinal = calcMode === 'fixed_stock' ? fixedStockUl * dilutionFactor : fixedFinalUl;
   const rawDiluent = rawFinal - rawStock;
 
-  const stockUl = roundSmart(rawStock, 1);
-  const finalUl = roundSmart(rawFinal, 1);
-  const diluentUl = roundSmart(rawDiluent, 1);
+  const stockUl = roundSmart(rawStock, rawStock < 0.1 ? 3 : 2);
+  const finalUl = roundSmart(rawFinal, rawFinal < 0.1 ? 3 : 2);
+  const diluentUl = roundSmart(finalUl - stockUl, rawDiluent < 0.1 ? 3 : 2);
+
+  const achievedConc = finalUl > 0 ? roundSmart((stockInTargetUnit * stockUl) / finalUl, 3) : 0;
+  const isExactConc = Math.abs(achievedConc - targetConc) / targetConc <= 1e-4;
+
+  const stockPipette = suggestPipetteRange(stockUl, minPipetteUl);
+  const diluentPipette = suggestPipetteRange(diluentUl, minPipetteUl);
 
   const warnings = [];
   const lowStock = rawStock < minPipetteUl - 1e-9;
@@ -551,51 +737,118 @@ export function calculateDilutionItem(item = {}, defaults = {}) {
   const highVolume = rawFinal > maxSingleStepUl + 1e-9;
 
   if (lowStock) {
-    warnings.push(`原液取样量 (${rawStock.toFixed(2)} µL) 低于最小移液量 ${minPipetteUl} µL`);
+    warnings.push(`原液取样量 (${formatVolumeUl(rawStock)} µL) 低于最小移液量 ${minPipetteUl} µL`);
   }
   if (lowDiluent) {
-    warnings.push(`稀释液体积 (${rawDiluent.toFixed(2)} µL) 低于最小移液量 ${minPipetteUl} µL`);
+    warnings.push(`稀释液体积 (${formatVolumeUl(rawDiluent)} µL) 低于最小移液量 ${minPipetteUl} µL`);
   }
   if (highVolume) {
-    warnings.push(`单步终体积 (${finalUl.toFixed(1)} µL) 超过单管上限 ${maxSingleStepUl} µL`);
+    warnings.push(`单步终体积 (${formatVolumeUl(finalUl)} µL) 超过单管上限 ${maxSingleStepUl} µL`);
   }
 
-  let enlargedPlan = null;
-  let twoStepPlan = null;
-
-  if (lowStock || lowDiluent) {
-    const neededStock = Math.max(minPipetteUl, minPipetteUl / (dilutionFactor - 1));
-    let s = ceilOneDecimal(neededStock);
-    let f = roundSmart(s * dilutionFactor, 1);
-    let d = roundSmart(f - s, 1);
-    let guard = 0;
-    while (d < minPipetteUl - 1e-9 && f <= maxSingleStepUl * 2 && guard < 30) {
-      s = roundSmart(s + 0.1, 1);
-      f = roundSmart(s * dilutionFactor, 1);
-      d = roundSmart(f - s, 1);
-      guard += 1;
+  let exactPlan = null;
+  if (!isExactConc) {
+    const startS = ceilTwoDecimal(Math.max(minPipetteUl, rawStock * 0.75));
+    const endS = Math.min(Math.max(minPipetteUl * 1.5, rawStock * 1.4), maxSingleStepUl / dilutionFactor);
+    let bestExact = null;
+    let steps = 0;
+    for (let sInt = Math.round(startS * 100); sInt <= Math.round(endS * 100) && steps < 300; sInt += 1, steps += 1) {
+      const s = sInt / 100;
+      const f = s * dilutionFactor;
+      if (!isCleanTwoDecimal(f)) continue;
+      const fRounded = roundSmart(f, 2);
+      const dRounded = roundSmart(fRounded - s, 2);
+      if (dRounded < minPipetteUl - 1e-9 || fRounded > maxSingleStepUl + 1e-9) continue;
+      const score = Math.abs(fRounded - rawFinal) + (decimalCount(s) + decimalCount(dRounded)) * 0.08;
+      if (!bestExact || score < bestExact.score - 1e-9) {
+        bestExact = { s, d: dRounded, f: fRounded, score };
+      }
     }
-    if (f <= maxSingleStepUl * 2 + 1e-9 && d >= minPipetteUl - 1e-9) {
-      enlargedPlan = {
-        stockUl: s,
-        diluentUl: d,
-        finalUl: f,
-        summary: `放大一步: 取 ${s.toFixed(1)} µL 原液 + ${d.toFixed(1)} µL ${diluentName} → ${f.toFixed(1)} µL`
+    if (bestExact) {
+      exactPlan = {
+        stockUl: bestExact.s,
+        diluentUl: bestExact.d,
+        finalUl: bestExact.f,
+        achievedConc: targetConc,
+        stockPipette: suggestPipetteRange(bestExact.s, minPipetteUl),
+        diluentPipette: suggestPipetteRange(bestExact.d, minPipetteUl),
+        summary: `精确零误差配平: 取 ${formatVolumeUl(bestExact.s)} µL 原液 + ${formatVolumeUl(bestExact.d)} µL ${diluentName} → ${formatVolumeUl(bestExact.f)} µL（精确 ${targetConc} ${targetUnit}）`
       };
     }
   }
 
-  if (dilutionFactor >= 4) {
+  let enlargedPlan = null;
+  if (lowStock || lowDiluent) {
+    const neededStock = Math.max(minPipetteUl, minPipetteUl / (dilutionFactor - 1));
+    const startSInt = Math.round(ceilTwoDecimal(neededStock) * 100);
+    const maxS = Math.min(neededStock * 1.35 + 0.5, (maxSingleStepUl * 2) / dilutionFactor);
+    const endSInt = Math.round(maxS * 100);
+
+    let firstExact = null;
+    let cleanerOneDec = null;
+    let guard = 0;
+    for (let sInt = startSInt; sInt <= endSInt && guard < 400; sInt += 1, guard += 1) {
+      const s = sInt / 100;
+      const f = s * dilutionFactor;
+      if (!isCleanTwoDecimal(f)) continue;
+      const fRounded = roundSmart(f, 2);
+      const dRounded = roundSmart(fRounded - s, 2);
+      if (dRounded < minPipetteUl - 1e-9 || fRounded > maxSingleStepUl * 2 + 1e-9) continue;
+      if (!firstExact) {
+        firstExact = { s, d: dRounded, f: fRounded };
+      } else if (s <= firstExact.s * 1.05 + 1e-9 && decimalCount(s) <= 1 && decimalCount(fRounded) <= 1) {
+        cleanerOneDec = { s, d: dRounded, f: fRounded };
+        break;
+      } else if (s > firstExact.s * 1.05 + 1e-9) {
+        break;
+      }
+    }
+
+    let chosen = cleanerOneDec || firstExact;
+    if (!chosen) {
+      let s = ceilTwoDecimal(neededStock);
+      let f = roundSmart(s * dilutionFactor, 2);
+      let d = roundSmart(f - s, 2);
+      let fbGuard = 0;
+      while (d < minPipetteUl - 1e-9 && f <= maxSingleStepUl * 2 && fbGuard < 50) {
+        s = roundSmart(s + 0.01, 2);
+        f = roundSmart(s * dilutionFactor, 2);
+        d = roundSmart(f - s, 2);
+        fbGuard += 1;
+      }
+      if (f <= maxSingleStepUl * 2 + 1e-9 && d >= minPipetteUl - 1e-9) {
+        chosen = { s, d, f };
+      }
+    }
+
+    if (chosen) {
+      enlargedPlan = {
+        stockUl: chosen.s,
+        diluentUl: chosen.d,
+        finalUl: chosen.f,
+        achievedConc: roundSmart((stockInTargetUnit * chosen.s) / chosen.f, 3),
+        stockPipette: suggestPipetteRange(chosen.s, minPipetteUl),
+        diluentPipette: suggestPipetteRange(chosen.d, minPipetteUl),
+        summary: `放大一步: 取 ${formatVolumeUl(chosen.s)} µL 原液 + ${formatVolumeUl(chosen.d)} µL ${diluentName} → ${formatVolumeUl(chosen.f)} µL`
+      };
+    }
+  }
+
+  let twoStepPlan = null;
+  if (dilutionFactor >= 1.5 - 1e-9) {
     const desiredFinal2 =
       calcMode === 'fixed_final'
         ? rawFinal
         : rawFinal > maxSingleStepUl
           ? 20
-          : Math.max(20, rawFinal);
+          : Math.max(10, rawFinal);
     twoStepPlan = computeTwoStepSerialPlan({
       dilutionFactor,
       stockInTargetUnit,
+      targetConc,
       targetUnit,
+      calcMode,
+      fixedStockUl,
       desiredFinalUl: desiredFinal2,
       minPipetteUl,
       maxSingleStepUl,
@@ -610,22 +863,25 @@ export function calculateDilutionItem(item = {}, defaults = {}) {
   const recommendedPlan = (lowStock || highVolume) && twoStepPlan ? 'two_step' : 'one_step';
 
   const suggestionParts = [...warnings];
+  if (exactPlan) suggestionParts.push(exactPlan.summary);
   if (enlargedPlan) suggestionParts.push(enlargedPlan.summary);
   if (twoStepPlan && (lowStock || highVolume)) suggestionParts.push(twoStepPlan.summary);
-
-  const achievedConc = finalUl > 0 ? roundSmart((stockInTargetUnit * stockUl) / finalUl, 2) : 0;
 
   return {
     ...baseResult,
     stockInTargetUnit: roundSmart(stockInTargetUnit, 3),
-    dilutionFactor: roundSmart(dilutionFactor, 2),
+    dilutionFactor: roundSmart(dilutionFactor, 3),
     stockUl,
     diluentUl,
     finalUl,
     achievedConc,
+    isExactConc,
+    stockPipette,
+    diluentPipette,
     status,
     recommendedPlan,
     warnings,
+    exactPlan,
     enlargedPlan,
     twoStepPlan,
     suggestionText: suggestionParts.join('；')
@@ -670,9 +926,9 @@ export function calculateBatchDilution(config = {}) {
       warningCount,
       insufficientCount,
       invalidCount,
-      totalStockUl: roundSmart(totalStockUl, 1),
-      totalDiluentUl: roundSmart(totalDiluentUl, 1),
-      totalFinalUl: roundSmart(totalFinalUl, 1)
+      totalStockUl: roundSmart(totalStockUl, 2),
+      totalDiluentUl: roundSmart(totalDiluentUl, 2),
+      totalFinalUl: roundSmart(totalFinalUl, 2)
     }
   };
 }

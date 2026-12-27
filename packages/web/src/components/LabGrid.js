@@ -9,9 +9,13 @@ export function renderLabGrid({
   gridId = 'lab-grid',
   rows,
   cols,
-  mode = 'plate', // 'plate' | 'bench-check' | 'biobank'
+  mode = 'plate', // 'plate' | 'bench-check' | 'biobank' | 'qpcr-q3'
   itemsByCoord = {},
   groupsById = {},
+  targetsByName = {},
+  samplesByName = {},
+  refGenesSet = null,
+  interactiveHeaders = false,
   selectedCoords = [],
   highlightedCoords = [],
   dimUnmatched = false,
@@ -21,33 +25,110 @@ export function renderLabGrid({
   const selectedSet = new Set(selectedCoords || []);
   const highlightedSet = new Set(highlightedCoords || []);
   const matchedSet = matchedCoords ? new Set(matchedCoords) : null;
+  const refSet = refGenesSet instanceof Set ? refGenesSet : new Set(Array.isArray(refGenesSet) ? refGenesSet : []);
 
   const isDense = cols > 12 || rows > 10;
   const densityClass =
     mode === 'bench-check'
       ? 'lab-grid--bench'
-      : isDense
-        ? 'lab-grid--dense'
-        : mode === 'biobank'
-          ? 'lab-grid--biobank'
-          : 'lab-grid--plate';
+      : mode === 'qpcr-q3'
+        ? isDense
+          ? 'lab-grid--q3 lab-grid--dense'
+          : 'lab-grid--q3'
+        : isDense
+          ? 'lab-grid--dense'
+          : mode === 'biobank'
+            ? 'lab-grid--biobank'
+            : 'lab-grid--plate';
 
-  let colHeaders = '<div class="lab-grid-corner"></div>';
+  let colHeaders = interactiveHeaders
+    ? `<button type="button" class="lab-grid-corner lab-grid-hdr-btn" data-action="q3-select-all-wells" title="全选所有孔位">全</button>`
+    : '<div class="lab-grid-corner"></div>';
   for (let c = 0; c < cols; c += 1) {
-    colHeaders += `<div class="lab-grid-colhead">${c + 1}</div>`;
+    colHeaders += interactiveHeaders
+      ? `<button type="button" class="lab-grid-colhead lab-grid-hdr-btn" data-action="q3-select-col" data-col="${c}" title="选中第 ${c + 1} 列（Shift 扩展 / Ctrl 增减）">${c + 1}</button>`
+      : `<div class="lab-grid-colhead">${c + 1}</div>`;
   }
 
   let bodyRows = '';
   for (let r = 0; r < rows; r += 1) {
     const rowLabel = rowIndexToLabel(r);
-    let cells = `<div class="lab-grid-rowhead">${rowLabel}</div>`;
+    let cells = interactiveHeaders
+      ? `<button type="button" class="lab-grid-rowhead lab-grid-hdr-btn" data-action="q3-select-row" data-row="${r}" title="选中 ${rowLabel} 行（Shift 扩展 / Ctrl 增减）">${rowLabel}</button>`
+      : `<div class="lab-grid-rowhead">${rowLabel}</div>`;
     for (let c = 0; c < cols; c += 1) {
       const coord = formatCoord(r, c);
       const item = itemsByCoord[coord] || null;
       const isSelected = selectedSet.has(coord);
       const isHighlighted = highlightedSet.has(coord);
 
-      if (mode === 'plate' || mode === 'bench-check') {
+      if (mode === 'qpcr-q3') {
+        const gene = String(item?.gene || '').trim();
+        const sampleName = String(item?.sampleName || '').trim();
+        const rawTask = String(item?.task || 'U').toUpperCase();
+        const task = rawTask === 'N' || rawTask === 'S' ? rawTask : 'U';
+        const hasQty = task === 'S' && item?.quantity !== null && item?.quantity !== undefined && Number.isFinite(Number(item.quantity));
+        const isOccupied = Boolean(item && (gene || sampleName || item.label || task !== 'U' || item.ct != null || item.undetermined));
+        const isChecked = Boolean(item && item.checked);
+        const targetDef = gene ? targetsByName[gene] : null;
+        const sampleDef = sampleName ? samplesByName[sampleName] : null;
+        const grp = item && item.groupId ? groupsById[item.groupId] : null;
+        const targetColor = targetDef?.color || grp?.color || (gene ? '#1E5A94' : '');
+        const sampleColor = sampleDef?.color || (task === 'N' ? '#78756E' : sampleName ? '#4A6E8A' : '');
+        const isRef = Boolean(gene && (targetDef?.isRef || refSet.has(gene)));
+        const cellAccent = targetColor || sampleColor || (isOccupied ? '#1E5A94' : '');
+        const classes = [
+          'lab-cell',
+          'lab-cell--q3',
+          isOccupied ? 'is-occupied' : 'is-empty',
+          isOccupied ? `is-task-${task.toLowerCase()}` : '',
+          isChecked ? 'is-checked' : '',
+          isSelected ? 'is-selected' : '',
+          isHighlighted ? 'is-highlighted' : ''
+        ]
+          .filter(Boolean)
+          .join(' ');
+        const styleAttr = cellAccent ? `style="--cell-accent: ${escapeHtml(cellAccent)};"` : '';
+        const titleParts = [coord];
+        if (isOccupied) {
+          titleParts.push(`Task:${task}${hasQty ? ` (${item.quantity})` : ''}`);
+          if (gene) titleParts.push(`${gene}${isRef ? ' [内参]' : ''}`);
+          if (sampleName) titleParts.push(sampleName);
+          if (item.ct != null) titleParts.push(`Ct ${item.ct}`);
+        } else {
+          titleParts.push('(空孔)');
+        }
+
+        cells += `
+          <button
+            type="button"
+            class="${classes}"
+            data-grid-id="${escapeHtml(gridId)}"
+            data-coord="${coord}"
+            data-row="${r}"
+            data-col="${c}"
+            ${styleAttr}
+            title="${escapeHtml(titleParts.join(' · '))}"
+          >
+            <span class="lab-q3-cell-top">
+              <span class="lab-cell-coord">${coord}</span>
+              ${isOccupied ? `<span class="lab-q3-task-pill is-${task.toLowerCase()}">${task}</span>` : ''}
+            </span>
+            ${
+              gene
+                ? `<span class="lab-q3-cell-line"><span class="lab-q3-mini-dot" style="background: ${escapeHtml(targetColor)};"></span><span class="lab-q3-cell-txt">${escapeHtml(gene)}${isRef ? '·参' : ''}</span></span>`
+                : ''
+            }
+            ${
+              sampleName
+                ? `<span class="lab-q3-cell-line"><span class="lab-q3-mini-dot" style="background: ${escapeHtml(sampleColor)};"></span><span class="lab-q3-cell-txt">${escapeHtml(sampleName)}</span></span>`
+                : ''
+            }
+            ${hasQty ? `<span class="lab-q3-cell-qty lab-mono">Q:${escapeHtml(String(item.quantity))}</span>` : ''}
+            ${isChecked ? `<span class="lab-cell-check">${iconHtml('check', 'w-3 h-3')}</span>` : ''}
+          </button>
+        `;
+      } else if (mode === 'plate' || mode === 'bench-check') {
         const group = item && item.groupId ? groupsById[item.groupId] : null;
         const color = group?.color || (item ? '#3F6F58' : '');
         const isOccupied = Boolean(item && (item.label || item.groupId || item.sampleId || item.animalId || item.gene));

@@ -1,6 +1,9 @@
 import {
   efficiencyFromSlope,
   formatDilutionCsv,
+  getAllPlateCoords,
+  getColCoords,
+  getRowCoords,
   parseDilutionPasteText,
   parseQpcrTableText,
   toLocalDateString
@@ -101,6 +104,99 @@ export async function handleMolecularClick(ctx, action, actionEl, event) {
             input.value = cur.join(', ');
           }
         }
+        break;
+      }
+      case 'q3-add-target':
+        await store.addQpcrTarget(actionEl.dataset.assayId);
+        break;
+      case 'q3-delete-target':
+        await store.deleteQpcrTarget(actionEl.dataset.assayId, actionEl.dataset.targetId);
+        break;
+      case 'q3-toggle-target-ref': {
+        const assayId = actionEl.dataset.assayId;
+        const targetId = actionEl.dataset.targetId;
+        const plate = store.state.assays.find((a) => a.assayId === assayId && a.type === 'plate_96');
+        const t = (plate?.qpcr?.targets || []).find((x) => x.targetId === targetId);
+        const curIsRef = t ? Boolean(t.isRef) : actionEl.classList.contains('is-ref');
+        await store.updateQpcrTarget(assayId, targetId, { isRef: !curIsRef });
+        break;
+      }
+      case 'q3-toggle-probe-cols':
+        await store.toggleQpcrShowProbeCols(actionEl.dataset.assayId);
+        break;
+      case 'q3-add-sample':
+        await store.addQpcrSample(actionEl.dataset.assayId);
+        break;
+      case 'q3-delete-sample':
+        await store.deleteQpcrSample(actionEl.dataset.assayId, actionEl.dataset.sampleId);
+        break;
+      case 'q3-toggle-multiselect':
+        store.setState({ qpcrMultiSelectMode: !store.state.qpcrMultiSelectMode });
+        break;
+      case 'q3-clear-selection':
+        store.setState({ selectedWellCoords: [], wellSelectionAnchor: null });
+        break;
+      case 'q3-select-all-wells': {
+        const qpcrPlates = store.state.assays.filter((a) => a.type === 'plate_96' && a.assaySubtype === 'qPCR');
+        const plate = qpcrPlates.find((p) => p.assayId === (actionEl.dataset.assayId || store.state.selectedQpcrPlateId)) || qpcrPlates[0];
+        if (plate) {
+          const all = getAllPlateCoords(plate.rows, plate.cols);
+          store.setState({ selectedWellCoords: all, selectedWellCoord: all[0] || 'A1', wellSelectionAnchor: all[0] || 'A1' });
+        }
+        break;
+      }
+      case 'q3-select-row': {
+        const qpcrPlates = store.state.assays.filter((a) => a.type === 'plate_96' && a.assaySubtype === 'qPCR');
+        const plate = qpcrPlates.find((p) => p.assayId === store.state.selectedQpcrPlateId) || qpcrPlates[0];
+        if (!plate) break;
+        const rowCoords = getRowCoords(Number(actionEl.dataset.row), plate.cols);
+        const cur = Array.isArray(store.state.selectedWellCoords) ? store.state.selectedWellCoords : [];
+        const additive = Boolean(event?.shiftKey || event?.ctrlKey || event?.metaKey || store.state.qpcrMultiSelectMode);
+        const allInRowSelected = rowCoords.length > 0 && rowCoords.every((c) => cur.includes(c));
+        const next = additive
+          ? (allInRowSelected ? cur.filter((c) => !rowCoords.includes(c)) : Array.from(new Set([...cur, ...rowCoords])))
+          : rowCoords;
+        store.setState({
+          selectedWellCoords: next,
+          selectedWellCoord: next[0] || null,
+          wellSelectionAnchor: rowCoords[0] || null
+        });
+        break;
+      }
+      case 'q3-select-col': {
+        const qpcrPlates = store.state.assays.filter((a) => a.type === 'plate_96' && a.assaySubtype === 'qPCR');
+        const plate = qpcrPlates.find((p) => p.assayId === store.state.selectedQpcrPlateId) || qpcrPlates[0];
+        if (!plate) break;
+        const colCoords = getColCoords(Number(actionEl.dataset.col), plate.rows);
+        const cur = Array.isArray(store.state.selectedWellCoords) ? store.state.selectedWellCoords : [];
+        const additive = Boolean(event?.shiftKey || event?.ctrlKey || event?.metaKey || store.state.qpcrMultiSelectMode);
+        const allInColSelected = colCoords.length > 0 && colCoords.every((c) => cur.includes(c));
+        const next = additive
+          ? (allInColSelected ? cur.filter((c) => !colCoords.includes(c)) : Array.from(new Set([...cur, ...colCoords])))
+          : colCoords;
+        store.setState({
+          selectedWellCoords: next,
+          selectedWellCoord: next[0] || null,
+          wellSelectionAnchor: colCoords[0] || null
+        });
+        break;
+      }
+      case 'q3-set-wells-task': {
+        const coords = Array.isArray(store.state.selectedWellCoords) && store.state.selectedWellCoords.length > 0
+          ? store.state.selectedWellCoords
+          : (store.state.selectedWellCoord ? [store.state.selectedWellCoord] : []);
+        await store.batchAssignQpcrWells(actionEl.dataset.assayId, coords, {
+          kind: 'set-task',
+          task: actionEl.dataset.task || 'U',
+          keepQuantity: actionEl.dataset.task === 'S'
+        });
+        break;
+      }
+      case 'q3-clear-selected-wells': {
+        const coords = Array.isArray(store.state.selectedWellCoords) && store.state.selectedWellCoords.length > 0
+          ? store.state.selectedWellCoords
+          : (store.state.selectedWellCoord ? [store.state.selectedWellCoord] : []);
+        await store.batchAssignQpcrWells(actionEl.dataset.assayId, coords, { kind: 'clear-wells' });
         break;
       }
       case 'open-edit-plate-groups-modal':
@@ -640,12 +736,25 @@ export async function handleMolecularClick(ctx, action, actionEl, event) {
       }
       case 'dilution-quick-vol': {
         const vol = Number(actionEl.dataset.volume);
+        const mode = actionEl.dataset.mode === 'fixed_final' ? 'fixed_final' : 'fixed_stock';
         if (Number.isFinite(vol) && vol > 0) {
           store.setState({
             dilutionDraft: {
               ...store.state.dilutionDraft,
-              calcMode: 'fixed_final',
-              fixedFinalUl: vol
+              calcMode: mode,
+              ...(mode === 'fixed_stock' ? { fixedStockUl: vol } : { fixedFinalUl: vol })
+            }
+          });
+        }
+        break;
+      }
+      case 'dilution-set-min-pipette': {
+        const minUl = Number(actionEl.dataset.minUl);
+        if (Number.isFinite(minUl) && minUl > 0) {
+          store.setState({
+            dilutionDraft: {
+              ...store.state.dilutionDraft,
+              minPipetteUl: minUl
             }
           });
         }
@@ -676,7 +785,8 @@ export async function handleMolecularClick(ctx, action, actionEl, event) {
           rowId: uid('dil-row'),
           name: `Sample-${nextIdx}`,
           stockConc: '',
-          stockUnit: draft.defaultStockUnit || 'ng/µL'
+          stockUnit: draft.defaultStockUnit || 'ng/µL',
+          fixedStockUl: ''
         };
         store.setState({
           dilutionDraft: { ...draft, rows: [...(draft.rows || []), nextRow] }
@@ -689,7 +799,7 @@ export async function handleMolecularClick(ctx, action, actionEl, event) {
         const rows =
           remaining.length > 0
             ? remaining
-            : [{ rowId: uid('dil-row'), name: 'Sample-1', stockConc: '', stockUnit: draft.defaultStockUnit || 'ng/µL' }];
+            : [{ rowId: uid('dil-row'), name: 'Sample-1', stockConc: '', stockUnit: draft.defaultStockUnit || 'ng/µL', fixedStockUl: '' }];
         store.setState({ dilutionDraft: { ...draft, rows } });
         break;
       }
@@ -699,7 +809,7 @@ export async function handleMolecularClick(ctx, action, actionEl, event) {
         store.setState({
           dilutionDraft: {
             ...draft,
-            rows: [{ rowId: uid('dil-row'), name: 'Sample-1', stockConc: '', stockUnit: unit }]
+            rows: [{ rowId: uid('dil-row'), name: 'Sample-1', stockConc: '', stockUnit: unit, fixedStockUl: '' }]
           }
         });
         break;
@@ -722,7 +832,8 @@ export async function handleMolecularClick(ctx, action, actionEl, event) {
           rowId: uid('dil-row'),
           name: p.name,
           stockConc: p.stockConc,
-          stockUnit: p.stockUnit
+          stockUnit: p.stockUnit,
+          fixedStockUl: ''
         }));
         const mode = actionEl.dataset.mode || 'replace';
         const existingNonEmpty =
@@ -808,6 +919,54 @@ export async function handleMolecularClick(ctx, action, actionEl, event) {
       case 'open-custom-marker-modal':
         store.setState({ modal: { type: 'custom-marker-profiles' } });
         break;
+      case 'new-gel-toggle-inline-marker': {
+        const form = rootEl.querySelector('#new-gel-form');
+        const draft = form
+          ? {
+              name: String(form.elements.name?.value || ''),
+              gelPercent: String(form.elements.gelPercent?.value || '1.5'),
+              laneCount: String(form.elements.laneCount?.value || '8'),
+              markerProfileId: String(form.elements.markerProfileId?.value ?? ''),
+              markerPlacement: String(form.elements.markerPlacement?.value || 'first'),
+              markerLanesCustom: String(form.elements.markerLanesCustom?.value || '')
+            }
+          : store.state.modal?.draft || {};
+        store.setState({
+          modal: {
+            ...(store.state.modal || { type: 'new-gel' }),
+            draft,
+            showInlineMarkerForm: !store.state.modal?.showInlineMarkerForm
+          }
+        });
+        break;
+      }
+      case 'new-gel-add-inline-marker': {
+        const form = rootEl.querySelector('#new-gel-form');
+        const draft = form
+          ? {
+              name: String(form.elements.name?.value || ''),
+              gelPercent: String(form.elements.gelPercent?.value || '1.5'),
+              laneCount: String(form.elements.laneCount?.value || '8'),
+              markerProfileId: String(form.elements.markerProfileId?.value ?? ''),
+              markerPlacement: String(form.elements.markerPlacement?.value || 'first'),
+              markerLanesCustom: String(form.elements.markerLanesCustom?.value || '')
+            }
+          : store.state.modal?.draft || {};
+        const name = String(rootEl.querySelector('[data-inline-marker-field="name"]')?.value || '');
+        const displayName = String(rootEl.querySelector('[data-inline-marker-field="displayName"]')?.value || '');
+        const bandsText = String(rootEl.querySelector('[data-inline-marker-field="bandsText"]')?.value || '');
+        const created = await store.addCustomMarkerProfile({ name, displayName, bandsText });
+        if (created) {
+          store.setState({
+            modal: {
+              ...(store.state.modal || { type: 'new-gel' }),
+              draft: { ...draft, markerProfileId: created.id },
+              showInlineMarkerForm: false
+            }
+          });
+        }
+        break;
+      }
       case 'delete-custom-marker':
         await store.deleteCustomMarkerProfile(actionEl.dataset.profileId);
         if (store.state.modal?.type === 'custom-marker-profiles') {

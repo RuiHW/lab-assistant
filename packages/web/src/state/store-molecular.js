@@ -1,9 +1,14 @@
 import {
+  QPCR_GENE_COLORS,
+  QPCR_SAMPLE_COLORS,
+  applyQpcrBatchAssignment,
   buildQpcrAutoLayout,
   calculateBatchDilution,
   calculateDilutionItem,
   deepClone,
+  deriveQpcrDefinitions,
   findEmptyCoords,
+  isNtcSampleName,
   toLocalDateString,
   validateAssay,
   validateCohort,
@@ -42,7 +47,7 @@ export const molecularMethods = {
       date: toLocalDateString(new Date()),
       notes: `自定义规格 ${dim.data.rows} 行 × ${dim.data.cols} 列（共 ${dim.data.rows * dim.data.cols} 孔）`,
       groups: [
-        { groupId: 'grp-ctrl', name: 'Control', color: '#005BAC' },
+        { groupId: 'grp-ctrl', name: 'Control', color: '#1E5A94' },
         { groupId: 'grp-treat', name: 'Treatment', color: '#C27A2C' },
         { groupId: 'grp-std', name: '标准品 / Pos', color: '#386650' },
         { groupId: 'grp-ntc', name: 'NTC 对照', color: '#78756E' }
@@ -129,6 +134,8 @@ export const molecularMethods = {
       refGenes: layout.qpcrPatch.refGenes,
       controlGroup: layout.qpcrPatch.controlGroup,
       sampleGroups: layout.qpcrPatch.sampleGroups,
+      targets: layout.qpcrPatch.targets,
+      samples: layout.qpcrPatch.samples,
       geneEfficiencies: {
         ...(plate.qpcr?.geneEfficiencies || {}),
         ...(options.geneEfficiencies || {})
@@ -143,12 +150,380 @@ export const molecularMethods = {
     await this.adapter.put('assays', res.data);
     this.state.selectedQpcrPlateId = assayId;
     this.state.selectedWellCoord = Object.keys(layout.wells)[0] || 'A1';
+    this.state.selectedWellCoords = [];
+    this.state.wellSelectionAnchor = this.state.selectedWellCoord;
     this.state.qpcrStep = 'design';
     await this.reloadAll();
     this.toast(
       `已自动排布 ${layout.summary.totalWells} 孔（${layout.summary.geneCount} 基因 × ${layout.summary.sampleCount} 样本${layout.summary.includeNtc ? ' + NTC' : ''} × ${layout.summary.techReps} 复孔）`,
       'success'
     );
+    return true;
+  },
+
+  async addQpcrTarget(assayId, { name = '', isRef = false, reporter = '', quencher = '', efficiencyPct = null } = {}) {
+    const plate = clone(this.state.assays.find((a) => a.assayId === assayId && a.type === 'plate_96'));
+    if (!plate) return null;
+    const { targets, samples } = deriveQpcrDefinitions(plate);
+    const usedColors = new Set(targets.map((t) => t.color));
+    const color = QPCR_GENE_COLORS.find((c) => !usedColors.has(c)) || QPCR_GENE_COLORS[targets.length % QPCR_GENE_COLORS.length];
+    const cleanName = String(name || '').trim() || `Target ${targets.length + 1}`;
+    const targetId = uid('tgt');
+    const newTarget = {
+      targetId,
+      name: cleanName,
+      color,
+      isRef: Boolean(isRef),
+      reporter: String(reporter || '').trim(),
+      quencher: String(quencher || '').trim(),
+      comments: ''
+    };
+    const nextTargets = [...targets, newTarget];
+    const nextGroups = Array.isArray(plate.groups) ? [...plate.groups] : [];
+    if (!nextGroups.some((g) => String(g.name || '').trim() === cleanName)) {
+      nextGroups.push({ groupId: uid('grp-gene'), name: cleanName, color });
+    }
+    const nextEff = { ...(plate.qpcr?.geneEfficiencies || {}) };
+    if (efficiencyPct !== null && efficiencyPct !== '' && Number.isFinite(Number(efficiencyPct))) {
+      const v = Number(efficiencyPct);
+      if (v >= 50 && v <= 130) nextEff[cleanName] = Math.round(v * 10) / 10;
+    }
+    plate.groups = nextGroups;
+    plate.qpcr = {
+      ...(plate.qpcr || {}),
+      targets: nextTargets,
+      samples,
+      refGenes: nextTargets.filter((t) => t.isRef && t.name).map((t) => t.name),
+      geneEfficiencies: nextEff
+    };
+    const res = validateAssay(plate);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return null;
+    }
+    await this.adapter.put('assays', res.data);
+    await this.reloadAll();
+    return targetId;
+  },
+
+  async updateQpcrTarget(assayId, targetId, patch = {}) {
+    const plate = clone(this.state.assays.find((a) => a.assayId === assayId && a.type === 'plate_96'));
+    if (!plate) return false;
+    const { targets, samples } = deriveQpcrDefinitions(plate);
+    const idx = targets.findIndex((t) => t.targetId === targetId);
+    if (idx < 0) return false;
+    const prev = targets[idx];
+    const nextName = patch.name !== undefined ? String(patch.name || '').trim() : prev.name;
+    if (!nextName) {
+      this.toast('基因名称不能为空', 'error');
+      return false;
+    }
+    const updated = {
+      ...prev,
+      name: nextName,
+      isRef: patch.isRef !== undefined ? Boolean(patch.isRef) : prev.isRef,
+      reporter: patch.reporter !== undefined ? String(patch.reporter || '').trim() : prev.reporter,
+      quencher: patch.quencher !== undefined ? String(patch.quencher || '').trim() : prev.quencher,
+      comments: patch.comments !== undefined ? String(patch.comments || '').trim() : prev.comments
+    };
+    const nextTargets = targets.map((t, i) => (i === idx ? updated : t));
+
+    const nextGroups = Array.isArray(plate.groups) ? plate.groups.map((g) => ({ ...g })) : [];
+    const oldGrp = nextGroups.find((g) => String(g.name || '').trim() === prev.name);
+    if (oldGrp && nextName !== prev.name) {
+      oldGrp.name = nextName;
+    } else if (!oldGrp && nextName) {
+      nextGroups.push({ groupId: uid('grp-gene'), name: nextName, color: updated.color });
+    }
+
+    const nextEff = { ...(plate.qpcr?.geneEfficiencies || {}) };
+    if (prev.name !== nextName && nextEff[prev.name] !== undefined) {
+      nextEff[nextName] = nextEff[prev.name];
+      delete nextEff[prev.name];
+    }
+
+    for (const [coord, w] of Object.entries(plate.wells || {})) {
+      if (w && w.gene === prev.name) {
+        const samplePart = String(w.sampleName || '').trim();
+        plate.wells[coord] = {
+          ...w,
+          gene: nextName,
+          reporter: updated.reporter,
+          quencher: updated.quencher,
+          label: samplePart ? `${samplePart} · ${nextName}` : nextName
+        };
+      }
+    }
+
+    plate.groups = nextGroups;
+    plate.qpcr = {
+      ...(plate.qpcr || {}),
+      targets: nextTargets,
+      samples,
+      refGenes: nextTargets.filter((t) => t.isRef && t.name).map((t) => t.name),
+      geneEfficiencies: nextEff
+    };
+    const res = validateAssay(plate);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('assays', res.data);
+    await this.reloadAll();
+    return true;
+  },
+
+  async deleteQpcrTarget(assayId, targetId) {
+    const plate = clone(this.state.assays.find((a) => a.assayId === assayId && a.type === 'plate_96'));
+    if (!plate) return false;
+    const { targets, samples } = deriveQpcrDefinitions(plate);
+    const target = targets.find((t) => t.targetId === targetId);
+    if (!target) return false;
+    const nextTargets = targets.filter((t) => t.targetId !== targetId);
+    for (const [coord, w] of Object.entries(plate.wells || {})) {
+      if (w && w.gene === target.name) {
+        const nextW = { ...w, gene: '', groupId: '', reporter: '', quencher: '' };
+        nextW.label = nextW.sampleName || '';
+        const isEmpty = !(
+          nextW.gene || nextW.sampleName || nextW.label || nextW.sampleId ||
+          nextW.animalId || (nextW.ct !== null && nextW.ct !== undefined && nextW.ct !== '') ||
+          nextW.undetermined || nextW.checked || (nextW.task && nextW.task !== 'U')
+        );
+        if (isEmpty) delete plate.wells[coord];
+        else plate.wells[coord] = nextW;
+      }
+    }
+    plate.qpcr = {
+      ...(plate.qpcr || {}),
+      targets: nextTargets,
+      samples,
+      refGenes: nextTargets.filter((t) => t.isRef && t.name).map((t) => t.name)
+    };
+    const res = validateAssay(plate);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('assays', res.data);
+    await this.reloadAll();
+    this.toast(`已移除基因「${target.name}」`, 'info');
+    return true;
+  },
+
+  async addQpcrSample(assayId, { name = '', group = '', comments = '' } = {}) {
+    const plate = clone(this.state.assays.find((a) => a.assayId === assayId && a.type === 'plate_96'));
+    if (!plate) return null;
+    const { targets, samples } = deriveQpcrDefinitions(plate);
+    const usedColors = new Set(samples.map((s) => s.color));
+    const color = QPCR_SAMPLE_COLORS.find((c) => !usedColors.has(c)) || QPCR_SAMPLE_COLORS[samples.length % QPCR_SAMPLE_COLORS.length];
+    const cleanName = String(name || '').trim() || `Sample ${samples.length + 1}`;
+    const cleanGroup = String(group || '').trim();
+    const sampleId = uid('smp');
+    const nextSamples = [
+      ...samples,
+      {
+        sampleId,
+        name: cleanName,
+        color,
+        group: cleanGroup,
+        comments: String(comments || '').trim()
+      }
+    ];
+    const nextSampleGroups = { ...(plate.qpcr?.sampleGroups || {}) };
+    if (cleanGroup && !isNtcSampleName(cleanName)) {
+      nextSampleGroups[cleanName] = cleanGroup;
+    }
+    plate.qpcr = {
+      ...(plate.qpcr || {}),
+      targets,
+      samples: nextSamples,
+      sampleGroups: nextSampleGroups
+    };
+    const res = validateAssay(plate);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return null;
+    }
+    await this.adapter.put('assays', res.data);
+    await this.reloadAll();
+    return sampleId;
+  },
+
+  async addQpcrSamplesFromCohort(assayId, cohortId) {
+    const plate = clone(this.state.assays.find((a) => a.assayId === assayId && a.type === 'plate_96'));
+    const cohort = (this.state.cohorts || []).find((c) => c.cohortId === cohortId);
+    if (!plate || !cohort) return 0;
+    const { targets, samples } = deriveQpcrDefinitions(plate);
+    const existingNames = new Set(samples.map((s) => s.name));
+    const nextSamples = [...samples];
+    const nextSampleGroups = { ...(plate.qpcr?.sampleGroups || {}) };
+    let added = 0;
+    for (const animal of cohort.animals || []) {
+      if (animal.status !== 'alive') continue;
+      const sName = String(animal.animalId || '').trim();
+      if (!sName || existingNames.has(sName)) continue;
+      existingNames.add(sName);
+      const grp = String(animal.group || animal.genotype || '').trim();
+      nextSamples.push({
+        sampleId: uid('smp'),
+        name: sName,
+        color: QPCR_SAMPLE_COLORS[nextSamples.length % QPCR_SAMPLE_COLORS.length],
+        group: grp,
+        comments: ''
+      });
+      if (grp && !isNtcSampleName(sName)) nextSampleGroups[sName] = grp;
+      added += 1;
+    }
+    if (added === 0) {
+      this.toast(`批次「${cohort.name}」没有新增可导入的存活小鼠`, 'info');
+      return 0;
+    }
+    plate.qpcr = {
+      ...(plate.qpcr || {}),
+      targets,
+      samples: nextSamples,
+      sampleGroups: nextSampleGroups
+    };
+    const res = validateAssay(plate);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return 0;
+    }
+    await this.adapter.put('assays', res.data);
+    await this.reloadAll();
+    this.toast(`已从批次「${cohort.name}」导入 ${added} 个样本`, 'success');
+    return added;
+  },
+
+  async updateQpcrSample(assayId, sampleId, patch = {}) {
+    const plate = clone(this.state.assays.find((a) => a.assayId === assayId && a.type === 'plate_96'));
+    if (!plate) return false;
+    const { targets, samples } = deriveQpcrDefinitions(plate);
+    const idx = samples.findIndex((s) => s.sampleId === sampleId);
+    if (idx < 0) return false;
+    const prev = samples[idx];
+    const nextName = patch.name !== undefined ? String(patch.name || '').trim() : prev.name;
+    if (!nextName) {
+      this.toast('样本名称不能为空', 'error');
+      return false;
+    }
+    const nextGroup = patch.group !== undefined ? String(patch.group || '').trim() : prev.group;
+    const updated = {
+      ...prev,
+      name: nextName,
+      group: nextGroup,
+      comments: patch.comments !== undefined ? String(patch.comments || '').trim() : prev.comments
+    };
+    const nextSamples = samples.map((s, i) => (i === idx ? updated : s));
+    const nextSampleGroups = { ...(plate.qpcr?.sampleGroups || {}) };
+    if (prev.name !== nextName) delete nextSampleGroups[prev.name];
+    if (isNtcSampleName(nextName)) delete nextSampleGroups[nextName];
+    else if (nextGroup) nextSampleGroups[nextName] = nextGroup;
+    else delete nextSampleGroups[nextName];
+
+    for (const [coord, w] of Object.entries(plate.wells || {})) {
+      if (w && w.sampleName === prev.name) {
+        const isNtc = isNtcSampleName(nextName);
+        plate.wells[coord] = {
+          ...w,
+          sampleName: nextName,
+          sampleGroup: isNtc ? 'NTC' : nextGroup,
+          task: isNtc ? 'N' : (w.task === 'N' ? 'U' : w.task),
+          label: w.gene ? `${nextName} · ${w.gene}` : nextName
+        };
+      }
+    }
+
+    plate.qpcr = {
+      ...(plate.qpcr || {}),
+      targets,
+      samples: nextSamples,
+      sampleGroups: nextSampleGroups
+    };
+    const res = validateAssay(plate);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('assays', res.data);
+    await this.reloadAll();
+    return true;
+  },
+
+  async deleteQpcrSample(assayId, sampleId) {
+    const plate = clone(this.state.assays.find((a) => a.assayId === assayId && a.type === 'plate_96'));
+    if (!plate) return false;
+    const { targets, samples } = deriveQpcrDefinitions(plate);
+    const sample = samples.find((s) => s.sampleId === sampleId);
+    if (!sample) return false;
+    const nextSamples = samples.filter((s) => s.sampleId !== sampleId);
+    const nextSampleGroups = { ...(plate.qpcr?.sampleGroups || {}) };
+    delete nextSampleGroups[sample.name];
+    for (const [coord, w] of Object.entries(plate.wells || {})) {
+      if (w && w.sampleName === sample.name) {
+        const nextW = { ...w, sampleName: '', sampleGroup: '' };
+        nextW.label = nextW.gene || '';
+        const isEmpty = !(
+          nextW.gene || nextW.sampleName || nextW.label || nextW.sampleId ||
+          nextW.animalId || (nextW.ct !== null && nextW.ct !== undefined && nextW.ct !== '') ||
+          nextW.undetermined || nextW.checked || (nextW.task && nextW.task !== 'U')
+        );
+        if (isEmpty) delete plate.wells[coord];
+        else plate.wells[coord] = nextW;
+      }
+    }
+    plate.qpcr = {
+      ...(plate.qpcr || {}),
+      targets,
+      samples: nextSamples,
+      sampleGroups: nextSampleGroups
+    };
+    const res = validateAssay(plate);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('assays', res.data);
+    await this.reloadAll();
+    this.toast(`已移除样本「${sample.name}」`, 'info');
+    return true;
+  },
+
+  async toggleQpcrShowProbeCols(assayId) {
+    const plate = clone(this.state.assays.find((a) => a.assayId === assayId && a.type === 'plate_96'));
+    if (!plate) return false;
+    plate.qpcr = {
+      ...(plate.qpcr || {}),
+      showProbeCols: !Boolean(plate.qpcr?.showProbeCols)
+    };
+    const res = validateAssay(plate);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('assays', res.data);
+    await this.reloadAll();
+    return true;
+  },
+
+  async batchAssignQpcrWells(assayId, coords, op = {}) {
+    const plate = clone(this.state.assays.find((a) => a.assayId === assayId && a.type === 'plate_96'));
+    if (!plate) return false;
+    if (!Array.isArray(coords) || coords.length === 0) {
+      this.toast('请先在右侧孔板点击、拖拽或点行/列头选择至少 1 个孔位', 'info');
+      return false;
+    }
+    const next = applyQpcrBatchAssignment(plate, coords, op);
+    const res = validateAssay(next);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('assays', res.data);
+    await this.reloadAll();
+    if (op.kind === 'clear-wells') {
+      this.toast(`已清空选中的 ${coords.length} 个孔位`, 'info');
+    }
     return true;
   },
 
@@ -905,7 +1280,7 @@ export const molecularMethods = {
       targetUnit: draft.targetUnit,
       fixedStockUl: Number(draft.fixedStockUl || 1),
       fixedFinalUl: Number(draft.fixedFinalUl || 20),
-      minPipetteUl: Number(draft.minPipetteUl || 0.5),
+      minPipetteUl: Number(draft.minPipetteUl || 0.2),
       diluentName: draft.diluentName || 'Nuclease-free Water',
       moleculeType: draft.moleculeType || 'ssRNA',
       lengthNt: Number(draft.lengthNt || 100),
@@ -956,9 +1331,13 @@ export const molecularMethods = {
       rowId: uid(`dil-row-${idx + 1}`),
       name: it.name,
       stockConc: it.stockConc,
-      stockUnit: it.stockUnit
+      stockUnit: it.stockUnit,
+      fixedStockUl:
+        rec.calcMode === 'fixed_stock' && Number(it.stockUl) !== Number(rec.fixedStockUl)
+          ? it.stockUl
+          : ''
     }));
-    const first = rows[0] || { rowId: 'single', name: 'Sample-1', stockConc: '', stockUnit: 'ng/µL' };
+    const first = rows[0] || { rowId: 'single', name: 'Sample-1', stockConc: '', stockUnit: 'ng/µL', fixedStockUl: '' };
     this.setState({
       dilutionDraft: {
         ...createDefaultDilutionDraft(),
@@ -968,7 +1347,7 @@ export const molecularMethods = {
         targetUnit: rec.targetUnit,
         fixedStockUl: rec.fixedStockUl || 1,
         fixedFinalUl: rec.fixedFinalUl || 20,
-        minPipetteUl: rec.minPipetteUl || 0.5,
+        minPipetteUl: rec.minPipetteUl || 0.2,
         diluentName: rec.diluentName || 'Nuclease-free Water',
         moleculeType: rec.moleculeType || 'ssRNA',
         lengthNt: rec.lengthNt || 100,

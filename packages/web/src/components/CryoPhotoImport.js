@@ -1,6 +1,6 @@
 import { STORAGE_ZONES, formatCoord, rowIndexToLabel } from '../../../shared/src/index.js';
 import { escapeHtml } from '../utils/dom.js';
-import { isVisionConfigured, loadVisionConfig } from '../utils/vision-ai.js';
+import { VISION_PROVIDER_PRESETS, isVisionConfigured, loadVisionConfig } from '../utils/vision-ai.js';
 import { iconHtml } from './Icons.js';
 import { renderModalShell } from './Modal.js';
 
@@ -13,10 +13,13 @@ export function createDefaultCryoPhotoDraft({ mode = 'new', targetBox = null } =
     imageDataUrl: '',
     base64Jpeg: '',
     imageName: '',
+    imageWidth: 0,
+    imageHeight: 0,
     recognizing: false,
     error: '',
     photoZoomed: false,
     manualStage: false,
+    showAiConfig: false,
     boxName: targetBox?.name || '',
     storageZone: targetBox?.storageZone || '-80℃',
     freezerName: targetBox?.freezerName || '',
@@ -123,8 +126,8 @@ export function renderCryoPhotoModal(state) {
                     <td>${escapeHtml(s.label || '-')}</td>
                     <td>${escapeHtml(s.tissueType || draft.defaultTissueType || '-')}</td>
                     <td class="lab-mono">${escapeHtml(s.animalId || '-')}</td>
-                    <td class="lab-text-xs">${Number(s.confidence ?? 1) < 0.75 ? '<span class="lab-badge lab-badge--amber">待核对</span>' : '<span class="lab-badge lab-badge--sage">已确认</span>'}</td>
-                    <td><button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="cryo-photo-clear-cell" data-coord="${escapeHtml(s.coord)}">删</button></td>
+                    <td class="lab-text-xs">${Number(s.confidence ?? 1) < 0.75 ? '<span class="lab-badge lab-badge--amber">待核对</span>' : '<span class="lab-badge lab-badge--neutral">已确认</span>'}</td>
+                    <td><button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="cryo-photo-clear-cell" data-coord="${escapeHtml(s.coord)}">移除</button></td>
                   </tr>
                 `
               )
@@ -132,14 +135,50 @@ export function renderCryoPhotoModal(state) {
           </tbody>
         </table>
       </div>`
-    : `<div class="lab-empty-inline">尚未录入任何格子，可在「网格核对」中点击对应坐标对照原图填写。</div>`;
+    : `<div class="lab-empty-inline">尚未录入任何格子。</div>`;
+
+  const inlineAiConfigHtml = draft.showAiConfig
+    ? `<form class="lab-inset-box lab-stack-xs" data-form="save-vision-ai-config" data-stay-modal="cryo-photo-import" style="background: var(--lab-surface);">
+        <div class="lab-row-between lab-wrap">
+          <span class="lab-label-sm">配置视觉识别密钥（仅存本机）</span>
+          <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="cryo-photo-toggle-ai-config">收起</button>
+        </div>
+        <div class="lab-grid-2">
+          <label class="lab-field">
+            <span class="lab-text-xs lab-text-muted">模型服务商</span>
+            <select name="provider" class="lab-input lab-input--sm" data-action="vision-provider-preset">
+              ${VISION_PROVIDER_PRESETS.map(
+                (p) => `<option value="${escapeHtml(p.id)}" ${visionCfg.provider === p.id ? 'selected' : ''}>${escapeHtml(p.label)}</option>`
+              ).join('')}
+            </select>
+          </label>
+          <label class="lab-field">
+            <span class="lab-text-xs lab-text-muted">模型名称</span>
+            <input type="text" name="model" class="lab-input lab-input--sm lab-mono" value="${escapeHtml(visionCfg.model)}" placeholder="gemini-2.5-flash" />
+          </label>
+        </div>
+        <div class="lab-grid-2">
+          <label class="lab-field">
+            <span class="lab-text-xs lab-text-muted">接口地址</span>
+            <input type="text" name="baseUrl" class="lab-input lab-input--sm lab-mono" value="${escapeHtml(visionCfg.baseUrl)}" />
+          </label>
+          <label class="lab-field">
+            <span class="lab-text-xs lab-text-muted">API 密钥（仅存本机）</span>
+            <input type="password" name="apiKey" class="lab-input lab-input--sm lab-mono" value="${escapeHtml(visionCfg.apiKey)}" placeholder="填入您的视觉模型密钥" autocomplete="off" />
+          </label>
+        </div>
+        <div class="lab-btn-row lab-wrap">
+          <button type="submit" class="lab-btn lab-btn--primary lab-btn--sm">保存并启用 AI 识别</button>
+        </div>
+      </form>`
+    : '';
 
   const uploadBannerHtml = `
     <div class="lab-inset-box lab-stack-sm">
       <div class="lab-row-between lab-wrap">
         <div class="lab-row-inline lab-wrap">
-          <span class="lab-badge ${aiReady ? 'lab-badge--sage' : 'lab-badge--neutral'}">
-            ${aiReady ? `视觉 AI 已就绪 · ${escapeHtml(visionCfg.model)}` : '未配置视觉 AI Key · 离线对照模式'}
+          <span class="lab-badge lab-badge--neutral">
+            ${aiReady ? `视觉识别已就绪 · ${escapeHtml(visionCfg.model)}` : '未配置识别密钥 · 离线对照模式'}
           </span>
           ${draft.imageName ? `<span class="lab-text-xs lab-text-muted lab-mono">${escapeHtml(draft.imageName)}</span>` : ''}
         </div>
@@ -157,28 +196,29 @@ export function renderCryoPhotoModal(state) {
           }
           ${
             !aiReady
-              ? `<button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="open-settings-modal">配置 AI Key</button>`
+              ? `<button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="cryo-photo-toggle-ai-config">${draft.showAiConfig ? '收起密钥配置' : '配置视觉识别密钥'}</button>`
               : ''
           }
         </div>
       </div>
+      ${inlineAiConfigHtml}
       ${
         draft.error
           ? `<div class="lab-text-xs lab-text-danger">${escapeHtml(draft.error)}</div>`
           : ''
       }
       ${
-        !draft.imageDataUrl
-          ? `<p class="lab-help-text" style="margin: 0;">支持拍摄实体冻存盒盖/管盖俯拍或纸质格子表。${aiReady ? '选图后可一键 AI 识别整盒并核对修改。' : '未配 Key 时同样支持将原图置顶对照，点击格子快速录入（照片不上传云端）。'}</p>`
-          : ''
-      }
-      ${
         draft.usedAi
-          ? `<div class="lab-text-xs lab-text-sage">已识别 <strong>${draft.recognizedCount}</strong> 个槽位${lowConfCount > 0 ? `，其中 <strong>${lowConfCount}</strong> 个低置信度格子已用琥珀色标出，请核对后再确认导入。` : '，请核对无误后点击「确认导入」。'}</div>`
+          ? `<div class="lab-text-xs lab-text-muted">已识别 <strong>${draft.recognizedCount}</strong> 个槽位${lowConfCount > 0 ? `，其中 <strong class="lab-text-amber">${lowConfCount}</strong> 个低置信度格子已用琥珀色标出，请核对后再导入。` : '，请核对无误后导入。'}</div>`
           : ''
       }
     </div>
   `;
+
+  const imgDimsAttr =
+    draft.imageWidth > 0 && draft.imageHeight > 0
+      ? ` width="${draft.imageWidth}" height="${draft.imageHeight}"`
+      : '';
 
   const showEditor = Boolean(draft.imageDataUrl || draft.manualStage || slotEntries.length > 0);
   const bodyHtml = `
@@ -188,7 +228,7 @@ export function renderCryoPhotoModal(state) {
       ${
         !showEditor
           ? `<div class="lab-row-between lab-wrap">
-              <span class="lab-text-xs lab-text-muted">暂时没有照片？也可以先打开空网格批量录入。</span>
+              <span class="lab-text-xs lab-text-muted">暂时没有照片？也可以直接用空网格录入。</span>
               <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="cryo-photo-enter-manual">进入手动网格快录</button>
             </div>`
           : `
@@ -205,8 +245,8 @@ export function renderCryoPhotoModal(state) {
                 <div class="lab-cryo-photo-frame ${draft.photoZoomed ? 'is-zoomed' : ''}">
                   ${
                     draft.imageDataUrl
-                      ? `<img src="${draft.imageDataUrl}" alt="冻存盒原图" />`
-                      : `<div class="lab-empty-inline" style="padding: 40px 16px;">未选择照片（可直接对照实体盒点格录入）</div>`
+                      ? `<img src="${draft.imageDataUrl}" alt="冻存盒原图"${imgDimsAttr} />`
+                      : `<div class="lab-empty-inline" style="padding: 24px 16px;">未选择照片（可直接对照实体盒点格录入）</div>`
                   }
                 </div>
 
@@ -286,7 +326,7 @@ export function renderCryoPhotoModal(state) {
 
   return renderModalShell({
     title: draft.mode === 'append' ? `拍照补充导入：${targetBox?.name || '冻存盒'}` : '拍照新建冻存盒',
-    subtitle: 'AI 识别结果仅供核对，确认后才写入本地冻存库；API Key 仅存本机 localStorage',
+    subtitle: 'AI 识别结果仅供核对，确认后才写入本地冻存库；密钥仅保存在当前设备',
     size: 'lg',
     bodyHtml,
     footerHtml: `

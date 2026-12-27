@@ -69,7 +69,7 @@ export function bindChangeAndInputHandlers(ctx) {
     } else if (action === 'select-plate') {
       store.setState({ selectedPlateId: target.value, selectedWellCoord: 'A1', plateOverageOverride: null });
     } else if (action === 'select-qpcr-plate') {
-      store.setState({ selectedQpcrPlateId: target.value, selectedWellCoord: 'A1', plateOverageOverride: null });
+      store.setState({ selectedQpcrPlateId: target.value, selectedWellCoord: 'A1', selectedWellCoords: [], wellSelectionAnchor: 'A1', plateOverageOverride: null });
     } else if (action === 'qpcr-wizard-pick-cohort') {
       const cohort = (store.state.cohorts || []).find((c) => c.cohortId === target.value);
       const ta = rootEl.querySelector('form[data-form="qpcr-auto-layout"] textarea[name="samplesText"]');
@@ -230,6 +230,59 @@ export function bindChangeAndInputHandlers(ctx) {
         const nextSampleGroups = { ...(plate.qpcr?.sampleGroups || {}), [sample]: target.value.trim() };
         await store.updatePlateQpcrConfig(assayId, { sampleGroups: nextSampleGroups });
       }
+    } else if (action === 'q3-assign-target') {
+      const coords = Array.isArray(store.state.selectedWellCoords) && store.state.selectedWellCoords.length > 0
+        ? store.state.selectedWellCoords
+        : (store.state.selectedWellCoord ? [store.state.selectedWellCoord] : []);
+      await store.batchAssignQpcrWells(target.dataset.assayId, coords, {
+        kind: 'assign-target',
+        targetId: target.dataset.targetId,
+        assign: Boolean(target.checked)
+      });
+    } else if (action === 'q3-assign-sample') {
+      const coords = Array.isArray(store.state.selectedWellCoords) && store.state.selectedWellCoords.length > 0
+        ? store.state.selectedWellCoords
+        : (store.state.selectedWellCoord ? [store.state.selectedWellCoord] : []);
+      await store.batchAssignQpcrWells(target.dataset.assayId, coords, {
+        kind: 'assign-sample',
+        sampleId: target.dataset.sampleId,
+        assign: Boolean(target.checked)
+      });
+    } else if (action === 'q3-edit-target-name') {
+      await store.updateQpcrTarget(target.dataset.assayId, target.dataset.targetId, { name: target.value });
+    } else if (action === 'q3-edit-target-reporter') {
+      await store.updateQpcrTarget(target.dataset.assayId, target.dataset.targetId, { reporter: target.value });
+    } else if (action === 'q3-edit-target-quencher') {
+      await store.updateQpcrTarget(target.dataset.assayId, target.dataset.targetId, { quencher: target.value });
+    } else if (action === 'q3-edit-sample-name') {
+      await store.updateQpcrSample(target.dataset.assayId, target.dataset.sampleId, { name: target.value });
+    } else if (action === 'q3-edit-sample-group') {
+      await store.updateQpcrSample(target.dataset.assayId, target.dataset.sampleId, { group: target.value });
+    } else if (action === 'q3-set-wells-quantity') {
+      const coords = Array.isArray(store.state.selectedWellCoords) && store.state.selectedWellCoords.length > 0
+        ? store.state.selectedWellCoords
+        : (store.state.selectedWellCoord ? [store.state.selectedWellCoord] : []);
+      const raw = String(target.value || '').trim();
+      await store.batchAssignQpcrWells(target.dataset.assayId, coords, {
+        kind: 'set-task',
+        task: 'S',
+        quantity: raw === '' ? null : Number(raw),
+        keepQuantity: false
+      });
+    } else if (action === 'q3-add-primer-target') {
+      const geneVal = String(target.value || '').trim();
+      const effAttr = target.selectedOptions?.[0]?.dataset?.efficiency ?? '';
+      if (geneVal) {
+        const effNum = effAttr !== '' ? Number(effAttr) : null;
+        await store.addQpcrTarget(target.dataset.assayId, { name: geneVal, efficiencyPct: effNum });
+        store.toast(`已添加引物基因「${geneVal}」`, 'success');
+      }
+      target.value = '';
+    } else if (action === 'q3-import-cohort-samples') {
+      if (target.value) {
+        await store.addQpcrSamplesFromCohort(target.dataset.assayId, target.value);
+      }
+      target.value = '';
     } else if (action === 'weight-select-cohort') {
       store.setState({ weightCohortId: target.value || null });
     } else if (action === 'select-project') {
@@ -568,6 +621,8 @@ export function bindChangeAndInputHandlers(ctx) {
         setCryoPhotoDraft({
           imageDataUrl: compressed.dataUrl,
           base64Jpeg: compressed.base64Jpeg,
+          imageWidth: compressed.width || 0,
+          imageHeight: compressed.height || 0,
           imageName: file.name || 'cryobox.jpg',
           error: '',
           usedAi: false,
@@ -671,7 +726,11 @@ export function bindChangeAndInputHandlers(ctx) {
       const row = (store.state.dilutionDraft.rows || []).find((r) => r.rowId === rowId);
       if (row) {
         row[field] =
-          field === 'stockConc' ? (target.value === '' ? '' : Number(target.value)) : target.value;
+          field === 'stockConc' || field === 'fixedStockUl'
+            ? target.value === ''
+              ? ''
+              : Number(target.value)
+            : target.value;
         refreshDilutionResultsDom(rootEl, store.state);
       }
     } else if (action === 'dilution-paste-input') {

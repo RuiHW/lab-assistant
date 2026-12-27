@@ -316,6 +316,11 @@ export function validateAssay(input) {
       const ctRaw = well.ct;
       const ctNum = ctRaw !== undefined && ctRaw !== null && String(ctRaw).trim() !== '' ? Number(ctRaw) : null;
       const validCt = ctNum !== null && Number.isFinite(ctNum) && ctNum > 0 && ctNum <= 55 ? Math.round(ctNum * 1000) / 1000 : null;
+      const rawTask = String(well.task || '').trim().toUpperCase();
+      const task = rawTask === 'N' || rawTask === 'S' ? rawTask : 'U';
+      const qtyRaw = well.quantity;
+      const qtyNum = qtyRaw !== undefined && qtyRaw !== null && String(qtyRaw).trim() !== '' ? Number(qtyRaw) : null;
+      const quantity = task === 'S' && qtyNum !== null && Number.isFinite(qtyNum) && qtyNum > 0 ? qtyNum : null;
       normalizedWells[parsed.coord] = {
         ...well,
         coord: parsed.coord,
@@ -328,6 +333,10 @@ export function validateAssay(input) {
         gene: String(well.gene || '').trim(),
         sampleName: String(well.sampleName || '').trim(),
         sampleGroup: String(well.sampleGroup || '').trim(),
+        task,
+        quantity,
+        reporter: String(well.reporter || '').trim(),
+        quencher: String(well.quencher || '').trim(),
         ct: validCt,
         undetermined: Boolean(well.undetermined),
         excluded: Boolean(well.excluded),
@@ -352,6 +361,42 @@ export function validateAssay(input) {
         }
       }
     }
+    const targets = [];
+    const seenTargetIds = new Set();
+    if (Array.isArray(qpcrCfg.targets)) {
+      for (const t of qpcrCfg.targets) {
+        if (!isPlainObject(t)) continue;
+        const targetId = String(t.targetId || '').trim();
+        if (!targetId || seenTargetIds.has(targetId)) continue;
+        seenTargetIds.add(targetId);
+        targets.push({
+          targetId,
+          name: String(t.name || '').trim(),
+          color: String(t.color || '#1E5A94').trim() || '#1E5A94',
+          isRef: Boolean(t.isRef),
+          reporter: String(t.reporter || '').trim(),
+          quencher: String(t.quencher || '').trim(),
+          comments: String(t.comments || '').trim()
+        });
+      }
+    }
+    const samples = [];
+    const seenSampleIds = new Set();
+    if (Array.isArray(qpcrCfg.samples)) {
+      for (const s of qpcrCfg.samples) {
+        if (!isPlainObject(s)) continue;
+        const sampleId = String(s.sampleId || '').trim();
+        if (!sampleId || seenSampleIds.has(sampleId)) continue;
+        seenSampleIds.add(sampleId);
+        samples.push({
+          sampleId,
+          name: String(s.name || '').trim(),
+          color: String(s.color || '#4A6E8A').trim() || '#4A6E8A',
+          group: String(s.group || '').trim(),
+          comments: String(s.comments || '').trim()
+        });
+      }
+    }
 
     return pass({
       ...input,
@@ -368,7 +413,10 @@ export function validateAssay(input) {
         sampleGroups,
         geneEfficiencies,
         strictRefComplete: qpcrCfg.strictRefComplete !== false,
-        chartScale: qpcrCfg.chartScale === 'log2' ? 'log2' : 'fc'
+        chartScale: qpcrCfg.chartScale === 'log2' ? 'log2' : 'fc',
+        showProbeCols: Boolean(qpcrCfg.showProbeCols),
+        targets,
+        samples
       },
       wells: normalizedWells
     });

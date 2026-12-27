@@ -98,7 +98,6 @@ export function renderQpcrWorkbench(state, plate) {
         <div class="lab-row-between lab-wrap">
           <div>
             <h2 class="lab-title-md">qPCR Ct 数据导入（Bio-Rad / ABI / Excel）</h2>
-            <p class="lab-help-text">支持上传仪器导出的 CSV/TSV/TXT 文件或直接粘贴 Excel 表格，自动跳过表头元数据并识别孔位 / 基因 / 样本 / Ct 列。</p>
           </div>
           <label class="lab-btn lab-btn--secondary lab-btn--sm" style="cursor: pointer;">
             ${iconHtml('upload', 'w-4 h-4')} 选择 CSV / TSV 文件
@@ -194,12 +193,11 @@ export function renderQpcrWorkbench(state, plate) {
               <div class="lab-row-between lab-wrap">
                 <div>
                   <h2 class="lab-title-md">MIQE 2.0 定量口径与内参设置</h2>
-                  <p class="lab-help-text">严格遵循「技术复孔均值 → 生物样本 log2(NRQ) → 几何均值 / 对数标度」；默认 E=100% 等价 Livak 2^-ΔΔCt，可按基因设置扩增效率切换 Pfaffl / qBase 校正。</p>
                 </div>
                 <div class="lab-btn-row-tight lab-wrap">
                   ${result.usesEfficiencyCorrection ? `<span class="lab-badge lab-badge--info">Pfaffl / qBase 效率校正</span>` : ''}
-                  ${result.flaggedCount > 0 ? `<span class="lab-badge lab-badge--amber">待核查异常孔 ${result.flaggedCount} 个</span>` : `<span class="lab-badge lab-badge--sage">技术复孔质控良好</span>`}
-                  <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="qpcr-export-csv" data-assay-id="${escapeHtml(plate.assayId)}">导出 MIQE CSV</button>
+                  ${result.flaggedCount > 0 ? `<span class="lab-badge lab-badge--amber">待核查异常孔 ${result.flaggedCount} 个</span>` : `<span class="lab-badge lab-badge--neutral">技术复孔质控良好</span>`}
+                  <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="qpcr-export-csv" data-assay-id="${escapeHtml(plate.assayId)}">导出分析数据 (CSV)</button>
                 </div>
               </div>
 
@@ -313,7 +311,7 @@ export function renderQpcrWorkbench(state, plate) {
                 <summary class="lab-label-sm" style="cursor: pointer;">
                   引物扩增效率 E% 校正（Pfaffl 2001 / qBase 2007，可选；默认 100% 等价 Livak）
                 </summary>
-                <div class="lab-stack-sm" style="margin-top: 10px;">
+                <div class="lab-stack-sm" style="margin-top: 8px;">
                   <div class="lab-grid-4">
                     ${result.allGenes
                       .map(

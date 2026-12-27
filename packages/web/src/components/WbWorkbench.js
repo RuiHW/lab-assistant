@@ -301,7 +301,7 @@ function renderWbEmptyState() {
     <div class="lab-card lab-empty-state">
       <div class="lab-empty-icon">${iconHtml('layers', 'w-5 h-5')}</div>
       <div class="lab-title-md">尚无 Western Blot (蛋白) 实验记录</div>
-      <p class="lab-help-text" style="max-width: 480px; margin: 6px auto 16px;">
+      <p class="lab-empty-desc">
         先规划预染 Marker 与目的蛋白分子量排布并生成水平裁膜线；曝光后可在「多条带拼图」叠加白光 Marker 并导出 600 DPI 拼图，或在「灰度定量」中框选 ROI 生成 Mean ± SD 柱状图。
       </p>
       <button type="button" class="lab-btn lab-btn--primary" data-action="open-new-wb-modal">
@@ -326,7 +326,6 @@ function renderWbPlannerView(state, wb) {
         <div class="lab-row-between lab-wrap">
           <div>
             <div class="lab-title-md">胶图与裁膜规划 · <span class="lab-mono">${escapeHtml(preset.label)}</span></div>
-            <div class="lab-help-text">按对数迁移率排布预染三色 Marker 与目的蛋白条带，虚线指示水平裁膜参考位点。</div>
           </div>
           <div class="lab-btn-row">
             <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="wb-auto-cutlines" data-assay-id="${escapeHtml(wb.assayId)}">
@@ -521,7 +520,6 @@ function renderWbMontageView(wb) {
         <div class="lab-row-between lab-wrap">
           <div>
             <div class="lab-title-md">多条带纵向拼图与白光 Marker 叠加</div>
-            <div class="lab-help-text">ECL 与白光 Marker 原图独立存入本地媒体仓、绝不覆写源像素；可自由切换合并/纯 ECL/纯 Marker 预览。</div>
           </div>
           <div class="lab-btn-row lab-wrap">
             <label class="lab-row-inline lab-text-xs" style="cursor: pointer; margin-right: 4px;">
@@ -727,7 +725,7 @@ function renderWbDensitometryView(state, wb) {
       <div class="lab-card lab-empty-state">
         <div class="lab-empty-icon">${iconHtml('barChart', 'w-5 h-5')}</div>
         <div class="lab-title-md">尚未添加待定量条带</div>
-        <p class="lab-help-text" style="margin: 6px auto 14px;">请先前往「多条带拼图」新增条带膜并上传原始 ECL 曝光图。</p>
+        <p class="lab-empty-desc">请先前往「多条带拼图」新增条带膜并上传原始 ECL 曝光图。</p>
         <button type="button" class="lab-btn lab-btn--primary lab-btn--sm" data-action="wb-set-view" data-mode="montage">前往多条带拼图</button>
       </div>
     `;
@@ -757,7 +755,6 @@ function renderWbDensitometryView(state, wb) {
         <div class="lab-row-between lab-wrap">
           <div>
             <div class="lab-title-md">原始像素 ROI 灰度定量</div>
-            <div class="lab-help-text">严格基于未拉伸的原始 ECL 像素扣背景（橙色区域为上下局域背景带），可拖拽单个泳道框微调位置。</div>
           </div>
           <div class="lab-btn-row lab-wrap">
             <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="wb-init-rois" data-assay-id="${escapeHtml(wb.assayId)}" data-strip-id="${escapeHtml(activeStrip.id)}">

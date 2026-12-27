@@ -22,7 +22,6 @@ function renderCryoBoxView(state) {
         <div class="lab-row-between">
           <div>
             <h3 class="lab-title-md">暂无冻存盒</h3>
-            <p class="lab-help-text">支持 9×9、10×10、5×5 及自定义行列冻存盒。</p>
           </div>
           <button type="button" class="lab-btn lab-btn--primary" data-action="open-new-box-modal">
             ${iconHtml('plus', 'w-4 h-4')} 新建冻存盒
@@ -80,7 +79,7 @@ function renderCryoBoxView(state) {
               )
               .join('')}
           </select>
-          <span class="lab-badge lab-badge--sage">${escapeHtml(box.freezerLocation)}</span>
+          <span class="lab-badge lab-badge--neutral">${escapeHtml(box.freezerLocation)}</span>
           <span class="lab-badge lab-badge--neutral lab-mono">在库 ${storedCount} · 空位 ${emptyCount}${usedCount > 0 ? ` · 已用完 ${usedCount}` : ''}</span>
         </div>
 
@@ -148,7 +147,7 @@ function renderCryoBoxView(state) {
         ${
           state.boxMultiSelectMode
             ? `
-              <div class="lab-inset-box lab-inset-box--sage lab-row-between lab-wrap" style="margin-bottom: 12px;">
+              <div class="lab-inset-box lab-inset-box--sage lab-row-between lab-wrap" style="margin-bottom: 16px;">
                 <div class="lab-row-inline">
                   <span class="lab-text-strong">多选模式：已选中 <span class="lab-mono">${state.boxSelectedCoords.length}</span> 格</span>
                   ${
@@ -200,9 +199,8 @@ function renderCryoBoxView(state) {
         !state.boxMultiSelectMode
           ? `
             <section class="lab-card">
-              <div class="lab-row-between lab-wrap" style="margin-bottom: 12px;">
+              <div class="lab-row-between lab-wrap" style="margin-bottom: 16px;">
                 <div>
-                  <div class="lab-eyebrow">选中冻存槽位 · ${escapeHtml(box.name)}</div>
                   <h3 class="lab-title-md lab-mono">
                     ${escapeHtml(selectedCoord)} ${selectedSlot ? `· ${escapeHtml(selectedSlot.label)}` : '(当前为空槽位)'}
                   </h3>
@@ -210,7 +208,7 @@ function renderCryoBoxView(state) {
                 ${
                   selectedSlot
                     ? `<div class="lab-btn-row-tight">
-                        <span class="lab-badge ${selectedSlot.status === 'used' ? 'lab-badge--neutral' : 'lab-badge--sage'}">
+                        <span class="lab-badge lab-badge--neutral">
                           ${selectedSlot.status === 'used' ? '已用完 (可复用槽位)' : '在库冻存中'}
                         </span>
                         <button
@@ -271,7 +269,7 @@ function renderCryoBoxView(state) {
                   </label>
                 </div>
 
-                <div class="lab-btn-row" style="margin-top: 6px;">
+                <div class="lab-btn-row" style="margin-top: 8px;">
                   <button type="submit" class="lab-btn lab-btn--primary">
                     ${selectedSlot ? '更新冻存格信息' : '存入此空槽位'}
                   </button>
@@ -294,16 +292,12 @@ function renderRecipesView(state) {
   const recipe = state.recipes.find((r) => r.recipeId === state.selectedRecipeId) || state.recipes[0];
   if (!recipe) {
     return `
-      <div class="lab-card">
-        <div class="lab-row-between lab-wrap">
-          <div>
-            <h3 class="lab-title-md">暂无个人试剂配方</h3>
-            <p class="lab-help-text">录入您实验室的常用缓冲液或试剂配方，支持按目标配制体积自动缩放并保存避坑提示。</p>
-          </div>
-          <button type="button" class="lab-btn lab-btn--primary" data-action="open-new-recipe-modal">
-            ${iconHtml('plus', 'w-4 h-4')} 新增配方
-          </button>
-        </div>
+      <div class="lab-card lab-empty-state">
+        <div class="lab-empty-icon">${iconHtml('flask', 'w-5 h-5')}</div>
+        <h3 class="lab-title-md">暂无个人试剂配方</h3>
+        <button type="button" class="lab-btn lab-btn--primary" data-action="open-new-recipe-modal">
+          ${iconHtml('plus', 'w-4 h-4')} 新增配方
+        </button>
       </div>
     `;
   }
@@ -383,7 +377,7 @@ function renderRecipesView(state) {
           </div>
         </div>
 
-        <div class="lab-pill-group" style="margin-bottom: 14px;">
+        <div class="lab-pill-group" style="margin-bottom: 16px;">
           <span class="lab-text-xs lab-text-muted">常用体积快捷切换：</span>
           ${presetVolumes
             .map(
@@ -454,7 +448,6 @@ function renderSopAndAuditView(state) {
         <div class="lab-card-subhead lab-wrap">
           <div>
             <h2 class="lab-title-md">SOP 相对时间模板库 (${state.templates.length})</h2>
-            <p class="lab-help-text">模板以 Day 0 / +2h / +24h 定义相对时间，一键套用后自动生成具体日期任务并出现在「今天」工作区。</p>
           </div>
           <button type="button" class="lab-btn lab-btn--primary lab-btn--sm" data-action="open-new-template-modal">
             ${iconHtml('plus', 'w-3 h-3')} 新建 SOP 模板
@@ -469,12 +462,12 @@ function renderSopAndAuditView(state) {
                     (tpl) => `
                       <article class="lab-tpl-card">
                         <div class="lab-row-between">
-                          <span class="lab-badge lab-badge--sage">${escapeHtml(tpl.category)}</span>
+                          <span class="lab-badge lab-badge--neutral">${escapeHtml(tpl.category)}</span>
                           <span class="lab-text-xs lab-text-muted">${tpl.steps.length} 个步骤</span>
                         </div>
                         <h3 class="lab-title-sm" style="margin-top: 8px;">${escapeHtml(tpl.name)}</h3>
-                        <p class="lab-help-text" style="margin: 6px 0 10px;">${escapeHtml(tpl.description)}</p>
-                        <div class="lab-stack-xs" style="margin-bottom: 12px;">
+                        <p class="lab-help-text" style="margin: 8px 0;">${escapeHtml(tpl.description)}</p>
+                        <div class="lab-stack-xs" style="margin-bottom: 16px;">
                           ${tpl.steps
                             .map(
                               (s) => `
@@ -523,27 +516,59 @@ function renderSopAndAuditView(state) {
                   )
                   .join('')}
               </div>`
-            : `<div class="lab-empty-inline">暂无 SOP 模板，点击右上方「+ 新建 SOP 模板」录入您常用的实验周期流程。</div>`
+            : `<div class="lab-empty-inline">暂无 SOP 模板</div>`
         }
       </section>
 
-      <section class="lab-card">
-        <div class="lab-card-subhead lab-wrap">
-          <div>
-            <h2 class="lab-title-md">AI (MCP) 操作审计日志与一键回滚</h2>
-            <p class="lab-help-text">每次 MCP 修改现有实体前均会保存旧文件完整快照；点击「一键回滚」可立即恢复旧快照数据。</p>
-          </div>
-          <span class="lab-badge lab-badge--sage">已接入 MCP rollback_audit_log 快照回滚</span>
-        </div>
+      ${
+        state.audit_logs.length === 0
+          ? `<details class="lab-card">
+              <summary class="lab-text-sm lab-text-muted" style="cursor: pointer; font-weight: 600;">AI 修改记录与撤销回滚 (0)</summary>
+              <div class="lab-empty-inline" style="margin-top: 8px;">暂无 AI 修改记录</div>
+            </details>`
+          : `<section class="lab-card">
+              <div class="lab-card-subhead lab-wrap">
+                <div>
+                  <h2 class="lab-title-md">AI 修改记录与撤销回滚</h2>
+                </div>
+              </div>
 
-        <div class="lab-stack-sm">
-          ${
-            state.audit_logs.length > 0
-              ? state.audit_logs
+              <div class="lab-stack-sm">
+                ${state.audit_logs
                   .map((log) => {
                     const isExpanded = state.expandedAuditIds.includes(log.logId);
+                    if (log.rolledBack) {
+                      return `
+                        <article class="lab-audit-card is-rolled-back">
+                          <button
+                            type="button"
+                            class="lab-row-clickable lab-row-between lab-wrap"
+                            style="border: none; padding: 0; background: transparent;"
+                            data-action="toggle-audit-snapshot"
+                            data-log-id="${escapeHtml(log.logId)}"
+                          >
+                            <div>
+                              <div class="lab-row-inline lab-wrap">
+                                <span class="lab-mono lab-badge lab-badge--neutral">${escapeHtml(log.toolName)}</span>
+                                <span class="lab-mono lab-text-sm">${escapeHtml(log.targetPath)}</span>
+                                <span class="lab-text-xs lab-text-muted">${escapeHtml(formatIsoShort(log.timestamp))} · ${escapeHtml(log.actor)}</span>
+                                <span class="lab-badge lab-badge--neutral">已回滚 (${escapeHtml(formatIsoShort(log.rolledBackAt))})</span>
+                              </div>
+                              <div class="lab-text-strong" style="margin-top: 8px;">${escapeHtml(log.summary)}</div>
+                              ${log.afterSummary ? `<div class="lab-text-xs lab-text-muted" style="margin-top: 4px;">变更摘要：${escapeHtml(log.afterSummary)}</div>` : ''}
+                            </div>
+                            <span class="lab-text-xs lab-text-muted">${isExpanded ? '收起快照 ▴' : '查看旧快照 ▾'}</span>
+                          </button>
+                          ${
+                            isExpanded
+                              ? `<pre class="lab-code-pre">${escapeHtml(JSON.stringify(log.beforeSnapshot, null, 2))}</pre>`
+                              : ''
+                          }
+                        </article>
+                      `;
+                    }
                     return `
-                      <article class="lab-audit-card ${log.rolledBack ? 'is-rolled-back' : ''}">
+                      <article class="lab-audit-card">
                         <div class="lab-row-between lab-wrap">
                           <div>
                             <div class="lab-row-inline lab-wrap">
@@ -551,8 +576,8 @@ function renderSopAndAuditView(state) {
                               <span class="lab-mono lab-text-sm">${escapeHtml(log.targetPath)}</span>
                               <span class="lab-text-xs lab-text-muted">${escapeHtml(formatIsoShort(log.timestamp))} · ${escapeHtml(log.actor)}</span>
                             </div>
-                            <div class="lab-text-strong" style="margin-top: 6px;">${escapeHtml(log.summary)}</div>
-                            ${log.afterSummary ? `<div class="lab-text-xs lab-text-muted" style="margin-top: 2px;">变更摘要：${escapeHtml(log.afterSummary)}</div>` : ''}
+                            <div class="lab-text-strong" style="margin-top: 8px;">${escapeHtml(log.summary)}</div>
+                            ${log.afterSummary ? `<div class="lab-text-xs lab-text-muted" style="margin-top: 4px;">变更摘要：${escapeHtml(log.afterSummary)}</div>` : ''}
                           </div>
 
                           <div class="lab-btn-row">
@@ -564,18 +589,14 @@ function renderSopAndAuditView(state) {
                             >
                               ${isExpanded ? '收起旧快照' : '查看旧快照'}
                             </button>
-                            ${
-                              log.rolledBack
-                                ? `<span class="lab-badge lab-badge--sage">已回滚 (${escapeHtml(formatIsoShort(log.rolledBackAt))})</span>`
-                                : `<button
-                                    type="button"
-                                    class="lab-btn lab-btn--danger-soft lab-btn--glove"
-                                    data-action="rollback-audit-log"
-                                    data-log-id="${escapeHtml(log.logId)}"
-                                  >
-                                    ${iconHtml('undo', 'w-4 h-4')} 一键回滚
-                                  </button>`
-                            }
+                            <button
+                              type="button"
+                              class="lab-btn lab-btn--danger-soft lab-btn--glove"
+                              data-action="rollback-audit-log"
+                              data-log-id="${escapeHtml(log.logId)}"
+                            >
+                              ${iconHtml('undo', 'w-4 h-4')} 撤销本次修改
+                            </button>
                           </div>
                         </div>
 
@@ -587,11 +608,10 @@ function renderSopAndAuditView(state) {
                       </article>
                     `;
                   })
-                  .join('')
-              : `<div class="lab-empty-inline">暂无 AI 审计记录</div>`
-          }
-        </div>
-      </section>
+                  .join('')}
+              </div>
+            </section>`
+      }
     </div>
   `;
 }
@@ -644,7 +664,7 @@ export function renderBiobankTab(state) {
           data-action="set-biobank-subtab"
           data-subtab="sop_audit"
         >
-          SOP 模板与 AI 回滚 (${state.audit_logs.length})
+          SOP 模板与变更记录 (${state.templates.length})
         </button>
       </div>
 
@@ -727,7 +747,7 @@ export function renderBiobankModal(state) {
               ).join('')}
             </div>
 
-            <div class="lab-grid-2" style="margin-top: 12px;">
+            <div class="lab-grid-2" style="margin-top: 16px;">
               <label class="lab-field">
                 <span class="lab-label-sm">自定义行数 (1–16，A–P)</span>
                 <input type="number" name="rows" class="lab-input lab-mono" min="1" max="16" value="${rows}" data-action="box-custom-dim-input" required />
@@ -832,7 +852,7 @@ export function renderBiobankModal(state) {
             </label>
           </div>
           <div class="lab-inset-box">
-            <div class="lab-label-sm" style="margin-bottom: 6px;">将生成以下 ${tpl.steps.length} 个步骤：</div>
+            <div class="lab-label-sm" style="margin-bottom: 8px;">将生成以下 ${tpl.steps.length} 个步骤：</div>
             ${tpl.steps
               .map(
                 (s) =>
@@ -932,7 +952,7 @@ export function renderBiobankModal(state) {
             <input type="text" name="description" class="lab-input" value="${escapeHtml(existing?.description || '')}" placeholder="可选：关键节点说明" />
           </label>
           <div class="lab-inset-box">
-            <div class="lab-label-sm" style="margin-bottom: 8px;">时间节点步骤（每行：<code>相对时间 | 步骤名称 | 分钟数</code>）*</div>
+            <div class="lab-label-sm" style="margin-bottom: 8px;">时间节点步骤（每行：<code>相对时间 | 步骤名称 | 分钟数</code>，如 Day 0 / +2h / +24h）*</div>
             <textarea name="stepsText" rows="5" class="lab-input lab-mono" required placeholder="Day 0 | 细胞铺板 | 30&#10;+24h | Lipo 转染 sgRNA | 45&#10;+72h | 提取基因组 DNA | 60">${escapeHtml(stepsText)}</textarea>
           </div>
         </form>

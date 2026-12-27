@@ -16,9 +16,9 @@ import { iconHtml } from '../components/Icons.js';
 import { renderModalShell } from '../components/Modal.js';
 
 const PROJECT_STATUS_LABELS = {
-  active: { text: '进行中', cls: 'lab-badge--sage' },
+  active: { text: '进行中', cls: 'lab-badge--neutral' },
   paused: { text: '暂停', cls: 'lab-badge--amber' },
-  completed: { text: '已结题', cls: 'lab-badge--info' },
+  completed: { text: '已结题', cls: 'lab-badge--neutral' },
   archived: { text: '已归档', cls: 'lab-badge--neutral' }
 };
 
@@ -147,16 +147,12 @@ export function renderNotebookTab(state) {
       ${
         !activeProj
           ? `
-            <section class="lab-card">
-              <div class="lab-row-between lab-wrap">
-                <div>
-                  <h2 class="lab-title-md">课题与电子实验记录本 (ELN)</h2>
-                  <p class="lab-help-text">按课题时间线记录实验目的、方法、结果与结论，一键关联动物批次、繁育、qPCR、WB、胶图与 CRISPR 报告，导出自包含 HTML/PDF 与 Markdown 组会汇报。</p>
-                </div>
-                <button type="button" class="lab-btn lab-btn--primary" data-action="open-new-project-modal">
-                  ${iconHtml('plus', 'w-4 h-4')} 创建首个课题
-                </button>
-              </div>
+            <section class="lab-card lab-empty-state">
+              <div class="lab-empty-icon">${iconHtml('book', 'w-5 h-5')}</div>
+              <h2 class="lab-title-md">课题与电子实验记录本 (ELN)</h2>
+              <button type="button" class="lab-btn lab-btn--primary" data-action="open-new-project-modal">
+                ${iconHtml('plus', 'w-4 h-4')} 创建首个课题
+              </button>
             </section>
           `
           : `
@@ -187,7 +183,7 @@ export function renderNotebookTab(state) {
 
             ${
               (activeProj.entries || []).length === 0
-                ? `<section class="lab-card"><div class="lab-empty-inline">该课题下尚无实验记录。点击「新建实验记录」开始归档并关联实验数据。</div></section>`
+                ? `<section class="lab-card"><div class="lab-empty-inline">该课题下尚无实验记录</div></section>`
                 : `
                   <div class="lab-stack-md">
                     ${(activeProj.entries || [])
@@ -204,8 +200,8 @@ export function renderNotebookTab(state) {
                                 </div>
                               </div>
                               <div class="lab-btn-row-tight lab-wrap">
-                                <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="eln-quick-export-html" data-project-id="${escapeHtml(activeProj.projectId)}" data-entry-id="${escapeHtml(entry.entryId)}">HTML/PDF</button>
-                                <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="eln-quick-export-md" data-project-id="${escapeHtml(activeProj.projectId)}" data-entry-id="${escapeHtml(entry.entryId)}">MD</button>
+                                <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="eln-quick-export-html" data-project-id="${escapeHtml(activeProj.projectId)}" data-entry-id="${escapeHtml(entry.entryId)}">导出报告</button>
+                                <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="eln-quick-export-md" data-project-id="${escapeHtml(activeProj.projectId)}" data-entry-id="${escapeHtml(entry.entryId)}">导出 Markdown</button>
                                 <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="open-edit-eln-entry-modal" data-project-id="${escapeHtml(activeProj.projectId)}" data-entry-id="${escapeHtml(entry.entryId)}">编辑</button>
                                 <button
                                   type="button"
@@ -215,7 +211,7 @@ export function renderNotebookTab(state) {
                                   data-parent-id="${escapeHtml(activeProj.projectId)}"
                                   data-entity-id="${escapeHtml(entry.entryId)}"
                                   data-label="记录「${escapeHtml(entry.title)}」"
-                                >删</button>
+                                >删除</button>
                               </div>
                             </div>
 

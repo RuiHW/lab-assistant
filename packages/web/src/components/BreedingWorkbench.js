@@ -9,13 +9,11 @@ import { renderModalShell } from './Modal.js';
 
 function milestoneBadge(label, dateStr, state) {
   const cls =
-    state === 'done'
-      ? 'lab-badge--sage'
-      : state === 'overdue'
-        ? 'lab-badge--danger'
-        : state === 'today'
-          ? 'lab-badge--amber'
-          : 'lab-badge--info';
+    state === 'overdue'
+      ? 'lab-badge--danger'
+      : state === 'today'
+        ? 'lab-badge--amber'
+        : 'lab-badge--neutral';
   const suffix = state === 'done' ? '（已完成）' : state === 'overdue' ? '（逾期）' : state === 'today' ? '（今天）' : '';
   return `<span class="lab-badge ${cls} lab-mono">${escapeHtml(label)} ${escapeHtml(dateStr)}${suffix}</span>`;
 }
@@ -64,8 +62,7 @@ export function renderBreedingWorkbench(state) {
         </div>
       </section>
 
-      <section class="lab-toolbar">
-        <div class="lab-text-sm lab-text-muted">登记公母配笼与产仔 DOB，自动计算 P14 剪尾 / P21 离乳提醒并同步到「今天」及小米桌面小组件。</div>
+      <section class="lab-toolbar" style="justify-content: flex-end;">
         <button type="button" class="lab-btn lab-btn--primary" data-action="open-new-breeding-modal">
           ${iconHtml('plus', 'w-4 h-4')} 新建繁育配笼
         </button>
@@ -75,7 +72,7 @@ export function renderBreedingWorkbench(state) {
         breedings.length === 0
           ? `
             <section class="lab-card">
-              <div class="lab-empty-inline">尚无繁育配笼记录。点击右上角「新建繁育配笼」开始追踪产仔与离乳分笼。</div>
+              <div class="lab-empty-inline">尚无繁育配笼记录</div>
             </section>
           `
           : `
@@ -90,7 +87,7 @@ export function renderBreedingWorkbench(state) {
                         <div>
                           <div class="lab-row-inline lab-wrap">
                             <span class="lab-title-md">${escapeHtml(b.name)}</span>
-                            <span class="lab-badge ${b.status === 'retired' ? 'lab-badge--neutral' : 'lab-badge--sage'}">${b.status === 'retired' ? '已退役' : '繁育中'}</span>
+                            <span class="lab-badge lab-badge--neutral">${b.status === 'retired' ? '已退役' : '繁育中'}</span>
                             ${b.strain ? `<span class="lab-badge lab-badge--neutral">${escapeHtml(b.strain)}</span>` : ''}
                           </div>
                           <div class="lab-text-xs lab-text-muted" style="margin-top: 4px;">
@@ -120,7 +117,7 @@ export function renderBreedingWorkbench(state) {
 
                       ${
                         (b.litters || []).length === 0
-                          ? `<div class="lab-inset-box lab-text-xs lab-text-muted">尚无产仔记录，产仔后点击「登记产仔」即可自动生成 P${b.tailSnipDays || 14}/P${b.weanDays || 21} 日程。</div>`
+                          ? `<div class="lab-inset-box lab-text-xs lab-text-muted">尚无产仔记录</div>`
                           : `
                             <div class="lab-stack-sm">
                               ${(b.litters || [])
@@ -140,8 +137,8 @@ export function renderBreedingWorkbench(state) {
                                           ${milestoneBadge(`P${m.weanDays}离乳`, m.weanDate, m.weanState)}
                                           ${
                                             !l.weaned
-                                              ? `<button type="button" class="lab-btn lab-btn--primary lab-btn--sm" data-action="open-wean-litter-modal" data-breeding-id="${escapeHtml(b.breedingId)}" data-litter-id="${escapeHtml(l.litterId)}">一键离乳分笼</button>`
-                                              : `<span class="lab-badge lab-badge--sage">已离乳建档</span>`
+                                              ? `<button type="button" class="lab-btn lab-btn--primary lab-btn--sm" data-action="open-wean-litter-modal" data-breeding-id="${escapeHtml(b.breedingId)}" data-litter-id="${escapeHtml(l.litterId)}">离乳分笼</button>`
+                                              : `<span class="lab-badge lab-badge--neutral">已离乳建档</span>`
                                           }
                                           <button
                                             type="button"
@@ -151,7 +148,7 @@ export function renderBreedingWorkbench(state) {
                                             data-parent-id="${escapeHtml(b.breedingId)}"
                                             data-entity-id="${escapeHtml(l.litterId)}"
                                             data-label="DOB ${escapeHtml(l.dob)} 产仔记录"
-                                          >删</button>
+                                          >删除</button>
                                         </div>
                                       </div>
 
