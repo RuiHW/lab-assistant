@@ -43,7 +43,7 @@ export async function prepareWebDist(targetOutDir = outDir, options = {}) {
     ? `  <script>window.__LAB_CONFIG__=${JSON.stringify(labConfig).replace(/</g, '\\u003c')};</script>\n`
     : '';
 
-  const distSw = `const CACHE_NAME = 'lab-assistant-dist-v10';
+  const distSw = `const CACHE_NAME = 'lab-assistant-dist-v11';
 const PRECACHE_ASSETS = [
   './index.html',
   './privacy.html',
