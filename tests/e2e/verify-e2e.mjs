@@ -1835,6 +1835,7 @@ async function verifyCapacitorReadOnly() {
   try {
     await page.addInitScript(`
       window.__labAndroidCalls = { pinClicked: false, openSettingsClicked: false, widgetUpdated: 0 };
+      window.__LAB_CONFIG__ = { googleClientId: 'test.apps.googleusercontent.com' };
       window.Capacitor = {
         isNativePlatform: () => true,
         getPlatform: () => 'android',
@@ -1894,30 +1895,55 @@ async function verifyCapacitorReadOnly() {
       };
       document.querySelector('[data-action="open-settings-modal"]').click();
       await new Promise((r) => setTimeout(r, 150));
-      const modalText = document.body.innerText;
+      const driveConnectVisible = Boolean(document.querySelector('[data-action="drive-connect"]'));
+      const credFormHiddenWhenBuiltIn = !document.querySelector('form[data-form="save-google-client-id"]');
+      const manualFormHiddenByDefault = !document.querySelector('[data-form="android-oauth-manual-callback"]');
       const pinBtn = document.querySelector('[data-action="android-pin-widget"]');
       const openSettingsBtn = document.querySelector('[data-action="android-open-settings"]');
-      const manualForm = document.querySelector('[data-form="android-oauth-manual-callback"]');
       if (pinBtn) pinBtn.click();
       await new Promise((r) => setTimeout(r, 80));
+      const modalSw = document.documentElement.scrollWidth;
+      const modalCw = document.documentElement.clientWidth;
+
+      // Verify on-demand Android manual callback fallback appears when a PKCE session is pending
+      localStorage.setItem(
+        'lab_google_pkce_pending',
+        JSON.stringify({
+          state: 'st',
+          codeVerifier: 'cv',
+          redirectUri: 'com.googleusercontent.apps.test:/oauth2redirect',
+          clientId: 'test.apps.googleusercontent.com',
+          createdAt: Date.now()
+        })
+      );
+      document.querySelector('[data-action="close-modal"]').click();
+      await new Promise((r) => setTimeout(r, 80));
+      document.querySelector('[data-action="open-settings-modal"]').click();
+      await new Promise((r) => setTimeout(r, 120));
+      const manualFormShownWhenPending = Boolean(document.querySelector('[data-form="android-oauth-manual-callback"]'));
+      localStorage.removeItem('lab_google_pkce_pending');
+
       return {
         ...crisprState,
-        hasVersionInfo: modalText.includes('v0.5.0 (code 500)'),
-        hasCompiledSchemes: modalText.includes('com.googleusercontent.apps.test'),
+        driveConnectVisible,
+        credFormHiddenWhenBuiltIn,
+        manualFormHiddenByDefault,
+        manualFormShownWhenPending,
         hasPinBtn: Boolean(pinBtn),
         hasOpenSettingsBtn: Boolean(openSettingsBtn),
-        hasManualForm: Boolean(manualForm),
         pinClicked: window.__labAndroidCalls.pinClicked,
-        modalSw: document.documentElement.scrollWidth,
-        modalCw: document.documentElement.clientWidth
+        modalSw,
+        modalCw
       };
     `);
     assert.ok(res.bannerVisible, 'Capacitor read-only banner missing');
     assert.ok(res.singleUploadHidden && res.singleRunHidden && res.batchPickHidden, 'Heavy upload controls leaked on Capacitor mobile');
     assert.ok(res.sw <= res.cw, `Capacitor mobile overflow: ${res.sw} > ${res.cw}`);
-    assert.ok(res.hasVersionInfo, 'SettingsModal missing APK version v0.5.0 (code 500)');
-    assert.ok(res.hasCompiledSchemes, 'SettingsModal missing compiled OAuth schemes');
-    assert.ok(res.hasPinBtn && res.hasOpenSettingsBtn && res.hasManualForm, 'SettingsModal missing Xiaomi widget or OAuth fallback controls');
+    assert.ok(res.driveConnectVisible, 'SettingsModal missing drive-connect button');
+    assert.ok(res.credFormHiddenWhenBuiltIn, 'SettingsModal should hide credential form when built-in Client ID is active');
+    assert.ok(res.manualFormHiddenByDefault, 'SettingsModal should hide manual callback form by default');
+    assert.ok(res.manualFormShownWhenPending, 'SettingsModal should show manual callback form when PKCE session is pending');
+    assert.ok(res.hasPinBtn && res.hasOpenSettingsBtn, 'SettingsModal missing Xiaomi widget controls');
     assert.ok(res.pinClicked, 'Clicking android-pin-widget did not invoke LabAndroid.requestPinTodayWidget');
     assert.ok(res.modalSw <= res.modalCw, `SettingsModal mobile overflow: ${res.modalSw} > ${res.modalCw}`);
     assert.deepEqual(page.errors, [], `Capacitor mode console errors: ${page.errors.join('; ')}`);

@@ -1,6 +1,6 @@
 import { DEFAULT_NOTIFICATION_PREFS } from '../platform/notifications.js';
 import { deriveAndroidRedirectUri, hasPendingPkceSession } from '../platform/oauth-pkce.js';
-import { getDefaultGoogleClientId, hasCustomGoogleClientId } from '../storage/google-drive.js';
+import { getDefaultGoogleClientId, hasCustomGoogleClientId, hasCustomGoogleCredentials } from '../storage/google-drive.js';
 import { escapeHtml, formatIsoShort } from '../utils/dom.js';
 import { THEME_CATALOG, normalizeThemeId } from '../utils/themes.js';
 import { VISION_PROVIDER_PRESETS, isVisionConfigured, loadVisionConfig } from '../utils/vision-ai.js';
@@ -13,12 +13,6 @@ export function renderSettingsModal(state) {
   const visionReady = isVisionConfigured(visionCfg);
   const builtInClientId = getDefaultGoogleClientId();
   const usingBuiltInClientId = Boolean(builtInClientId) && !hasCustomGoogleClientId();
-  const privacyHref =
-    typeof window !== 'undefined' &&
-    (window.location?.protocol === 'http:' || window.location?.protocol === 'https:') &&
-    !runtime?.isNative
-      ? './privacy.html'
-      : 'https://ruihw.github.io/lab-assistant/privacy.html';
   const ds = driveStatus || {
     configured: false,
     authorized: false,
@@ -31,30 +25,15 @@ export function renderSettingsModal(state) {
   const np = { ...DEFAULT_NOTIFICATION_PREFS, ...(state.notificationPrefs || {}) };
   const rt = runtime || { platform: 'web', label: 'Web / PWA 浏览器', isNative: false, isDesktop: false, isMobile: false };
 
-  const driveBadgeClass = ds.authorized
-    ? 'lab-badge--neutral'
-    : ds.configured
-      ? 'lab-badge--amber'
-      : 'lab-badge--neutral';
+  const driveBadgeClass = ds.lastError ? 'lab-badge--danger' : 'lab-badge--neutral';
 
-  const driveBadgeLabel = ds.authorized
-    ? ds.syncing
-      ? '正在同步…'
-      : '已连接 · 5s 自动防抖同步'
-    : usingBuiltInClientId
-      ? '内置凭据已就绪 · 点击即登'
+  const driveBadgeLabel = ds.syncing
+    ? '正在同步…'
+    : ds.authorized
+      ? '已连接'
       : ds.configured
-        ? '已配置 Client ID · 待授权'
-        : '未配置 Client ID · 纯本地离线';
-
-  const oauthModeLabel =
-    rt.platform === 'tauri'
-      ? '桌面浏览器安全登录'
-      : rt.platform === 'capacitor'
-        ? state.googleClientSecret
-          ? 'Android 本地安全登录'
-          : 'Android Chrome 安全登录'
-        : '网页安全登录';
+        ? '未连接'
+        : '未配置';
 
   const permBadgeClass =
     state.notificationPermission === 'granted'
@@ -233,14 +212,12 @@ export function renderSettingsModal(state) {
 
       <section class="lab-inset-box">
         <div class="lab-row-between lab-wrap">
-          <div>
-            <div class="lab-label-sm">Google Drive 多端分片同步 (/LabAssistant)</div>
-            <div class="lab-text-xs lab-text-muted">方式：${escapeHtml(oauthModeLabel)} · 最小权限 <code>drive.file</code> · 5 秒防抖</div>
-          </div>
+          <div class="lab-label-sm">Google Drive 同步</div>
           <span class="lab-badge ${driveBadgeClass}">${escapeHtml(driveBadgeLabel)}</span>
         </div>
 
         ${(() => {
+          const showResetBuiltIn = Boolean(builtInClientId) && hasCustomGoogleCredentials();
           const credFormHtml = `
             <form class="lab-stack-xs" style="margin-top: 8px;" data-form="save-google-client-id">
               <div class="lab-row-inline lab-wrap">
@@ -258,9 +235,14 @@ export function renderSettingsModal(state) {
                   class="lab-input"
                   style="flex: 1; min-width: 170px;"
                   value="${escapeHtml(state.googleClientSecret || '')}"
-                  placeholder="可选：桌面端 Client Secret (用回环可免 Scheme)"
+                  placeholder="可选：桌面端 Client Secret"
                 />
                 <button type="submit" class="lab-btn lab-btn--secondary">保存 OAuth 凭据</button>
+                ${
+                  showResetBuiltIn
+                    ? `<button type="button" class="lab-btn lab-btn--ghost" data-action="drive-reset-credentials">恢复内置凭据</button>`
+                    : ''
+                }
               </div>
             </form>
           `;
@@ -269,19 +251,13 @@ export function renderSettingsModal(state) {
               ${
                 !ds.authorized
                   ? `<button type="button" class="lab-btn lab-btn--primary" data-action="drive-connect" ${!ds.configured ? 'title="请先填写并保存 Client ID"' : ''}>连接并授权 Google Drive</button>`
-                  : `<button type="button" class="lab-btn lab-btn--primary" data-action="drive-sync-now" ${ds.syncing ? 'disabled' : ''}>立即全量双向同步${ds.pendingCount ? ` (${ds.pendingCount} 待推)` : ''}</button>
+                  : `<button type="button" class="lab-btn lab-btn--primary" data-action="drive-sync-now" ${ds.syncing ? 'disabled' : ''}>立即同步${ds.pendingCount ? ` (${ds.pendingCount} 待同步)` : ''}</button>
                      <button type="button" class="lab-btn lab-btn--secondary" data-action="drive-disconnect">断开授权</button>`
               }
             </div>
           `;
           if (usingBuiltInClientId) {
-            return `
-              ${connectBtnsHtml}
-              <details style="margin-top: 8px;">
-                <summary class="lab-text-xs lab-text-sage" style="cursor: pointer; font-weight: 600;">高级：自定义 / 覆盖内置 OAuth Client ID（当前已自动内置，免填写）</summary>
-                ${credFormHtml}
-              </details>
-            `;
+            return connectBtnsHtml;
           }
           return `${credFormHtml}${connectBtnsHtml}`;
         })()}
@@ -303,14 +279,10 @@ export function renderSettingsModal(state) {
                   expectedScheme &&
                   !compiledSchemes.includes(expectedScheme);
                 const pendingActive = hasPendingPkceSession();
+                if (!schemeMismatch && !pendingActive) {
+                  return '';
+                }
                 return `
-                  <div class="lab-text-xs lab-text-muted" style="margin-top: 8px;">
-                    ${
-                      build?.versionName
-                        ? `APK 版本：<code>v${escapeHtml(build.versionName)} (code ${escapeHtml(String(build.versionCode || ''))})</code> · `
-                        : ''
-                    }内置回调协议：<code>${escapeHtml(compiledSchemes.join(', '))}</code>
-                  </div>
                   ${
                     schemeMismatch
                       ? `<div class="lab-tip-callout" style="margin-top: 8px;">
@@ -321,24 +293,18 @@ export function renderSettingsModal(state) {
                         </div>`
                       : ''
                   }
-                  <details style="margin-top: 8px;" ${pendingActive ? 'open' : ''}>
-                    <summary class="lab-text-xs lab-text-sage" style="cursor: pointer; font-weight: 600;">
-                      ${pendingActive ? '若浏览器未自动跳回，点此粘贴回调链接完成授权' : 'Android 授权失败排查 / 手动完成回调'}
-                    </summary>
-                    <form class="lab-stack-xs" style="margin-top: 8px;" data-form="android-oauth-manual-callback">
-                      <div class="lab-row-inline lab-wrap">
-                        <input
-                          type="text"
-                          name="callbackUrl"
-                          class="lab-input lab-mono"
-                          style="flex: 1; min-width: 220px;"
-                          placeholder="粘贴 com.googleusercontent.apps....:/oauth2redirect?code=... 完整链接"
-                        />
-                        <button type="submit" class="lab-btn lab-btn--secondary lab-btn--sm">完成授权</button>
-                      </div>
-                      <div class="lab-text-xs lab-text-muted">推荐将手机默认浏览器设为 Chrome，并在 Google Cloud Android 客户端高级设置中勾选「Enable custom URI scheme」。</div>
-                    </form>
-                  </details>
+                  <form class="lab-stack-xs" style="margin-top: 8px;" data-form="android-oauth-manual-callback">
+                    <div class="lab-row-inline lab-wrap">
+                      <input
+                        type="text"
+                        name="callbackUrl"
+                        class="lab-input lab-mono"
+                        style="flex: 1; min-width: 220px;"
+                        placeholder="粘贴 com.googleusercontent.apps....:/oauth2redirect?code=... 完整链接"
+                      />
+                      <button type="submit" class="lab-btn lab-btn--secondary lab-btn--sm">完成授权</button>
+                    </div>
+                  </form>
                 `;
               })()
             : ''
@@ -355,18 +321,6 @@ export function renderSettingsModal(state) {
             : ''
         }
         ${conflictsHtml}
-
-        <details style="margin-top: 8px;">
-          <summary class="lab-text-xs lab-text-sage" style="cursor: pointer; font-weight: 600;">查看 Google Cloud 三端 Client ID 配置向导 & 胶图隐私边界</summary>
-          <ol class="lab-text-xs lab-text-muted" style="padding-left: 16px; margin: 8px 0 0; line-height: 1.6;">
-            <li>在 Google Cloud Console 启用 <strong>Google Drive API</strong>，作用域添加 <code>https://www.googleapis.com/auth/drive.file</code>。</li>
-            <li><strong>Web / PWA</strong>：创建「Web 应用」OAuth 客户端 ID；<strong>Windows / Mac 桌面直连</strong>：创建「桌面应用」OAuth 客户端（填 Client ID + Secret）或直连本地同步盘；<strong>Android APK</strong>：创建「Android」OAuth 客户端（包名 <code>com.labassistant.app</code>，并勾选 <em>Enable custom URI scheme</em>），或填写桌面端凭据走 <code>127.0.0.1</code> 回环。</li>
-            <li><strong>原图与测序安全边界</strong>：胶图原始照片默认仅存本地存储；CRISPR 原始 <code>.bam</code>/<code>.fastq</code>/<code>.seq</code> 文件绝不上传云盘。</li>
-          </ol>
-        </details>
-        <div class="lab-text-xs lab-text-muted" style="margin-top: 8px;">
-          数据与最小权限说明：<a href="${escapeHtml(privacyHref)}" target="_blank" rel="noopener noreferrer" style="color: var(--lab-sage); text-decoration: none;">隐私政策 / Privacy Policy</a>
-        </div>
       </section>
 
       ${

@@ -52,7 +52,19 @@ export class LabStore {
     const { runtime, adapter } = createPlatformStorageAdapter();
     this.runtime = runtime;
     this.adapter = adapter;
-    this.driveAdapter = new GoogleDriveAdapter({ runtime: this.runtime });
+    this.driveAdapter = new GoogleDriveAdapter({
+      runtime: this.runtime,
+      onAuthInvalidated: () => {
+        void this.driveAdapter.persistSession(this.adapter, { clearRefresh: true }).catch(() => {});
+        if (this.state.ready) {
+          this.state.driveStatus = this.syncManager.getStatus();
+          this.emit('shell');
+          if (this.state.modal) {
+            this.emit('modal');
+          }
+        }
+      }
+    });
     this.notifications = new NotificationManager({
       storageAdapter: this.adapter,
       runtime: this.runtime
@@ -69,7 +81,7 @@ export class LabStore {
       }
     });
 
-    // Automatically queue 5s debounced Drive sync whenever any collection entity is saved
+    // Automatically queue 5s debounced Drive sync whenever any collection entity is saved or deleted
     const rawPut = this.adapter.put.bind(this.adapter);
     this.adapter.put = async (collection, entity) => {
       const saved = await rawPut(collection, entity);
@@ -80,6 +92,24 @@ export class LabStore {
         }
       }
       return saved;
+    };
+    const rawDelete = this.adapter.delete.bind(this.adapter);
+    this.adapter.delete = async (collection, id) => {
+      const deleted = await rawDelete(collection, id);
+      if (COLLECTIONS.includes(collection) && id) {
+        this.syncManager.markDeleted(collection, id);
+      }
+      return deleted;
+    };
+    const rawClearAll = this.adapter.clearAll.bind(this.adapter);
+    this.adapter.clearAll = async () => {
+      this.syncManager.suspendTracking = true;
+      try {
+        return await rawClearAll();
+      } finally {
+        this.syncManager.suspendTracking = false;
+        this.syncManager.resetLocalSyncState();
+      }
     };
 
     this.listeners = new Set();
@@ -835,6 +865,10 @@ export class LabStore {
     return this.saveGoogleCredentials({ clientId });
   }
 
+  resetGoogleCredentialsToBuiltIn() {
+    return this.saveGoogleCredentials({ clientId: '', clientSecret: '' });
+  }
+
   saveGoogleCredentials({ clientId, clientSecret } = {}) {
     this.driveAdapter.setCredentials({ clientId, clientSecret });
     void this.driveAdapter.persistSession(this.adapter).catch(() => {});
@@ -1027,10 +1061,12 @@ export class LabStore {
       const res = await this.syncManager.syncAllNow();
       await this.reloadAll();
       this.setState({ driveStatus: this.syncManager.getStatus() });
+      const deletedCount = (res.deletedRemote || 0) + (res.deletedLocal || 0);
+      const deletedSuffix = deletedCount > 0 ? `，同步删除 ${deletedCount} 个分片` : '';
       if (res.conflicts?.length) {
-        this.toast(`同步完成，检测到 ${res.conflicts.length} 个并发冲突副本（已保留本地与云端版本）`, 'info');
+        this.toast(`同步完成，检测到 ${res.conflicts.length} 个并发冲突副本（已保留本地与云端版本）${deletedSuffix}`, 'info');
       } else {
-        this.toast(`云端同步完成：上传 ${res.pushed} 个分片，拉取 ${res.pulled || 0} 个分片`, 'success');
+        this.toast(`云端同步完成：上传 ${res.pushed} 个分片，拉取 ${res.pulled || 0} 个分片${deletedSuffix}`, 'success');
       }
     } catch (err) {
       this.setState({ driveStatus: this.syncManager.getStatus() });

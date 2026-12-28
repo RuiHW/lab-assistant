@@ -647,6 +647,9 @@ export async function handleGeneralClick(ctx, action, actionEl) {
       case 'drive-sync-now':
         await store.syncGoogleDriveNow();
         break;
+      case 'drive-reset-credentials':
+        store.resetGoogleCredentialsToBuiltIn();
+        break;
       case 'pick-desktop-data-dir':
         await store.pickDesktopDataDir();
         break;

@@ -3,6 +3,7 @@ import { detectRuntime, getCapacitorPlugins, getTauriInvoke } from '../platform/
 import {
   authorizeNativePkce,
   completePendingAndroidOAuthCallback,
+  isGoogleTokenRevokedError,
   refreshGoogleAccessToken
 } from '../platform/oauth-pkce.js';
 
@@ -14,6 +15,8 @@ const LS_CLIENT_ID_KEY = 'lab_google_client_id';
 const LS_CLIENT_SECRET_KEY = 'lab_google_client_secret';
 const LS_REFRESH_TOKEN_KEY = 'lab_google_refresh_token';
 const LS_DEVICE_ID_KEY = 'lab_device_id';
+const SYNC_META_KEY = 'drive_sync_meta_v1';
+const SYNC_PENDING_KEY = 'drive_sync_pending_v1';
 
 function safeStorageGet(key) {
   try {
@@ -32,6 +35,39 @@ function safeStorageSet(key, val) {
   } catch (_e) {
     // Ignore
   }
+}
+
+function canonicalizeForHash(value) {
+  if (value === null || typeof value !== 'object') return value;
+  if (typeof value.toJSON === 'function') {
+    return canonicalizeForHash(value.toJSON());
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => (item === undefined ? null : canonicalizeForHash(item)));
+  }
+  const out = {};
+  const keys = Object.keys(value).sort();
+  for (const k of keys) {
+    const v = value[k];
+    if (v !== undefined && typeof v !== 'function' && typeof v !== 'symbol') {
+      out[k] = canonicalizeForHash(v);
+    }
+  }
+  return out;
+}
+
+export function computeEntityHash(entity) {
+  const canonical = JSON.stringify(canonicalizeForHash(entity)) || '';
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193 ^ 0x811c9dc5;
+  for (let i = 0; i < canonical.length; i += 1) {
+    const ch = canonical.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch ^ ((i + 1) & 0xff);
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, '0')}-${(h2 >>> 0).toString(16).padStart(8, '0')}-${canonical.length}`;
 }
 
 export function getOrCreateDeviceId() {
@@ -72,6 +108,22 @@ export function getDefaultGoogleClientSecret() {
 
 export function hasCustomGoogleClientId() {
   return Boolean(safeStorageGet(LS_CLIENT_ID_KEY));
+}
+
+export function hasCustomGoogleCredentials() {
+  return Boolean(safeStorageGet(LS_CLIENT_ID_KEY) || safeStorageGet(LS_CLIENT_SECRET_KEY));
+}
+
+export function reconcileBuiltInGoogleCredentials() {
+  const builtInId = getDefaultGoogleClientId();
+  if (!builtInId) return false;
+  const savedId = (safeStorageGet(LS_CLIENT_ID_KEY) || '').trim();
+  if (savedId && savedId === builtInId) {
+    safeStorageSet(LS_CLIENT_ID_KEY, '');
+    safeStorageSet(LS_CLIENT_SECRET_KEY, '');
+    return true;
+  }
+  return false;
 }
 
 export function resolveGoogleClientId() {
@@ -125,21 +177,26 @@ function buildMultipartBody(metadata, content, mimeType = 'application/json') {
 
 export class GoogleDriveAdapter {
   constructor({
-    clientId = resolveGoogleClientId(),
-    clientSecret = resolveGoogleClientSecret(),
+    clientId = undefined,
+    clientSecret = undefined,
     fetchImpl = typeof fetch !== 'undefined' ? fetch.bind(globalThis) : null,
     deviceId = getOrCreateDeviceId(),
     runtime = detectRuntime(),
     invoke = getTauriInvoke(),
-    plugins = getCapacitorPlugins()
+    plugins = getCapacitorPlugins(),
+    onAuthInvalidated = null
   } = {}) {
-    this.clientId = clientId;
-    this.clientSecret = clientSecret;
+    if (clientId === undefined && clientSecret === undefined) {
+      reconcileBuiltInGoogleCredentials();
+    }
+    this.clientId = clientId !== undefined ? clientId : resolveGoogleClientId();
+    this.clientSecret = clientSecret !== undefined ? clientSecret : resolveGoogleClientSecret();
     this.fetch = fetchImpl;
     this.deviceId = deviceId;
     this.runtime = runtime;
     this.invoke = invoke;
     this.plugins = plugins;
+    this.onAuthInvalidated = typeof onAuthInvalidated === 'function' ? onAuthInvalidated : null;
     this.accessToken = null;
     this.refreshToken = safeStorageGet(LS_REFRESH_TOKEN_KEY) || null;
     this.tokenExpiresAt = 0;
@@ -249,14 +306,25 @@ export class GoogleDriveAdapter {
       return this.accessToken;
     }
     if (this.refreshToken && this.isConfigured() && this.fetch) {
-      const refreshed = await refreshGoogleAccessToken({
-        clientId: this.clientId,
-        clientSecret: this.clientSecret,
-        refreshToken: this.refreshToken,
-        fetchImpl: this.fetch
-      });
-      this.setAccessToken(refreshed.accessToken, refreshed.expiresIn, refreshed.refreshToken);
-      return this.accessToken;
+      try {
+        const refreshed = await refreshGoogleAccessToken({
+          clientId: this.clientId,
+          clientSecret: this.clientSecret,
+          refreshToken: this.refreshToken,
+          fetchImpl: this.fetch
+        });
+        this.setAccessToken(refreshed.accessToken, refreshed.expiresIn, refreshed.refreshToken);
+        return this.accessToken;
+      } catch (err) {
+        if (isGoogleTokenRevokedError(err)) {
+          this.disconnect();
+          this.onAuthInvalidated?.(err);
+          const reauthErr = new Error('Google 授权已过期或已撤销，请重新点击「连接并授权 Google Drive」');
+          reauthErr.code = 'invalid_grant';
+          throw reauthErr;
+        }
+        throw err;
+      }
     }
     throw new Error('尚未登录 Google Drive');
   }
@@ -321,7 +389,7 @@ export class GoogleDriveAdapter {
     });
   }
 
-  async _api(url, options = {}) {
+  async _api(url, options = {}, _retried = false) {
     await this.ensureValidAccessToken();
     if (!this.fetch) throw new Error('缺少 fetch 实现');
     const headers = {
@@ -329,9 +397,21 @@ export class GoogleDriveAdapter {
       ...(options.headers || {})
     };
     const res = await this.fetch(url, { ...options, headers });
+    if (res.status === 401 && !_retried) {
+      this.accessToken = null;
+      this.tokenExpiresAt = 0;
+      if (this.refreshToken && this.isConfigured()) {
+        return this._api(url, options, true);
+      }
+      this.disconnect();
+      this.onAuthInvalidated?.();
+      throw new Error('Google 登录会话已失效，请重新点击「连接并授权 Google Drive」');
+    }
     if (!res.ok) {
       const txt = await res.text().catch(() => '');
-      throw new Error(`Drive API ${res.status}: ${txt.slice(0, 200)}`);
+      const err = new Error(`Drive API ${res.status}: ${txt.slice(0, 200)}`);
+      err.status = res.status;
+      throw err;
     }
     const ct = res.headers?.get?.('content-type') || '';
     if (ct.includes('application/json')) return res.json();
@@ -390,62 +470,119 @@ export class GoogleDriveAdapter {
     await this.ensureFolderHierarchy();
     const folderId = this.folderCache.get(collection);
     const q = encodeURIComponent(`'${folderId}' in parents and trashed = false`);
-    const data = await this._api(
-      `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name,modifiedTime,size)&pageSize=200`
-    );
-    return data.files || [];
+    const out = [];
+    let pageToken = '';
+    do {
+      const tokenPart = pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '';
+      const data = await this._api(
+        `https://www.googleapis.com/drive/v3/files?q=${q}&fields=nextPageToken,files(id,name,modifiedTime,size)&pageSize=200${tokenPart}`
+      );
+      if (Array.isArray(data?.files)) {
+        out.push(...data.files);
+      }
+      pageToken = data?.nextPageToken || '';
+    } while (pageToken);
+    return out;
   }
 
   async downloadJson(fileId) {
     return this._api(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`);
   }
 
+  async trashEntity(collection, entityId, { fileId = null, remoteFiles = null } = {}) {
+    const filename = `${entityId}.json`;
+    let list = remoteFiles;
+    let targetId = fileId;
+    if (!targetId) {
+      list = list || (await this.listFolderFiles(collection));
+      targetId = list.find((f) => f.name === filename)?.id || null;
+    }
+    if (!targetId) {
+      return { status: 'already_absent' };
+    }
+    try {
+      await this._api(`https://www.googleapis.com/drive/v3/files/${targetId}?fields=id,trashed`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ trashed: true })
+      });
+    } catch (err) {
+      if (err?.status === 404 || /Drive API 404\b/.test(String(err?.message || ''))) {
+        if (Array.isArray(list)) {
+          const idx = list.findIndex((f) => f.id === targetId);
+          if (idx >= 0) list.splice(idx, 1);
+        }
+        return { status: 'already_absent' };
+      }
+      throw err;
+    }
+    if (Array.isArray(list)) {
+      const idx = list.findIndex((f) => f.id === targetId);
+      if (idx >= 0) list.splice(idx, 1);
+    }
+    return { status: 'trashed', fileId: targetId };
+  }
+
   /**
-   * Push one sharded entity JSON with strict modifiedTime conflict check.
+   * Push one sharded entity JSON with strict modifiedTime/contentHash conflict check.
    * Never silently overwrites concurrent remote edits: saves `*_conflict_{device}.json` instead.
    */
-  async pushEntity(collection, entity, syncState = {}) {
+  async pushEntity(collection, entity, syncState = {}, { remoteFiles = null } = {}) {
     await this.ensureFolderHierarchy();
     const folderId = this.folderCache.get(collection);
     const idField = ID_FIELDS[collection];
     const entityId = entity[idField];
     const filename = `${entityId}.json`;
 
-    const existingList = await this.listFolderFiles(collection);
+    const existingList = remoteFiles || (await this.listFolderFiles(collection));
     const remoteFile = existingList.find((f) => f.name === filename);
     const jsonText = JSON.stringify(entity, null, 2);
 
     const metaKey = `${collection}/${entityId}`;
     const lastKnownMod = syncState[metaKey]?.modifiedTime || null;
 
+    const saveConflictCopy = async () => {
+      const conflictName = `${entityId}_conflict_${this.deviceId}.json`;
+      const mp = buildMultipartBody(
+        { name: conflictName, parents: [folderId], mimeType: 'application/json' },
+        jsonText
+      );
+      const created = await this._api(
+        'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,modifiedTime',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': mp.contentType },
+          body: mp.body
+        }
+      );
+      const conflict = {
+        collection,
+        entityId,
+        filename,
+        conflictFilename: conflictName,
+        conflictFileId: created.id,
+        remoteModifiedTime: remoteFile.modifiedTime,
+        localModifiedTime: lastKnownMod,
+        detectedAt: new Date().toISOString()
+      };
+      this.conflicts.push(conflict);
+      return { status: 'conflict', conflict };
+    };
+
     if (remoteFile) {
       if (lastKnownMod && remoteFile.modifiedTime && remoteFile.modifiedTime !== lastKnownMod) {
-        // Concurrent conflict detected! Save conflict copy instead of overwriting remote.
-        const conflictName = `${entityId}_conflict_${this.deviceId}.json`;
-        const mp = buildMultipartBody(
-          { name: conflictName, parents: [folderId], mimeType: 'application/json' },
-          jsonText
-        );
-        const created = await this._api(
-          'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,modifiedTime',
-          {
-            method: 'POST',
-            headers: { 'Content-Type': mp.contentType },
-            body: mp.body
-          }
-        );
-        const conflict = {
-          collection,
-          entityId,
-          filename,
-          conflictFilename: conflictName,
-          conflictFileId: created.id,
-          remoteModifiedTime: remoteFile.modifiedTime,
-          localModifiedTime: lastKnownMod,
-          detectedAt: new Date().toISOString()
-        };
-        this.conflicts.push(conflict);
-        return { status: 'conflict', conflict };
+        return saveConflictCopy();
+      }
+      if (!lastKnownMod) {
+        const remoteEntity = await this.downloadJson(remoteFile.id);
+        if (computeEntityHash(remoteEntity) === computeEntityHash(entity)) {
+          return {
+            status: 'unchanged',
+            fileId: remoteFile.id,
+            modifiedTime: remoteFile.modifiedTime
+          };
+        }
+        return saveConflictCopy();
       }
 
       const mp = buildMultipartBody({ name: filename, mimeType: 'application/json' }, jsonText);
@@ -457,6 +594,7 @@ export class GoogleDriveAdapter {
           body: mp.body
         }
       );
+      remoteFile.modifiedTime = updated.modifiedTime;
       return { status: 'updated', fileId: updated.id, modifiedTime: updated.modifiedTime };
     }
 
@@ -472,6 +610,13 @@ export class GoogleDriveAdapter {
         body: mp.body
       }
     );
+    if (Array.isArray(remoteFiles)) {
+      remoteFiles.push({
+        id: created.id,
+        name: created.name || filename,
+        modifiedTime: created.modifiedTime
+      });
+    }
     return { status: 'created', fileId: created.id, modifiedTime: created.modifiedTime };
   }
 
@@ -512,6 +657,7 @@ export class GoogleDriveAdapter {
 
 /**
  * 5-second debounced sync orchestrator for IndexedDB <-> Google Drive.
+ * Tracks persistent dirty & delete queues so offline changes and deletions propagate cleanly.
  */
 export class DebouncedSyncManager {
   constructor({ storageAdapter, driveAdapter, debounceMs = 5000, onStateChange = null } = {}) {
@@ -520,32 +666,102 @@ export class DebouncedSyncManager {
     this.debounceMs = debounceMs;
     this.onStateChange = onStateChange;
     this.dirtyQueue = new Map(); // `${collection}/${entityId}` -> { collection, entityId }
+    this.deleteQueue = new Map(); // `${collection}/${entityId}` -> { collection, entityId, deletedAt }
     this.timer = null;
     this.syncing = false;
     this.pulling = false;
+    this.suspendTracking = false;
     this.lastSyncAt = null;
     this.lastError = null;
-    this.syncMeta = {}; // `${collection}/${entityId}` -> { fileId, modifiedTime }
+    this.syncMeta = {}; // `${collection}/${entityId}` -> { fileId, modifiedTime, contentHash }
+    this._metaLoaded = false;
+    this._pendingLoaded = false;
   }
 
   async loadSyncMeta() {
-    const rec = await this.storage.get('meta', 'drive_sync_meta_v1');
-    if (rec?.value) this.syncMeta = rec.value;
+    if (!this._metaLoaded) {
+      const rec = await this.storage.get('meta', SYNC_META_KEY);
+      if (rec?.value && typeof rec.value === 'object') {
+        this.syncMeta = { ...rec.value, ...this.syncMeta };
+      }
+      this._metaLoaded = true;
+    }
+    if (!this._pendingLoaded) {
+      const pending = await this.storage.get('meta', SYNC_PENDING_KEY);
+      if (pending?.dirty && typeof pending.dirty === 'object') {
+        for (const [k, v] of Object.entries(pending.dirty)) {
+          if (!this.dirtyQueue.has(k) && !this.deleteQueue.has(k) && v?.collection && v?.entityId) {
+            this.dirtyQueue.set(k, v);
+          }
+        }
+      }
+      if (pending?.deleted && typeof pending.deleted === 'object') {
+        for (const [k, v] of Object.entries(pending.deleted)) {
+          if (!this.dirtyQueue.has(k) && !this.deleteQueue.has(k) && v?.collection && v?.entityId) {
+            this.deleteQueue.set(k, v);
+          }
+        }
+      }
+      this._pendingLoaded = true;
+    }
     return this.syncMeta;
   }
 
   async saveSyncMeta() {
-    await this.storage.put('meta', { key: 'drive_sync_meta_v1', value: this.syncMeta });
+    await this.storage.put('meta', { key: SYNC_META_KEY, value: this.syncMeta });
   }
 
-  markDirty(collection, entityId) {
-    if (this.pulling || !this.drive?.isAuthorized()) return;
-    this.dirtyQueue.set(`${collection}/${entityId}`, { collection, entityId });
+  async saveSyncPending() {
+    await this.storage.put('meta', {
+      key: SYNC_PENDING_KEY,
+      dirty: Object.fromEntries(this.dirtyQueue.entries()),
+      deleted: Object.fromEntries(this.deleteQueue.entries())
+    });
+  }
+
+  resetLocalSyncState() {
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    this.dirtyQueue.clear();
+    this.deleteQueue.clear();
+    this.syncMeta = {};
+    this._metaLoaded = false;
+    this._pendingLoaded = false;
+    this.onStateChange?.(this.getStatus());
+  }
+
+  _scheduleFlush() {
+    if (!this.drive?.isAuthorized()) return;
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       this.timer = null;
-      void this.flush();
+      this.flush().catch(() => {});
     }, this.debounceMs);
+  }
+
+  markDirty(collection, entityId) {
+    if (this.pulling || this.suspendTracking) return;
+    const key = `${collection}/${entityId}`;
+    this.deleteQueue.delete(key);
+    this.dirtyQueue.set(key, { collection, entityId });
+    void this.saveSyncPending().catch(() => {});
+    this._scheduleFlush();
+    this.onStateChange?.(this.getStatus());
+  }
+
+  markDeleted(collection, entityId) {
+    if (this.pulling || this.suspendTracking) return;
+    const key = `${collection}/${entityId}`;
+    this.dirtyQueue.delete(key);
+    this.deleteQueue.set(key, {
+      collection,
+      entityId,
+      deletedAt: new Date().toISOString()
+    });
+    void this.saveSyncPending().catch(() => {});
+    this._scheduleFlush();
     this.onStateChange?.(this.getStatus());
   }
 
@@ -553,7 +769,7 @@ export class DebouncedSyncManager {
     return {
       configured: Boolean(this.drive?.isConfigured()),
       authorized: Boolean(this.drive?.isAuthorized()),
-      pendingCount: this.dirtyQueue.size,
+      pendingCount: this.dirtyQueue.size + this.deleteQueue.size,
       syncing: this.syncing,
       lastSyncAt: this.lastSyncAt,
       lastError: this.lastError,
@@ -562,7 +778,9 @@ export class DebouncedSyncManager {
   }
 
   async flush() {
-    if (!this.drive?.isAuthorized() || this.syncing) return { pushed: 0, conflicts: [] };
+    if (!this.drive?.isAuthorized() || this.syncing) {
+      return { pushed: 0, deletedRemote: 0, conflicts: [] };
+    }
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
@@ -572,24 +790,61 @@ export class DebouncedSyncManager {
     this.onStateChange?.(this.getStatus());
 
     let pushed = 0;
+    let deletedRemote = 0;
     const conflicts = [];
+    const remoteFilesCache = new Map();
+    const getRemoteFiles = async (col) => {
+      if (!remoteFilesCache.has(col)) {
+        remoteFilesCache.set(col, await this.drive.listFolderFiles(col));
+      }
+      return remoteFilesCache.get(col);
+    };
+
     try {
       await this.loadSyncMeta();
-      const batch = Array.from(this.dirtyQueue.values());
-      this.dirtyQueue.clear();
 
-      for (const { collection, entityId } of batch) {
+      // Step A: Propagate queued local deletions to Drive Trash
+      const deleteBatch = Array.from(this.deleteQueue.values());
+      for (const { collection, entityId } of deleteBatch) {
+        const key = `${collection}/${entityId}`;
+        const meta = this.syncMeta[key];
+        const remoteFiles =
+          remoteFilesCache.get(collection) || (meta?.fileId ? null : await getRemoteFiles(collection));
+        const res = await this.drive.trashEntity(collection, entityId, {
+          fileId: meta?.fileId || null,
+          remoteFiles
+        });
+        this.deleteQueue.delete(key);
+        delete this.syncMeta[key];
+        if (res.status === 'trashed') {
+          deletedRemote += 1;
+        }
+      }
+
+      // Step B: Push queued local creates/updates
+      const dirtyBatch = Array.from(this.dirtyQueue.values());
+      for (const { collection, entityId } of dirtyBatch) {
+        const key = `${collection}/${entityId}`;
         const entity = await this.storage.get(collection, entityId);
-        if (!entity) continue;
-        const res = await this.drive.pushEntity(collection, entity, this.syncMeta);
+        if (!entity) {
+          this.dirtyQueue.delete(key);
+          continue;
+        }
+        const remoteFiles = await getRemoteFiles(collection);
+        const res = await this.drive.pushEntity(collection, entity, this.syncMeta, { remoteFiles });
         if (res.status === 'conflict') {
           conflicts.push(res.conflict);
+          this.dirtyQueue.delete(key);
         } else {
-          this.syncMeta[`${collection}/${entityId}`] = {
+          this.syncMeta[key] = {
             fileId: res.fileId,
-            modifiedTime: res.modifiedTime
+            modifiedTime: res.modifiedTime,
+            contentHash: computeEntityHash(entity)
           };
-          pushed += 1;
+          this.dirtyQueue.delete(key);
+          if (res.status !== 'unchanged') {
+            pushed += 1;
+          }
         }
         // Respect Section 10.6 media boundary for dna_gel assays
         if (collection === 'assays' && entity.type === 'dna_gel' && entity.gelNote?.mediaId) {
@@ -602,13 +857,14 @@ export class DebouncedSyncManager {
         }
       }
 
-      await this.saveSyncMeta();
       this.lastSyncAt = new Date().toISOString();
-      return { pushed, conflicts };
+      return { pushed, deletedRemote, conflicts };
     } catch (err) {
       this.lastError = err.message;
       throw err;
     } finally {
+      await this.saveSyncMeta().catch(() => {});
+      await this.saveSyncPending().catch(() => {});
       this.syncing = false;
       this.onStateChange?.(this.getStatus());
     }
@@ -618,49 +874,103 @@ export class DebouncedSyncManager {
     if (!this.drive?.isAuthorized()) {
       throw new Error('请先授权连接 Google Drive');
     }
-    // Enqueue all current local entities and flush + pull remote updates
+    await this.loadSyncMeta();
     for (const c of COLLECTIONS) {
       const items = await this.storage.list(c);
+      const liveIds = new Set();
       for (const item of items) {
         const id = item[ID_FIELDS[c]];
-        if (id) this.dirtyQueue.set(`${c}/${id}`, { collection: c, entityId: id });
+        if (!id) continue;
+        liveIds.add(id);
+        const key = `${c}/${id}`;
+        if (this.deleteQueue.has(key)) {
+          this.deleteQueue.delete(key);
+        }
+        const meta = this.syncMeta[key];
+        if (!meta) {
+          this.dirtyQueue.set(key, { collection: c, entityId: id });
+        } else if (meta.contentHash && computeEntityHash(item) !== meta.contentHash) {
+          this.dirtyQueue.set(key, { collection: c, entityId: id });
+        }
+      }
+      // Detect prior/external local deletions (e.g., deleted before v1.3.1 or via MCP Server)
+      const prefix = `${c}/`;
+      for (const key of Object.keys(this.syncMeta)) {
+        if (!key.startsWith(prefix)) continue;
+        const eid = key.slice(prefix.length);
+        if (!liveIds.has(eid) && !this.dirtyQueue.has(key) && !this.deleteQueue.has(key)) {
+          this.deleteQueue.set(key, {
+            collection: c,
+            entityId: eid,
+            deletedAt: new Date().toISOString()
+          });
+        }
       }
     }
     const pushRes = await this.flush();
     const pullRes = await this.pullRemoteChanges();
-    return { ...pushRes, pulled: pullRes.pulled };
+    return { ...pushRes, pulled: pullRes.pulled, deletedLocal: pullRes.deletedLocal };
   }
 
   async pullRemoteChanges() {
-    if (!this.drive?.isAuthorized()) return { pulled: 0 };
+    if (!this.drive?.isAuthorized()) return { pulled: 0, deletedLocal: 0 };
     this.pulling = true;
     let pulled = 0;
+    let deletedLocal = 0;
     try {
       await this.loadSyncMeta();
 
       for (const c of COLLECTIONS) {
         const files = await this.drive.listFolderFiles(c);
+        const remoteLiveIds = new Set();
         for (const f of files) {
           if (!f.name.endsWith('.json') || f.name.includes('_conflict_')) continue;
           const entityId = f.name.replace(/\.json$/, '');
+          remoteLiveIds.add(entityId);
           const key = `${c}/${entityId}`;
+          if (this.dirtyQueue.has(key) || this.deleteQueue.has(key)) continue;
           const localMod = this.syncMeta[key]?.modifiedTime;
           if (!localMod || (f.modifiedTime && f.modifiedTime > localMod)) {
             const remoteEntity = await this.drive.downloadJson(f.id);
             if (remoteEntity && remoteEntity[ID_FIELDS[c]]) {
               await this.storage.put(c, remoteEntity);
-              this.syncMeta[key] = { fileId: f.id, modifiedTime: f.modifiedTime };
+              this.syncMeta[key] = {
+                fileId: f.id,
+                modifiedTime: f.modifiedTime,
+                contentHash: computeEntityHash(remoteEntity)
+              };
               pulled += 1;
+            }
+          } else if (this.syncMeta[key] && !this.syncMeta[key].contentHash) {
+            const localEntity = await this.storage.get(c, entityId);
+            if (localEntity) {
+              this.syncMeta[key].contentHash = computeEntityHash(localEntity);
             }
           }
         }
+
+        // Propagate remote deletions to local storage
+        const prefix = `${c}/`;
+        for (const key of Object.keys(this.syncMeta)) {
+          if (!key.startsWith(prefix)) continue;
+          const entityId = key.slice(prefix.length);
+          if (!remoteLiveIds.has(entityId) && !this.dirtyQueue.has(key) && !this.deleteQueue.has(key)) {
+            await this.storage.delete(c, entityId);
+            delete this.syncMeta[key];
+            deletedLocal += 1;
+          }
+        }
       }
+      this.lastSyncAt = new Date().toISOString();
+      return { pulled, deletedLocal };
+    } catch (err) {
+      this.lastError = err.message;
+      throw err;
     } finally {
       this.pulling = false;
+      await this.saveSyncMeta().catch(() => {});
+      await this.saveSyncPending().catch(() => {});
+      this.onStateChange?.(this.getStatus());
     }
-    await this.saveSyncMeta();
-    this.lastSyncAt = new Date().toISOString();
-    this.onStateChange?.(this.getStatus());
-    return { pulled };
   }
 }

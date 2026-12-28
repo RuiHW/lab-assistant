@@ -230,13 +230,22 @@ export async function refreshGoogleAccessToken({
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.access_token) {
-    throw new Error(data.error_description || data.error || `刷新令牌失败 (${res.status})`);
+    const err = new Error(data.error_description || data.error || `刷新令牌失败 (${res.status})`);
+    err.code = data.error || '';
+    err.status = res.status;
+    throw err;
   }
   return {
     accessToken: data.access_token,
     expiresIn: Number(data.expires_in || 3600),
     refreshToken: data.refresh_token || refreshToken
   };
+}
+
+export function isGoogleTokenRevokedError(err) {
+  if (!err) return false;
+  if (err.code === 'invalid_grant') return true;
+  return /invalid_grant|expired or revoked|revoked/i.test(String(err.message || ''));
 }
 
 export async function authorizeNativePkce({
