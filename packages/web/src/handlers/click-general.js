@@ -650,6 +650,9 @@ export async function handleGeneralClick(ctx, action, actionEl) {
       case 'drive-reset-credentials':
         store.resetGoogleCredentialsToBuiltIn();
         break;
+      case 'drive-archive-conflicts':
+        await store.archiveDriveConflicts();
+        break;
       case 'pick-desktop-data-dir':
         await store.pickDesktopDataDir();
         break;

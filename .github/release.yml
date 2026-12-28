@@ -1,0 +1,20 @@
+changelog:
+  exclude:
+    labels:
+      - ignore-for-release
+  categories:
+    - title: 核心更新要点 / Highlights
+      labels:
+        - enhancement
+        - feature
+    - title: 修复清单 / Fixes
+      labels:
+        - bug
+        - fix
+    - title: 工程规范与维护 / Maintenance
+      labels:
+        - chore
+        - docs
+    - title: 其他变更 / Other Changes
+      labels:
+        - "*"

@@ -201,6 +201,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: release-artifacts
@@ -210,7 +211,30 @@ jobs:
           mkdir -p release-flat
           find release-artifacts -type f -exec cp -v {} release-flat/ \;
           ls -lh release-flat/
+      - name: Prepare structured bilingual release notes
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          VER="${TAG_NAME#v}"
+          NOTES_FILE="docs/release-notes/${TAG_NAME}.md"
+          if [ -f "$NOTES_FILE" ]; then
+            cp "$NOTES_FILE" release-body.md
+            echo "Using custom release notes: $NOTES_FILE"
+          else
+            cat <<EOF > release-body.md
+          ## 多平台安装与升级说明 / Multi-Platform Installation & Upgrade
+          | 平台 / Platform | 安装包 / Artifact | 安装与升级说明 / Notes |
+          | :--- | :--- | :--- |
+          | **Windows (x64)** | \`LabAssistant_${VER}_x64-setup.exe\` / \`.msi\` | 双击安装或覆盖升级（本地数据保留）。 |
+          | **macOS (Universal)** | \`LabAssistant_${VER}_universal.dmg\` | 同时支持 Apple Silicon 与 Intel。首次打开若提示未公证，执行 \`sudo xattr -cr /Applications/湿实验助手.app\`。 |
+          | **Android** | \`LabAssistant-${VER}-android.apk\` | 正式永久签名，可直接覆盖升级，无需卸载或重新授权。 |
+          | **Web / 离线版** | \`lab-assistant-preview.html\` / GitHub Pages | 在线版自动更新：[Lab Assistant PWA](https://ruihw.github.io/lab-assistant/)；离线单文件双击即可使用。 |
+
+          EOF
+            echo "Generated fallback bilingual release body for $TAG_NAME"
+          fi
       - uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
+          body_path: release-body.md
           files: release-flat/*

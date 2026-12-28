@@ -231,6 +231,31 @@ function renderLoadingSkeletonShell() {
   `;
 }
 
+function getDrivePillState(ds = {}) {
+  const conflictCount = Array.isArray(ds.conflicts) ? ds.conflicts.length : 0;
+  const dotClass = ds.authorized
+    ? ds.syncing
+      ? 'is-amber'
+      : conflictCount > 0
+        ? 'is-amber'
+        : 'is-sage'
+    : ds.configured
+      ? 'is-amber'
+      : '';
+  const text = ds.authorized
+    ? ds.syncing
+      ? '同步中…'
+      : conflictCount > 0
+        ? `冲突 (${conflictCount})`
+        : ds.pendingCount > 0
+          ? `待推 (${ds.pendingCount})`
+          : '已同步'
+    : ds.configured
+      ? '待授权'
+      : '未连接';
+  return { dotClass, text };
+}
+
 function renderAppShellInner(state) {
   const themeMeta = getThemeMeta(state.theme);
   const theme = themeMeta.id;
@@ -239,23 +264,7 @@ function renderAppShellInner(state) {
   }
 
   const dueCount = countDueCages(state);
-  const ds = state.driveStatus || {};
-  const driveDotClass = ds.authorized
-    ? ds.syncing
-      ? 'is-amber'
-      : 'is-sage'
-    : ds.configured
-      ? 'is-amber'
-      : '';
-  const driveBadgeText = ds.authorized
-    ? ds.syncing
-      ? '同步中…'
-      : ds.pendingCount > 0
-        ? `待推 (${ds.pendingCount})`
-        : '已同步'
-    : ds.configured
-      ? '待授权'
-      : '未连接';
+  const { dotClass: driveDotClass, text: driveBadgeText } = getDrivePillState(state.driveStatus);
 
   const currentTabMeta = TABS.find((t) => t.id === state.activeTab) || TABS[0];
   const tabHtml =
@@ -361,8 +370,8 @@ function renderAppShellInner(state) {
                   data-action="open-settings-modal"
                   title="配置 Google Drive Client ID 与多端同步"
                 >
-                  <span class="lab-sync-dot ${driveDotClass}"></span>
-                  <span>Drive ${escapeHtml(driveBadgeText)}</span>
+                  <span class="lab-sync-dot ${driveDotClass}" data-drive-pill-dot="true"></span>
+                  <span data-drive-pill-text="true">Drive ${escapeHtml(driveBadgeText)}</span>
                 </button>
                 <span class="lab-badge ${state.backendInfo.persistent ? 'lab-badge--neutral' : 'lab-badge--amber'}">
                   ${escapeHtml(storageShortLabel)}
@@ -611,10 +620,29 @@ export function mountLabApp(rootEl) {
     });
   };
 
+  const renderDrivePill = () => {
+    const { dotClass, text } = getDrivePillState(store.state.driveStatus);
+    const dotEl = rootEl.querySelector('[data-drive-pill-dot="true"]');
+    const textEl = rootEl.querySelector('[data-drive-pill-text="true"]');
+    if (dotEl) {
+      dotEl.className = dotClass ? `lab-sync-dot ${dotClass}` : 'lab-sync-dot';
+    }
+    if (textEl) {
+      textEl.textContent = `Drive ${text}`;
+    }
+    if (
+      store.state.modal?.type === 'settings' &&
+      !(modalRoot && typeof document !== 'undefined' && modalRoot.contains(document.activeElement))
+    ) {
+      renderModal();
+    }
+  };
+
   store.subscribe((_state, channel = 'all') => {
     if (channel === 'toast') renderToasts();
     else if (channel === 'modal') renderModal();
     else if (channel === 'cmd') renderCommand();
+    else if (channel === 'drive') renderDrivePill();
     else if (channel === 'shell') renderShell();
     else renderAll();
   });
