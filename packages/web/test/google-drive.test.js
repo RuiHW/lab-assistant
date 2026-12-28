@@ -91,9 +91,21 @@ function createMockDriveFetch({ pageLimit = 0, onTokenRequest = null, onDriveReq
       const existing = files.get(id);
       if (!existing) return jsonRes({ error: { message: 'Not Found' } }, 404);
       const patchMeta = JSON.parse(opts.body || '{}');
-      const updated = { ...existing, ...patchMeta };
+      let nextParents = Array.isArray(existing.parents) ? [...existing.parents] : [];
+      const removeP = u.searchParams.get('removeParents');
+      const addP = u.searchParams.get('addParents');
+      if (removeP) {
+        const rm = new Set(removeP.split(',').map((s) => s.trim()).filter(Boolean));
+        nextParents = nextParents.filter((p) => !rm.has(p));
+      }
+      if (addP) {
+        for (const p of addP.split(',').map((s) => s.trim()).filter(Boolean)) {
+          if (!nextParents.includes(p)) nextParents.push(p);
+        }
+      }
+      const updated = { ...existing, ...patchMeta, parents: nextParents };
       files.set(id, updated);
-      return jsonRes({ id: updated.id, trashed: Boolean(updated.trashed) });
+      return jsonRes({ id: updated.id, trashed: Boolean(updated.trashed), parents: updated.parents });
     }
 
     if (method === 'POST' && u.pathname === '/drive/v3/files') {
@@ -555,4 +567,77 @@ test('reconcileBuiltInGoogleCredentials clears stale local override matching bui
     assert.equal(adapter.clientId, 'desktop-id.apps.googleusercontent.com');
     assert.equal(adapter.clientSecret, 'new-built-in-secret');
   });
+});
+
+test('pullRemoteChanges discovers cloud conflict files and archiveAllConflicts moves them to _conflict_archive', async () => {
+  const { fetchImpl, files } = createMockDriveFetch();
+  const storage = new IndexedDbStorageAdapter();
+  await storage.init();
+
+  const drive = new GoogleDriveAdapter({
+    clientId: 'cid.apps.googleusercontent.com',
+    fetchImpl,
+    deviceId: 'dev-arch'
+  });
+  drive.setAccessToken('tok', 3600);
+  const mgr = new DebouncedSyncManager({ storageAdapter: storage, driveAdapter: drive });
+
+  await drive.ensureFolderHierarchy();
+  const cohortsFolderId = drive.folderCache.get('cohorts');
+  files.set('drv-conflict-1', {
+    id: 'drv-conflict-1',
+    name: 'cohort-abc_conflict_dev-other.json',
+    parents: [cohortsFolderId],
+    mimeType: 'application/json',
+    modifiedTime: '2026-12-25T16:08:20Z',
+    trashed: false,
+    content: '{"cohortId":"cohort-abc"}'
+  });
+
+  const pullRes = await mgr.pullRemoteChanges();
+  assert.equal(pullRes.remoteConflictCount, 1);
+  assert.equal(mgr.getStatus().conflicts.length, 1);
+  assert.equal(mgr.getStatus().conflicts[0].conflictFilename, 'cohort-abc_conflict_dev-other.json');
+
+  const archRes = await mgr.archiveAllConflicts();
+  assert.equal(archRes.archived, 1);
+  assert.equal(mgr.getStatus().conflicts.length, 0);
+
+  const archiveFolder = Array.from(files.values()).find((f) => f.name === '_conflict_archive');
+  assert.ok(archiveFolder, 'Expected _conflict_archive folder to be created');
+  const movedFile = files.get('drv-conflict-1');
+  assert.equal(movedFile.trashed, false);
+  assert.deepEqual(movedFile.parents, [archiveFolder.id]);
+
+  // Subsequent pull sees 0 conflicts in active business folders
+  const pullRes2 = await mgr.pullRemoteChanges();
+  assert.equal(pullRes2.remoteConflictCount, 0);
+  assert.equal(mgr.getStatus().conflicts.length, 0);
+});
+
+test('markDirty suppresses onStateChange while unauthorized and emits when authorized', async () => {
+  const storage = new IndexedDbStorageAdapter();
+  await storage.init();
+  const drive = new GoogleDriveAdapter({ clientId: 'cid.apps.googleusercontent.com' });
+  let changes = 0;
+  const mgr = new DebouncedSyncManager({
+    storageAdapter: storage,
+    driveAdapter: drive,
+    debounceMs: 60000,
+    onStateChange: () => {
+      changes += 1;
+    }
+  });
+
+  mgr.markDirty('recipes', 'rec-offline-1');
+  assert.equal(changes, 0);
+  assert.equal(mgr.getStatus().pendingCount, 1);
+
+  drive.setAccessToken('tok', 3600);
+  mgr.markDirty('recipes', 'rec-online-1');
+  assert.equal(changes, 1);
+  if (mgr.timer) {
+    clearTimeout(mgr.timer);
+    mgr.timer = null;
+  }
 });

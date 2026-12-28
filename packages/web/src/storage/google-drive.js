@@ -203,6 +203,50 @@ export class GoogleDriveAdapter {
     this.folderCache = new Map(); // folderName -> driveFileId
     this.rootFolderId = null;
     this.conflicts = [];
+    this.remoteConflicts = [];
+  }
+
+  getAllConflicts() {
+    const merged = new Map();
+    for (const c of [...(this.conflicts || []), ...(this.remoteConflicts || [])]) {
+      const key = c?.conflictFileId || c?.conflictFilename;
+      if (key && !merged.has(key)) {
+        merged.set(key, c);
+      }
+    }
+    return Array.from(merged.values());
+  }
+
+  async archiveConflictFile(conflictFileId, { collection } = {}) {
+    if (!conflictFileId) return { status: 'already_absent' };
+    await this.ensureFolderHierarchy();
+    let archiveId = this.folderCache.get('_conflict_archive');
+    if (!archiveId) {
+      archiveId =
+        (await this._findFolder('_conflict_archive', this.rootFolderId)) ||
+        (await this._createFolder('_conflict_archive', this.rootFolderId));
+      this.folderCache.set('_conflict_archive', archiveId);
+    }
+    const oldParentId = collection ? this.folderCache.get(collection) : null;
+    const qs = new URLSearchParams({ addParents: archiveId, fields: 'id,parents' });
+    if (oldParentId) qs.set('removeParents', oldParentId);
+    let status = 'archived';
+    try {
+      await this._api(`https://www.googleapis.com/drive/v3/files/${conflictFileId}?${qs.toString()}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({})
+      });
+    } catch (err) {
+      if (err?.status === 404 || /Drive API 404\b/.test(String(err?.message || ''))) {
+        status = 'already_absent';
+      } else {
+        throw err;
+      }
+    }
+    this.conflicts = (this.conflicts || []).filter((c) => c.conflictFileId !== conflictFileId);
+    this.remoteConflicts = (this.remoteConflicts || []).filter((c) => c.conflictFileId !== conflictFileId);
+    return { status, fileId: conflictFileId, archiveFolderId: archiveId };
   }
 
   getOAuthMode() {
@@ -250,6 +294,7 @@ export class GoogleDriveAdapter {
     safeStorageSet(LS_REFRESH_TOKEN_KEY, '');
     this.folderCache.clear();
     this.rootFolderId = null;
+    this.remoteConflicts = [];
   }
 
   async persistSession(storageAdapter, { clearRefresh = false } = {}) {
@@ -748,7 +793,9 @@ export class DebouncedSyncManager {
     this.dirtyQueue.set(key, { collection, entityId });
     void this.saveSyncPending().catch(() => {});
     this._scheduleFlush();
-    this.onStateChange?.(this.getStatus());
+    if (this.drive?.isAuthorized()) {
+      this.onStateChange?.(this.getStatus());
+    }
   }
 
   markDeleted(collection, entityId) {
@@ -762,7 +809,9 @@ export class DebouncedSyncManager {
     });
     void this.saveSyncPending().catch(() => {});
     this._scheduleFlush();
-    this.onStateChange?.(this.getStatus());
+    if (this.drive?.isAuthorized()) {
+      this.onStateChange?.(this.getStatus());
+    }
   }
 
   getStatus() {
@@ -773,8 +822,29 @@ export class DebouncedSyncManager {
       syncing: this.syncing,
       lastSyncAt: this.lastSyncAt,
       lastError: this.lastError,
-      conflicts: this.drive?.conflicts || []
+      conflicts:
+        typeof this.drive?.getAllConflicts === 'function'
+          ? this.drive.getAllConflicts()
+          : this.drive?.conflicts || []
     };
+  }
+
+  async archiveAllConflicts() {
+    if (!this.drive?.isAuthorized()) {
+      throw new Error('请先授权连接 Google Drive');
+    }
+    const list =
+      typeof this.drive?.getAllConflicts === 'function'
+        ? this.drive.getAllConflicts()
+        : [...(this.drive?.conflicts || [])];
+    let archived = 0;
+    for (const c of list) {
+      if (!c?.conflictFileId) continue;
+      const res = await this.drive.archiveConflictFile(c.conflictFileId, { collection: c.collection });
+      if (res.status === 'archived') archived += 1;
+    }
+    this.onStateChange?.(this.getStatus());
+    return { archived };
   }
 
   async flush() {
@@ -909,14 +979,20 @@ export class DebouncedSyncManager {
     }
     const pushRes = await this.flush();
     const pullRes = await this.pullRemoteChanges();
-    return { ...pushRes, pulled: pullRes.pulled, deletedLocal: pullRes.deletedLocal };
+    return {
+      ...pushRes,
+      pulled: pullRes.pulled,
+      deletedLocal: pullRes.deletedLocal,
+      remoteConflictCount: pullRes.remoteConflictCount
+    };
   }
 
   async pullRemoteChanges() {
-    if (!this.drive?.isAuthorized()) return { pulled: 0, deletedLocal: 0 };
+    if (!this.drive?.isAuthorized()) return { pulled: 0, deletedLocal: 0, remoteConflictCount: 0 };
     this.pulling = true;
     let pulled = 0;
     let deletedLocal = 0;
+    const discoveredConflicts = [];
     try {
       await this.loadSyncMeta();
 
@@ -924,7 +1000,20 @@ export class DebouncedSyncManager {
         const files = await this.drive.listFolderFiles(c);
         const remoteLiveIds = new Set();
         for (const f of files) {
-          if (!f.name.endsWith('.json') || f.name.includes('_conflict_')) continue;
+          if (!f.name.endsWith('.json')) continue;
+          if (f.name.includes('_conflict_')) {
+            const baseId = f.name.split('_conflict_')[0];
+            discoveredConflicts.push({
+              collection: c,
+              entityId: baseId,
+              filename: `${baseId}.json`,
+              conflictFilename: f.name,
+              conflictFileId: f.id,
+              remoteModifiedTime: f.modifiedTime,
+              source: 'remote'
+            });
+            continue;
+          }
           const entityId = f.name.replace(/\.json$/, '');
           remoteLiveIds.add(entityId);
           const key = `${c}/${entityId}`;
@@ -961,8 +1050,11 @@ export class DebouncedSyncManager {
           }
         }
       }
+      if (this.drive) {
+        this.drive.remoteConflicts = discoveredConflicts;
+      }
       this.lastSyncAt = new Date().toISOString();
-      return { pulled, deletedLocal };
+      return { pulled, deletedLocal, remoteConflictCount: discoveredConflicts.length };
     } catch (err) {
       this.lastError = err.message;
       throw err;

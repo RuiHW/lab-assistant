@@ -58,7 +58,7 @@ export class LabStore {
         void this.driveAdapter.persistSession(this.adapter, { clearRefresh: true }).catch(() => {});
         if (this.state.ready) {
           this.state.driveStatus = this.syncManager.getStatus();
-          this.emit('shell');
+          this.emit('drive');
           if (this.state.modal) {
             this.emit('modal');
           }
@@ -76,7 +76,7 @@ export class LabStore {
       onStateChange: (driveStatus) => {
         if (this.state.ready) {
           this.state.driveStatus = driveStatus;
-          this.emit('shell');
+          this.emit('drive');
         }
       }
     });
@@ -1060,17 +1060,35 @@ export class LabStore {
     try {
       const res = await this.syncManager.syncAllNow();
       await this.reloadAll();
-      this.setState({ driveStatus: this.syncManager.getStatus() });
+      const status = this.syncManager.getStatus();
+      this.setState({ driveStatus: status });
       const deletedCount = (res.deletedRemote || 0) + (res.deletedLocal || 0);
       const deletedSuffix = deletedCount > 0 ? `，同步删除 ${deletedCount} 个分片` : '';
-      if (res.conflicts?.length) {
-        this.toast(`同步完成，检测到 ${res.conflicts.length} 个并发冲突副本（已保留本地与云端版本）${deletedSuffix}`, 'info');
+      const allConflicts = status.conflicts || [];
+      if (allConflicts.length > 0) {
+        this.toast(
+          `同步完成，检测到云端存在 ${allConflicts.length} 个冲突副本，请在设置页查看或归档${deletedSuffix}`,
+          'info'
+        );
       } else {
         this.toast(`云端同步完成：上传 ${res.pushed} 个分片，拉取 ${res.pulled || 0} 个分片${deletedSuffix}`, 'success');
       }
     } catch (err) {
       this.setState({ driveStatus: this.syncManager.getStatus() });
       this.toast(`同步失败：${(err?.message || String(err))}`, 'error');
+    }
+  }
+
+  async archiveDriveConflicts() {
+    try {
+      const res = await this.syncManager.archiveAllConflicts();
+      this.setState({ driveStatus: this.syncManager.getStatus() });
+      if (this.state.modal) this.emit('modal');
+      this.toast(`已将 ${res.archived} 个冲突副本归档至 /LabAssistant/_conflict_archive`, 'success');
+      return res;
+    } catch (err) {
+      this.toast(`归档冲突副本失败：${(err?.message || String(err))}`, 'error');
+      return { archived: 0 };
     }
   }
 

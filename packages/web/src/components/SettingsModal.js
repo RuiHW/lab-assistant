@@ -25,15 +25,22 @@ export function renderSettingsModal(state) {
   const np = { ...DEFAULT_NOTIFICATION_PREFS, ...(state.notificationPrefs || {}) };
   const rt = runtime || { platform: 'web', label: 'Web / PWA 浏览器', isNative: false, isDesktop: false, isMobile: false };
 
-  const driveBadgeClass = ds.lastError ? 'lab-badge--danger' : 'lab-badge--neutral';
+  const conflictCount = Array.isArray(ds.conflicts) ? ds.conflicts.length : 0;
+  const driveBadgeClass = ds.lastError
+    ? 'lab-badge--danger'
+    : !ds.syncing && conflictCount > 0
+      ? 'lab-badge--amber'
+      : 'lab-badge--neutral';
 
   const driveBadgeLabel = ds.syncing
     ? '正在同步…'
-    : ds.authorized
-      ? '已连接'
-      : ds.configured
-        ? '未连接'
-        : '未配置';
+    : conflictCount > 0
+      ? `存在 ${conflictCount} 个冲突副本`
+      : ds.authorized
+        ? '已连接'
+        : ds.configured
+          ? '未连接'
+          : '未配置';
 
   const permBadgeClass =
     state.notificationPermission === 'granted'
@@ -82,13 +89,16 @@ export function renderSettingsModal(state) {
       ? `
         <div class="lab-tip-callout" style="margin-top: 8px;">
           <div class="lab-tip-body">
-            <strong>检测到 ${ds.conflicts.length} 个云端并发冲突副本（未静默覆盖）：</strong>
+            <strong>检测到 ${ds.conflicts.length} 个云端冲突副本（未覆盖主数据）：</strong>
             ${ds.conflicts
               .map(
                 (c) =>
                   `<div class="lab-text-xs lab-mono" style="margin-top: 4px;">${escapeHtml(c.conflictFilename)} (原文件 ${escapeHtml(c.filename)} 远端于 ${escapeHtml(formatIsoShort(c.remoteModifiedTime))} 修改)</div>`
               )
               .join('')}
+            <div class="lab-btn-row" style="margin-top: 8px;">
+              <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="drive-archive-conflicts">全部归档至 _conflict_archive</button>
+            </div>
           </div>
         </div>
       `
