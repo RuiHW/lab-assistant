@@ -30,7 +30,7 @@ export function buildGelNoteResultSidecar({
     warning: marker?.warning || null,
     reviewedBy,
     reviewedAt,
-    software: 'LabAssistant-GelNote 1.3.2',
+    software: 'LabAssistant-GelNote 1.4.0',
     parameters: {
       polarity: marker?.polarity || 'auto',
       sensitivity: marker?.sensitivity ?? 60,
