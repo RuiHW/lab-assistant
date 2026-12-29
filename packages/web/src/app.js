@@ -9,14 +9,16 @@ import {
   buildGelNoteResultSidecar,
   distance
 } from '../../gelnote-core/src/index.js';
-import { LabStore } from './state/store.js';
+import { LabStore, detectIsMobileViewport } from './state/store.js';
 import { escapeHtml, formatTimeClock } from './utils/dom.js';
 import {
-  THEME_CATALOG,
   getThemeMeta,
-  isDarkTheme,
-  normalizeThemeId
+  isDarkTheme
 } from './utils/themes.js';
+import {
+  eventToShortcutCombo,
+  matchesShortcut
+} from './utils/shortcuts.js';
 import { iconHtml } from './components/Icons.js';
 import { renderModalShell } from './components/Modal.js';
 import {
@@ -67,42 +69,6 @@ function countDueCages(state) {
 function renderActiveModal(state) {
   if (!state.modal) return '';
   if (state.modal.type === 'settings') return renderSettingsModal(state);
-  if (state.modal.type === 'theme-picker') {
-    const activeTheme = normalizeThemeId(state.theme);
-    const activeMeta = getThemeMeta(activeTheme);
-    return renderModalShell({
-      title: '切换配色主题',
-      subtitle: `当前：${activeMeta.name} · 共内置 ${THEME_CATALOG.length} 套科研护眼与经典主题`,
-      size: 'md',
-      bodyHtml: `
-        <div class="lab-theme-grid">
-          ${THEME_CATALOG.map(
-            (t) => `
-              <button
-                type="button"
-                class="lab-theme-card ${activeTheme === t.id ? 'is-active' : ''}"
-                data-action="select-theme"
-                data-theme-id="${escapeHtml(t.id)}"
-              >
-                <div class="lab-theme-swatches" aria-hidden="true">
-                  ${t.swatches.map((hex) => `<span class="lab-theme-swatch" style="background: ${hex};"></span>`).join('')}
-                </div>
-                <div class="lab-row-between" style="width: 100%; gap: 8px;">
-                  <span class="lab-text-strong lab-text-sm">${escapeHtml(t.name)}</span>
-                  ${activeTheme === t.id ? `<span class="lab-badge lab-badge--sage">当前</span>` : `<span class="lab-badge lab-badge--neutral">${t.scheme === 'dark' ? '深色' : '浅色'}</span>`}
-                </div>
-                <div class="lab-text-xs lab-text-muted" style="text-align: left;">${escapeHtml(t.subtitle)}</div>
-              </button>
-            `
-          ).join('')}
-        </div>
-      `,
-      footerHtml: `
-        <button type="button" class="lab-btn lab-btn--secondary" data-action="toggle-theme">明暗快速切换</button>
-        <button type="button" class="lab-btn lab-btn--primary" data-action="close-modal">完成</button>
-      `
-    });
-  }
   if (state.modal.type === 'confirm-delete') {
     return renderModalShell({
       title: '确认删除',
@@ -316,17 +282,8 @@ function renderAppShellInner(state) {
             <button
               type="button"
               class="lab-icon-btn"
-              data-action="open-theme-modal"
-              title="切换配色主题（当前：${escapeHtml(themeMeta.name)}）"
-              aria-label="切换配色主题"
-            >
-              ${iconHtml('palette', 'w-4 h-4')}
-            </button>
-            <button
-              type="button"
-              class="lab-icon-btn"
               data-action="open-settings-modal"
-              title="存储、JSON 备份与同步设置"
+              title="设置"
               aria-label="打开设置"
             >
               ${iconHtml('settings', 'w-4 h-4')}
@@ -349,11 +306,10 @@ function renderAppShellInner(state) {
                   type="button"
                   class="lab-cmd-trigger lab-cmd-trigger--desktop"
                   data-action="open-command-palette"
-                  title="全局检索与快捷指令 (⌘K / Ctrl+K)"
+                  title="全局检索"
                 >
                   ${iconHtml('search', 'w-3 h-3')}
                   <span>搜索…</span>
-                  <kbd>⌘K</kbd>
                 </button>
                 <button
                   type="button"
@@ -368,7 +324,8 @@ function renderAppShellInner(state) {
                   type="button"
                   class="lab-sync-pill"
                   data-action="open-settings-modal"
-                  title="配置 Google Drive Client ID 与多端同步"
+                  data-section="sync"
+                  title="Google Drive 同步与存储设置"
                 >
                   <span class="lab-sync-dot ${driveDotClass}" data-drive-pill-dot="true"></span>
                   <span data-drive-pill-text="true">Drive ${escapeHtml(driveBadgeText)}</span>
@@ -379,17 +336,8 @@ function renderAppShellInner(state) {
                 <button
                   type="button"
                   class="lab-icon-btn"
-                  data-action="open-theme-modal"
-                  title="切换配色主题（当前：${escapeHtml(themeMeta.name)}）"
-                  aria-label="切换主题"
-                >
-                  ${iconHtml('palette', 'w-4 h-4')}
-                </button>
-                <button
-                  type="button"
-                  class="lab-icon-btn"
                   data-action="open-settings-modal"
-                  title="存储、JSON 备份与同步设置"
+                  title="设置"
                   aria-label="打开设置"
                 >
                   ${iconHtml('settings', 'w-4 h-4')}
@@ -582,13 +530,23 @@ export function mountLabApp(rootEl) {
     }
   };
 
+  const isEditingFieldInModal = () => {
+    if (!modalRoot || typeof document === 'undefined') return false;
+    const el = document.activeElement;
+    if (!el || !modalRoot.contains(el)) return false;
+    if (el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return true;
+    if (el.tagName === 'INPUT') {
+      const t = (el.type || 'text').toLowerCase();
+      return !['checkbox', 'radio', 'button', 'submit', 'reset'].includes(t);
+    }
+    return false;
+  };
+
   const renderAll = () => {
     renderShell();
     const curModal = store.state.modal || null;
     const modalRefChanged = curModal !== lastRenderedModalRef;
-    const isUnfocusedSettingsModal =
-      curModal?.type === 'settings' &&
-      !(modalRoot && typeof document !== 'undefined' && modalRoot.contains(document.activeElement));
+    const isUnfocusedSettingsModal = curModal?.type === 'settings' && !isEditingFieldInModal();
     if (modalRefChanged || isUnfocusedSettingsModal) {
       renderModal();
     }
@@ -630,10 +588,7 @@ export function mountLabApp(rootEl) {
     if (textEl) {
       textEl.textContent = `Drive ${text}`;
     }
-    if (
-      store.state.modal?.type === 'settings' &&
-      !(modalRoot && typeof document !== 'undefined' && modalRoot.contains(document.activeElement))
-    ) {
+    if (store.state.modal?.type === 'settings' && !isEditingFieldInModal()) {
       renderModal();
     }
   };
@@ -916,6 +871,10 @@ export function mountLabApp(rootEl) {
 
     const actionEl = event.target.closest('[data-action]');
     if (!actionEl) return;
+    if (calDragSuppressClick && actionEl.dataset.action === 'select-today-date') {
+      calDragSuppressClick = false;
+      return;
+    }
     const action = actionEl.dataset.action;
     await Promise.all([
       handleMolecularClick(ctx, action, actionEl, event),
@@ -923,12 +882,118 @@ export function mountLabApp(rootEl) {
     ]);
   });
 
+  // Calendar drag-to-select continuous date range (Month / Week)
+  let calDragState = null;
+  let calDragSuppressClick = false;
+  const clearCalDragHighlight = () => {
+    for (const el of rootEl.querySelectorAll('.is-drag-range')) {
+      el.classList.remove('is-drag-range');
+    }
+  };
+  const updateCalDragHighlight = (a, b) => {
+    if (!a || !b) return;
+    const minD = a <= b ? a : b;
+    const maxD = a <= b ? b : a;
+    for (const el of rootEl.querySelectorAll('[data-action="select-today-date"][data-date]')) {
+      const d = el.dataset.date || '';
+      el.classList.toggle('is-drag-range', Boolean(d && d >= minD && d <= maxD));
+    }
+  };
+  rootEl.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0 || store.state.activeTab !== 'today' || store.state.modal) return;
+    const cell = event.target.closest?.('[data-action="select-today-date"][data-date]');
+    if (!cell || !cell.dataset.date) return;
+    calDragState = {
+      pointerId: event.pointerId,
+      startDate: cell.dataset.date,
+      currentDate: cell.dataset.date,
+      moved: false
+    };
+  });
+  rootEl.addEventListener('pointermove', (event) => {
+    if (!calDragState || event.pointerId !== calDragState.pointerId) return;
+    const elUnder = typeof document.elementFromPoint === 'function'
+      ? document.elementFromPoint(event.clientX, event.clientY)
+      : event.target;
+    const cell = elUnder?.closest?.('[data-action="select-today-date"][data-date]');
+    if (!cell || !cell.dataset.date) return;
+    if (cell.dataset.date !== calDragState.currentDate) {
+      calDragState.currentDate = cell.dataset.date;
+      if (calDragState.currentDate !== calDragState.startDate) {
+        calDragState.moved = true;
+      }
+      if (calDragState.moved) {
+        updateCalDragHighlight(calDragState.startDate, calDragState.currentDate);
+      }
+    }
+  });
+  const finishCalDrag = (event, cancelled = false) => {
+    if (!calDragState) return;
+    if (event && event.pointerId !== undefined && event.pointerId !== calDragState.pointerId) return;
+    const st = calDragState;
+    calDragState = null;
+    clearCalDragHighlight();
+    if (!cancelled && st.moved && st.startDate && st.currentDate && st.startDate !== st.currentDate) {
+      const minD = st.startDate <= st.currentDate ? st.startDate : st.currentDate;
+      const maxD = st.startDate <= st.currentDate ? st.currentDate : st.startDate;
+      calDragSuppressClick = true;
+      setTimeout(() => { calDragSuppressClick = false; }, 120);
+      store.setState({
+        modal: {
+          type: 'new-schedule',
+          scheduleId: '',
+          defaultDate: minD,
+          defaultEndDate: maxD
+        }
+      });
+    }
+  };
+  document.addEventListener('pointerup', (e) => finishCalDrag(e, false));
+  document.addEventListener('pointercancel', (e) => finishCalDrag(e, true));
+
   bindChangeAndInputHandlers(ctx);
   bindSubmitHandlers(ctx);
 
-  // Global shortcuts (⌘K / Ctrl+K) & Command Palette / Modal keyboard navigation
+  // Sync responsive viewport mode (desktop subtabs vs mobile card hub)
+  const syncViewport = () => {
+    store.setViewportMode(detectIsMobileViewport());
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('resize', syncViewport);
+    const mq = typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 780px)') : null;
+    mq?.addEventListener?.('change', syncViewport);
+  }
+
+  // Global customizable shortcuts & Command Palette / Modal keyboard navigation
   document.addEventListener('keydown', (event) => {
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+    if (event.isComposing) return;
+
+    // 1. Shortcut recording capture inside Settings -> Shortcuts
+    if (store.state.modal?.type === 'settings' && store.state.modal?.recordingShortcutId) {
+      const recId = store.state.modal.recordingShortcutId;
+      const combo = eventToShortcutCombo(event);
+      if (!combo) return;
+      event.preventDefault();
+      const ok = store.updateShortcut(recId, { combo });
+      if (ok) {
+        store.setState({
+          modal: { ...(store.state.modal || {}), type: 'settings', recordingShortcutId: null }
+        });
+      }
+      return;
+    }
+
+    const sc = store.state.shortcuts || {};
+    const activeEl = document.activeElement;
+    const isTyping = Boolean(
+      activeEl &&
+        (activeEl.tagName === 'INPUT' ||
+          activeEl.tagName === 'TEXTAREA' ||
+          activeEl.tagName === 'SELECT' ||
+          activeEl.isContentEditable)
+    );
+
+    if (matchesShortcut(event, sc.open_search)) {
       event.preventDefault();
       if (store.state.commandPaletteOpen) {
         store.closeCommandPalette();
@@ -939,8 +1004,18 @@ export function mountLabApp(rootEl) {
       return;
     }
 
+    if (matchesShortcut(event, sc.open_settings)) {
+      event.preventDefault();
+      if (store.state.modal?.type === 'settings') {
+        store.setState({ modal: null });
+      } else {
+        store.setState({ modal: { type: 'settings', section: 'appearance', mobileDetail: false } });
+      }
+      return;
+    }
+
     if (store.state.commandPaletteOpen) {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' || matchesShortcut(event, sc.navigate_back)) {
         event.preventDefault();
         store.closeCommandPalette();
         return;
@@ -972,30 +1047,65 @@ export function mountLabApp(rootEl) {
       }
     }
 
-    if (event.key !== 'Escape' || event.isComposing) return;
-    if (store.state.modal) {
-      event.preventDefault();
-      store.setState({ modal: null });
+    if (matchesShortcut(event, sc.navigate_back)) {
+      if (store.state.modal) {
+        event.preventDefault();
+        if (
+          store.state.isMobileViewport &&
+          store.state.modal.type === 'settings' &&
+          store.state.modal.mobileDetail
+        ) {
+          store.setState({
+            modal: { ...(store.state.modal || {}), type: 'settings', mobileDetail: false, recordingShortcutId: null }
+          });
+        } else {
+          store.setState({ modal: null });
+        }
+        return;
+      }
+      if (store.state.plateBenchMode) {
+        event.preventDefault();
+        store.setState({ plateBenchMode: false });
+        return;
+      }
+      if (isTyping) {
+        activeEl.blur();
+        return;
+      }
+      if (store.navigateBack()) {
+        event.preventDefault();
+      }
       return;
     }
-    if (store.state.plateBenchMode) {
+
+    if (store.state.modal || store.state.commandPaletteOpen || isTyping) return;
+
+    if (matchesShortcut(event, sc.new_schedule)) {
       event.preventDefault();
-      store.setState({ plateBenchMode: false });
+      store.setState({
+        modal: {
+          type: 'new-schedule',
+          scheduleId: '',
+          defaultDate: store.state.todaySelectedDate || toLocalDateString(new Date()),
+          defaultEndDate: ''
+        }
+      });
       return;
     }
-    const activeEl = document.activeElement;
-    if (
-      activeEl &&
-      (activeEl.tagName === 'INPUT' ||
-        activeEl.tagName === 'TEXTAREA' ||
-        activeEl.tagName === 'SELECT' ||
-        activeEl.isContentEditable)
-    ) {
-      activeEl.blur();
-      return;
-    }
-    if (store.navigateBack()) {
-      event.preventDefault();
+
+    const tabShortcutMap = [
+      ['tab_today', 'today'],
+      ['tab_animals', 'animals'],
+      ['tab_molecular', 'molecular'],
+      ['tab_biobank', 'biobank'],
+      ['tab_notebook', 'notebook']
+    ];
+    for (const [scId, tabId] of tabShortcutMap) {
+      if (matchesShortcut(event, sc[scId])) {
+        event.preventDefault();
+        store.setActiveTab(tabId);
+        return;
+      }
     }
   });
 

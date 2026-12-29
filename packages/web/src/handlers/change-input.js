@@ -671,6 +671,14 @@ export function bindChangeAndInputHandlers(ctx) {
           badge.innerHTML = '<span class="lab-badge lab-badge--amber">有未保存改动</span>';
         }
       }
+    } else if (action === 'shortcut-toggle') {
+      const id = target.dataset.shortcutId;
+      if (id) {
+        const ok = store.updateShortcut(id, { enabled: target.checked });
+        if (!ok) {
+          target.checked = !target.checked;
+        }
+      }
     } else if (action === 'import-backup') {
       const file = target.files?.[0];
       if (!file) return;

@@ -46,7 +46,7 @@ export async function handleGeneralClick(ctx, action, actionEl) {
         store.toggleTheme();
         break;
       case 'open-theme-modal':
-        store.setState({ modal: { type: 'theme-picker' } });
+        store.setState({ modal: { type: 'settings', section: 'appearance', mobileDetail: true } });
         break;
       case 'select-theme':
         store.setTheme(actionEl.dataset.themeId);
@@ -54,10 +54,13 @@ export async function handleGeneralClick(ctx, action, actionEl) {
       case 'toggle-today-schedules':
         store.setState({ todaySchedulesExpanded: !store.state.todaySchedulesExpanded });
         break;
+      case 'toggle-today-archived-schedules':
+        store.setState({ todayArchivedSchedulesExpanded: !store.state.todayArchivedSchedulesExpanded });
+        break;
       case 'clear-vision-ai-config':
         clearVisionConfig();
         store.toast('已清除本机视觉 AI API Key', 'info');
-        store.setState({ modal: { type: 'settings', rev: Date.now() } });
+        store.setState({ modal: { ...(store.state.modal || {}), type: 'settings', rev: Date.now() } });
         break;
       case 'open-cryo-photo-modal': {
         const mode = actionEl.dataset.mode === 'append' ? 'append' : 'new';
@@ -246,8 +249,60 @@ export async function handleGeneralClick(ctx, action, actionEl) {
       case 'close-modal':
         store.setState({ modal: null });
         break;
-      case 'open-settings-modal':
-        store.setState({ modal: { type: 'settings' } });
+      case 'open-settings-modal': {
+        const sec = actionEl.dataset.section || '';
+        store.setState({
+          modal: {
+            type: 'settings',
+            section: sec || 'appearance',
+            mobileDetail: Boolean(sec)
+          }
+        });
+        break;
+      }
+      case 'settings-select-section': {
+        const sec = actionEl.dataset.section || 'appearance';
+        store.setState({
+          modal: {
+            ...(store.state.modal || {}),
+            type: 'settings',
+            section: sec,
+            mobileDetail: true,
+            recordingShortcutId: null
+          }
+        });
+        break;
+      }
+      case 'settings-mobile-back':
+        store.setState({
+          modal: {
+            ...(store.state.modal || {}),
+            type: 'settings',
+            mobileDetail: false,
+            recordingShortcutId: null
+          }
+        });
+        break;
+      case 'shortcut-record':
+        store.setState({
+          modal: {
+            ...(store.state.modal || {}),
+            type: 'settings',
+            recordingShortcutId: actionEl.dataset.shortcutId || null
+          }
+        });
+        break;
+      case 'shortcut-cancel-record':
+        store.setState({
+          modal: {
+            ...(store.state.modal || {}),
+            type: 'settings',
+            recordingShortcutId: null
+          }
+        });
+        break;
+      case 'shortcut-reset-all':
+        store.resetAllShortcuts();
         break;
       case 'dismiss-toast':
         store.dismissToast(actionEl.dataset.toastId);
@@ -313,10 +368,28 @@ export async function handleGeneralClick(ctx, action, actionEl) {
           modal: {
             type: 'new-schedule',
             scheduleId: actionEl.dataset.scheduleId || '',
-            defaultDate: actionEl.dataset.date || ''
+            defaultDate: actionEl.dataset.date || '',
+            defaultEndDate: actionEl.dataset.endDate || ''
           }
         });
         break;
+      case 'open-edit-schedule-modal':
+        store.setState({
+          modal: {
+            type: 'edit-schedule',
+            scheduleId: actionEl.dataset.scheduleId
+          }
+        });
+        break;
+      case 'toggle-schedule-archived': {
+        const schedId = actionEl.dataset.scheduleId;
+        const archived = actionEl.dataset.archived === 'true';
+        const ok = await store.toggleScheduleArchived(schedId, archived);
+        if (ok && store.state.modal?.type === 'edit-schedule') {
+          store.setState({ modal: null });
+        }
+        break;
+      }
       case 'open-edit-step-modal':
         store.setState({
           modal: {

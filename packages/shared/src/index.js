@@ -19,6 +19,7 @@ export {
   STORAGE_ZONES,
   REAGENT_CATEGORIES,
   REAGENT_STOCK_STATES,
+  SCHEDULE_COLORS,
   parseFreezerLocation,
   formatFreezerLocation,
   validateCohort,
@@ -116,5 +117,8 @@ export {
   getWeekStartDate,
   buildMonthCalendarDays,
   buildWeekCalendarDays,
+  isScheduleExpired,
+  computeScheduleDisplayArchived,
+  layoutWeekSpanBars,
   collectCalendarEvents
 } from './calendar.js';

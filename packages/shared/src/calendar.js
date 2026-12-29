@@ -100,6 +100,108 @@ export function buildWeekCalendarDays(anchorDateStr) {
 }
 
 /**
+ * Determine whether a schedule has passed its archive threshold.
+ */
+export function isScheduleExpired(sched, today = toLocalDateString(new Date())) {
+  if (!sched || typeof sched !== 'object') return false;
+  if (sched.archived) return true;
+  if (sched.autoArchiveDisabled) return false;
+  const todayStr = String(today || '').slice(0, 10);
+  const endDate = sched.endDate ? String(sched.endDate).slice(0, 10) : '';
+  if (endDate && /^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+    return todayStr > endDate;
+  }
+  const steps = Array.isArray(sched.steps) ? sched.steps : [];
+  if (steps.length === 0) return false;
+  const allDone = steps.every((s) => s && (s.status === 'completed' || s.status === 'skipped'));
+  if (!allDone) return false;
+  let maxDate = '';
+  for (const s of steps) {
+    const d = String(s?.scheduledDate || '').slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(d) && d > maxDate) maxDate = d;
+  }
+  return Boolean(maxDate && maxDate < todayStr);
+}
+
+/**
+ * Determine whether a schedule should display in the archived state.
+ */
+export function computeScheduleDisplayArchived(sched, today = toLocalDateString(new Date())) {
+  return Boolean(sched?.archived || isScheduleExpired(sched, today));
+}
+
+/**
+ * Lay out multi-day schedule span bars overlapping a 7-day Monday-to-Sunday week row.
+ */
+export function layoutWeekSpanBars(weekDays = [], schedules = [], today = toLocalDateString(new Date())) {
+  if (!Array.isArray(weekDays) || weekDays.length === 0) {
+    return { tracks: [], maxTracks: 0 };
+  }
+  const weekStart = String(weekDays[0]?.date || '').slice(0, 10);
+  const weekEnd = String(weekDays[weekDays.length - 1]?.date || '').slice(0, 10);
+  if (!weekStart || !weekEnd) return { tracks: [], maxTracks: 0 };
+
+  const colByDate = new Map();
+  weekDays.forEach((d, idx) => {
+    colByDate.set(String(d.date || '').slice(0, 10), idx);
+  });
+
+  const bars = [];
+  for (const sched of schedules || []) {
+    if (!sched) continue;
+    const startDate = String(sched.startDate || '').slice(0, 10);
+    const endDate = sched.endDate ? String(sched.endDate).slice(0, 10) : '';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) continue;
+    if (endDate < startDate) continue;
+    if (endDate < weekStart || startDate > weekEnd) continue;
+
+    const clampedStart = startDate < weekStart ? weekStart : startDate;
+    const clampedEnd = endDate > weekEnd ? weekEnd : endDate;
+    const startCol = colByDate.get(clampedStart);
+    const endCol = colByDate.get(clampedEnd);
+    if (startCol === undefined || endCol === undefined || endCol < startCol) continue;
+
+    bars.push({
+      scheduleId: sched.scheduleId,
+      title: sched.title || '未命名排期',
+      startDate,
+      endDate,
+      startCol,
+      endCol,
+      span: endCol - startCol + 1,
+      continuesBefore: startDate < weekStart,
+      continuesAfter: endDate > weekEnd,
+      color: /^#[0-9A-Fa-f]{3,8}$/.test(String(sched.color || '').trim()) ? sched.color : '#1E5A94',
+      archived: computeScheduleDisplayArchived(sched, today)
+    });
+  }
+
+  bars.sort((a, b) => {
+    if (a.startCol !== b.startCol) return a.startCol - b.startCol;
+    if (a.span !== b.span) return b.span - a.span;
+    return String(a.title).localeCompare(String(b.title), 'zh-CN');
+  });
+
+  const tracks = [];
+  for (const bar of bars) {
+    let placed = false;
+    for (const track of tracks) {
+      const last = track[track.length - 1];
+      if (last.endCol < bar.startCol) {
+        track.push(bar);
+        placed = true;
+        break;
+      }
+    }
+    if (!placed) {
+      tracks.push([bar]);
+    }
+  }
+
+  return { tracks, maxTracks: tracks.length };
+}
+
+/**
  * Aggregate schedule steps, animal cage checks, and breeding P14/P21 milestones keyed by YYYY-MM-DD.
  */
 export function collectCalendarEvents({
@@ -117,6 +219,8 @@ export function collectCalendarEvents({
   };
 
   for (const sched of schedules || []) {
+    const scheduleArchived = computeScheduleDisplayArchived(sched, today);
+    const scheduleColor = sched.color || '#1E5A94';
     for (const step of sched.steps || []) {
       push(step.scheduledDate, {
         kind: 'step',
@@ -127,7 +231,9 @@ export function collectCalendarEvents({
         scheduleId: sched.scheduleId,
         stepId: step.stepId,
         durationMinutes: step.durationMinutes || 30,
-        status: step.status || 'pending'
+        status: step.status || 'pending',
+        scheduleArchived,
+        scheduleColor
       });
     }
   }

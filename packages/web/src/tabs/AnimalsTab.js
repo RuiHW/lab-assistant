@@ -269,8 +269,9 @@ export function renderAnimalsTab(state) {
     })
     .join('');
 
-  const activeSubTab = state.animalsSubTab || 'hub';
-  if (!['cohorts', 'breeding', 'weights'].includes(activeSubTab)) {
+  const isMobile = Boolean(state.isMobileViewport);
+  const rawSubTab = state.animalsSubTab || (isMobile ? 'hub' : 'cohorts');
+  if (isMobile && !['cohorts', 'breeding', 'weights'].includes(rawSubTab)) {
     return renderModuleHub({
       actionName: 'set-animals-subtab',
       items: [
@@ -294,27 +295,57 @@ export function renderAnimalsTab(state) {
     });
   }
 
+  const activeSubTab = ['cohorts', 'breeding', 'weights'].includes(rawSubTab) ? rawSubTab : 'cohorts';
   const subTitles = {
     cohorts: `实验批次与笼位 (${totalCages})`,
     breeding: `繁育配笼与产仔 (${(state.breedings || []).length})`,
     weights: '体重曲线'
   };
-  const subPageBar = renderSubpageBar({
-    backLabel: '返回动物',
-    title: subTitles[activeSubTab],
-    actionName: 'set-animals-subtab'
-  });
+  const navHeaderHtml = isMobile
+    ? renderSubpageBar({
+        backLabel: '返回动物',
+        title: subTitles[activeSubTab],
+        actionName: 'set-animals-subtab'
+      })
+    : `
+      <div class="lab-subtabs">
+        <button
+          type="button"
+          class="lab-subtab ${activeSubTab === 'cohorts' ? 'is-active' : ''}"
+          data-action="set-animals-subtab"
+          data-subtab="cohorts"
+        >
+          实验批次与笼位 (${totalCages})
+        </button>
+        <button
+          type="button"
+          class="lab-subtab ${activeSubTab === 'breeding' ? 'is-active' : ''}"
+          data-action="set-animals-subtab"
+          data-subtab="breeding"
+        >
+          繁育配笼与产仔 (${(state.breedings || []).length})
+        </button>
+        <button
+          type="button"
+          class="lab-subtab ${activeSubTab === 'weights' ? 'is-active' : ''}"
+          data-action="set-animals-subtab"
+          data-subtab="weights"
+        >
+          体重曲线
+        </button>
+      </div>
+    `;
 
   if (activeSubTab === 'breeding') {
-    return `<div class="lab-stack-lg">${subPageBar}${renderBreedingWorkbench(state)}</div>`;
+    return `<div class="lab-stack-lg">${navHeaderHtml}${renderBreedingWorkbench(state)}</div>`;
   }
   if (activeSubTab === 'weights') {
-    return `<div class="lab-stack-lg">${subPageBar}${renderWeightTracker(state)}</div>`;
+    return `<div class="lab-stack-lg">${navHeaderHtml}${renderWeightTracker(state)}</div>`;
   }
 
   return `
     <div class="lab-stack-lg">
-      ${subPageBar}
+      ${navHeaderHtml}
       <section class="lab-stat-strip">
         <div class="lab-stat-card">
           <div class="lab-stat-label">当前共有小鼠笼位</div>

@@ -37,17 +37,29 @@ export function bindSubmitHandlers(ctx) {
       );
       if (ok) form.reset();
     } else if (formType === 'new-schedule') {
+      const schedDate = String(fd.get('scheduledDate') || '');
       const ok = await store.createScheduleOrStep({
         mode: String(fd.get('mode') || 'new'),
         existingScheduleId: String(fd.get('existingScheduleId') || ''),
         scheduleTitle: String(fd.get('scheduleTitle') || ''),
         stepTitle: String(fd.get('stepTitle') || ''),
-        scheduledDate: String(fd.get('scheduledDate') || ''),
+        startDate: String(fd.get('startDate') || schedDate || ''),
+        endDate: String(fd.get('endDate') || ''),
+        color: String(fd.get('color') || '#1E5A94'),
+        scheduledDate: schedDate || String(fd.get('startDate') || ''),
         scheduledTime: String(fd.get('scheduledTime') || '09:00'),
         durationMinutes: fd.get('durationMinutes'),
         linkedCohortId: String(fd.get('linkedCohortId') || ''),
         linkedCageIds: fd.getAll('linkedCageIds').map(String).filter(Boolean),
         linkedSamples: parseLinkedSamples()
+      });
+      if (ok) store.setState({ modal: null });
+    } else if (formType === 'edit-schedule') {
+      const ok = await store.updateScheduleMeta(form.dataset.scheduleId, {
+        title: String(fd.get('title') || ''),
+        startDate: String(fd.get('startDate') || ''),
+        endDate: String(fd.get('endDate') || ''),
+        color: String(fd.get('color') || '#1E5A94')
       });
       if (ok) store.setState({ modal: null });
     } else if (formType === 'edit-step') {
@@ -545,7 +557,7 @@ export function bindSubmitHandlers(ctx) {
         setCryoPhotoDraft({ showAiConfig: false });
         store.setState({ modal: { type: 'cryo-photo-import', rev: Date.now() } });
       } else {
-        store.setState({ modal: { type: 'settings', rev: Date.now() } });
+        store.setState({ modal: { ...(store.state.modal || {}), type: 'settings', rev: Date.now() } });
       }
     } else if (formType === 'android-oauth-manual-callback') {
       await store.completeManualOAuthCallback(String(fd.get('callbackUrl') || ''));

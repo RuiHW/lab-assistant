@@ -1,8 +1,23 @@
 import { escapeHtml } from '../utils/dom.js';
 import { iconHtml } from './Icons.js';
 
-export function renderModalShell({ title, subtitle: _subtitle = '', bodyHtml, footerHtml = '', size = 'md' }) {
-  const widthClass = size === 'lg' ? 'lab-modal-lg' : size === 'sm' ? 'lab-modal-sm' : '';
+export function renderModalShell({
+  title,
+  subtitle: _subtitle = '',
+  bodyHtml,
+  footerHtml = '',
+  size = 'md',
+  bodyNoPadding = false
+}) {
+  const widthClass =
+    size === 'settings'
+      ? 'lab-modal-settings'
+      : size === 'lg'
+        ? 'lab-modal-lg'
+        : size === 'sm'
+          ? 'lab-modal-sm'
+          : '';
+  const bodyClass = bodyNoPadding ? 'lab-modal-body lab-modal-body--flush' : 'lab-modal-body';
   return `
     <div class="lab-modal-backdrop">
       <div class="lab-modal ${widthClass}" role="dialog" aria-modal="true" data-modal-dialog="true">
@@ -14,7 +29,7 @@ export function renderModalShell({ title, subtitle: _subtitle = '', bodyHtml, fo
             ${iconHtml('close', 'w-5 h-5')}
           </button>
         </div>
-        <div class="lab-modal-body">${bodyHtml}</div>
+        <div class="${bodyClass}">${bodyHtml}</div>
         ${footerHtml ? `<div class="lab-modal-footer">${footerHtml}</div>` : ''}
       </div>
     </div>
