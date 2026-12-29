@@ -98,6 +98,7 @@ async function launchChromePage() {
     '--disable-gpu',
     '--disable-dev-shm-usage',
     '--allow-file-access-from-files',
+    '--window-size=1280,800',
     '--remote-debugging-port=0',
     `--user-data-dir=${userDataDir}`,
     'about:blank'
@@ -253,36 +254,52 @@ async function verifyZeroDemoAndResponsive(page, label) {
     const forbiddenHits = ${JSON.stringify(FORBIDDEN_STRINGS)}.filter((s) => html.includes(s));
 
     const counts = {};
-    const hubInfo = {};
+    const desktopSubtabs = {};
+    let desktopHubCardCount = 0;
     for (const t of ['today', 'animals', 'molecular', 'biobank']) {
       document.querySelector(\`[data-action="switch-tab"][data-tab="\${t}"]\`)?.click();
       await new Promise((r) => setTimeout(r, 40));
       counts[t] = document.body.innerText;
       if (t !== 'today') {
-        const cards = [...document.querySelectorAll('.lab-hub-card')];
-        hubInfo[t] = cards.map((c) => ({
-          subtab: c.dataset.subtab,
-          title: c.querySelector('.lab-hub-title')?.textContent?.trim() || '',
-          neutralBadgeCount: c.querySelectorAll('.lab-badge--neutral').length
-        }));
+        desktopHubCardCount += document.querySelectorAll('.lab-hub-card').length;
+        const bar = document.querySelector('.lab-subtabs');
+        desktopSubtabs[t] = bar
+          ? [...bar.querySelectorAll('.lab-subtab')].map((b) => b.dataset.subtab)
+          : [];
       }
     }
+    const kbdHintCount = document.querySelectorAll('.lab-kbd-hint').length;
+    const cmdKbdCount = document.querySelectorAll('.lab-cmd-trigger kbd').length;
+    const standaloneThemeBtnCount = document.querySelectorAll('[data-action="open-theme-modal"]').length;
+
+    // Clicking Drive pill should open Settings straight on 'sync'
+    document.querySelector('.lab-sync-pill')?.click();
+    await new Promise((r) => setTimeout(r, 60));
+    const syncPillOpenedSync = Boolean(
+      document.querySelector('.lab-modal-settings') &&
+      (document.querySelector('form[data-form="save-google-client-id"]') || document.querySelector('[data-action="drive-connect"]'))
+    );
+    document.querySelector('[data-action="close-modal"]')?.click();
+    await new Promise((r) => setTimeout(r, 40));
+
     document.querySelector('[data-action="switch-tab"][data-tab="today"]')?.click();
     const st = window.__LAB_STORE__?.state || {};
     const zeroStateOk = [
       'cohorts', 'breedings', 'assays', 'biobank', 'reagents', 'dilutions', 'recipes', 'templates', 'schedules'
     ].every((k) => Array.isArray(st[k]) && st[k].length === 0);
-    const checkHub = (tab, expectedIds) =>
-      JSON.stringify((hubInfo[tab] || []).map((c) => c.subtab)) === JSON.stringify(expectedIds) &&
-      (hubInfo[tab] || []).every((c) => c.neutralBadgeCount === 0);
     return {
       title: document.title,
       forbiddenHits,
-      hubInfo,
+      desktopSubtabs,
+      desktopHubCardCount,
+      kbdHintCount,
+      cmdKbdCount,
+      standaloneThemeBtnCount,
+      syncPillOpenedSync,
       zeroStateOk,
-      animalsClean: checkHub('animals', ['cohorts', 'breeding', 'weights']),
-      molecularClean: checkHub('molecular', ['gel', 'crispr', 'qpcr', 'plate']),
-      biobankClean: checkHub('biobank', ['cryobox', 'reagents', 'dilution', 'recipes', 'sop_audit']),
+      animalsSubtabsOk: JSON.stringify(desktopSubtabs.animals) === JSON.stringify(['cohorts', 'breeding', 'weights']),
+      molecularSubtabsOk: JSON.stringify(desktopSubtabs.molecular) === JSON.stringify(['gel', 'crispr', 'qpcr', 'plate']),
+      biobankSubtabsOk: JSON.stringify(desktopSubtabs.biobank) === JSON.stringify(['cryobox', 'reagents', 'dilution', 'recipes', 'sop_audit']),
       todayEmpty: counts.today.includes('新建日程 / 步骤') && !counts.today.includes('C57BL/6J')
     };
   `);
@@ -290,9 +307,14 @@ async function verifyZeroDemoAndResponsive(page, label) {
   assert.deepEqual(state.forbiddenHits, [], `${label}: found forbidden demo strings`);
   assert.ok(state.todayEmpty, `${label}: Today tab not clean empty`);
   assert.ok(state.zeroStateOk, `${label}: initial store arrays must all be empty`);
-  assert.ok(state.animalsClean, `${label}: Animals hub cards invalid: ${JSON.stringify(state.hubInfo?.animals)}`);
-  assert.ok(state.molecularClean, `${label}: Molecular hub cards invalid: ${JSON.stringify(state.hubInfo?.molecular)}`);
-  assert.ok(state.biobankClean, `${label}: Biobank hub cards invalid: ${JSON.stringify(state.hubInfo?.biobank)}`);
+  assert.equal(state.desktopHubCardCount, 0, `${label}: desktop must use .lab-subtabs, not .lab-hub-card`);
+  assert.ok(state.animalsSubtabsOk, `${label}: Animals desktop subtabs invalid: ${JSON.stringify(state.desktopSubtabs?.animals)}`);
+  assert.ok(state.molecularSubtabsOk, `${label}: Molecular desktop subtabs invalid: ${JSON.stringify(state.desktopSubtabs?.molecular)}`);
+  assert.ok(state.biobankSubtabsOk, `${label}: Biobank desktop subtabs invalid: ${JSON.stringify(state.desktopSubtabs?.biobank)}`);
+  assert.equal(state.kbdHintCount, 0, `${label}: surface .lab-kbd-hint must be removed`);
+  assert.equal(state.cmdKbdCount, 0, `${label}: .lab-cmd-trigger kbd hint must be removed`);
+  assert.equal(state.standaloneThemeBtnCount, 0, `${label}: standalone open-theme-modal button must be removed`);
+  assert.ok(state.syncPillOpenedSync, `${label}: Drive pill must open Settings straight on sync section`);
 
   // Mobile viewport 390x844 horizontal overflow check across all tabs
   await page.cdp('Emulation.setDeviceMetricsOverride', {
@@ -301,10 +323,13 @@ async function verifyZeroDemoAndResponsive(page, label) {
     deviceScaleFactor: 2,
     mobile: true
   });
-  await new Promise((r) => setTimeout(r, 80));
+  await new Promise((r) => setTimeout(r, 120));
 
   const mobileCheck = await page.evalJs(`
+    window.dispatchEvent(new Event('resize'));
+    await new Promise((r) => setTimeout(r, 80));
     const overflows = {};
+    const hubInfo = {};
     const navBtns = [...document.querySelectorAll('.lab-nav-mobile-btn')];
     const navCountOk = navBtns.length === 5 && navBtns.every((b) => b.getBoundingClientRect().right <= window.innerWidth + 1);
     overflows.nav_5_ok = navCountOk;
@@ -315,6 +340,13 @@ async function verifyZeroDemoAndResponsive(page, label) {
         sw: document.documentElement.scrollWidth,
         cw: document.documentElement.clientWidth
       };
+      if (t !== 'today' && t !== 'notebook') {
+        const cards = [...document.querySelectorAll('.lab-hub-card')];
+        hubInfo[t] = cards.map((c) => ({
+          subtab: c.dataset.subtab,
+          neutralBadgeCount: c.querySelectorAll('.lab-badge--neutral').length
+        }));
+      }
       if (t === 'animals') {
         document.querySelector('[data-action="set-animals-subtab"][data-subtab="breeding"]')?.click();
         await new Promise((r) => setTimeout(r, 50));
@@ -346,30 +378,56 @@ async function verifyZeroDemoAndResponsive(page, label) {
           sw: document.documentElement.scrollWidth,
           cw: document.documentElement.clientWidth
         };
-        // Open 7-theme picker, verify default tongji-light -> switch tongji-dark -> check dark scheme -> restore tongji-light
+        // Mobile Settings 6-row drill-down -> Appearance -> dark/light switch -> back to list
         const defaultOk =
           document.querySelector('.lab-app')?.getAttribute('data-theme') === 'tongji-light' &&
           document.querySelector('.lab-app')?.getAttribute('data-scheme') === 'light';
-        document.querySelector('[data-action="open-theme-modal"]')?.click();
-        await new Promise((r) => setTimeout(r, 60));
+        document.querySelector('.lab-header .lab-icon-btn[data-action="open-settings-modal"]')?.click();
+        await new Promise((r) => setTimeout(r, 80));
+        const mobileRowCount = document.querySelectorAll('.lab-settings-mobile-list .lab-settings-mobile-row').length;
+        document.querySelector('[data-action="settings-select-section"][data-section="appearance"]')?.click();
+        await new Promise((r) => setTimeout(r, 80));
         const themeCardCount = document.querySelectorAll('[data-action="select-theme"]').length;
         document.querySelector('[data-action="select-theme"][data-theme-id="tongji-dark"]')?.click();
-        await new Promise((r) => setTimeout(r, 60));
+        await new Promise((r) => setTimeout(r, 80));
+        const darkActiveClassOk = Boolean(
+          document.querySelector('[data-action="select-theme"][data-theme-id="tongji-dark"].is-active')
+        );
+        const darkThemeAttr = document.documentElement.dataset.theme;
+        const darkSchemeAttr = document.documentElement.dataset.scheme;
+        const appThemeAttr = document.querySelector('.lab-app')?.getAttribute('data-theme');
+        overflows.dark_debug = {
+          defaultOk,
+          mobileRowCount,
+          themeCardCount,
+          darkActiveClassOk,
+          darkThemeAttr,
+          darkSchemeAttr,
+          appThemeAttr,
+          isMobileViewport: window.__LAB_STORE__?.state?.isMobileViewport,
+          modalState: window.__LAB_STORE__?.state?.modal
+        };
         overflows.dark_theme_ok =
           defaultOk &&
+          mobileRowCount === 6 &&
           themeCardCount === 7 &&
-          document.documentElement.dataset.theme === 'tongji-dark' &&
-          document.documentElement.dataset.scheme === 'dark' &&
-          document.querySelector('.lab-app')?.getAttribute('data-theme') === 'tongji-dark';
-        overflows.gel_wb_dark = {
+          darkActiveClassOk &&
+          darkThemeAttr === 'tongji-dark' &&
+          darkSchemeAttr === 'dark' &&
+          appThemeAttr === 'tongji-dark';
+        overflows.settings_appearance_dark = {
           sw: document.documentElement.scrollWidth,
           cw: document.documentElement.clientWidth
         };
         document.querySelector('[data-action="select-theme"][data-theme-id="tongji-light"]')?.click();
-        await new Promise((r) => setTimeout(r, 40));
+        await new Promise((r) => setTimeout(r, 60));
+        document.querySelector('[data-action="settings-mobile-back"]')?.click();
+        await new Promise((r) => setTimeout(r, 60));
+        const returnedToListOk = document.querySelectorAll('.lab-settings-mobile-list .lab-settings-mobile-row').length === 6;
         document.querySelector('[data-action="close-modal"]')?.click();
         await new Promise((r) => setTimeout(r, 40));
         overflows.light_restore_ok =
+          returnedToListOk &&
           document.documentElement.dataset.theme === 'tongji-light' &&
           document.documentElement.dataset.scheme === 'light' &&
           document.querySelector('.lab-app')?.getAttribute('data-theme') === 'tongji-light';
@@ -412,6 +470,13 @@ async function verifyZeroDemoAndResponsive(page, label) {
         };
       }
     }
+    const checkHub = (tab, expectedIds) =>
+      JSON.stringify((hubInfo[tab] || []).map((c) => c.subtab)) === JSON.stringify(expectedIds) &&
+      (hubInfo[tab] || []).every((c) => c.neutralBadgeCount === 0);
+    overflows.mobile_hubs_ok =
+      checkHub('animals', ['cohorts', 'breeding', 'weights']) &&
+      checkHub('molecular', ['gel', 'crispr', 'qpcr', 'plate']) &&
+      checkHub('biobank', ['cryobox', 'reagents', 'dilution', 'recipes', 'sop_audit']);
     document.querySelector('.lab-cmd-trigger--mobile')?.click();
     await new Promise((r) => setTimeout(r, 60));
     overflows.cmd_palette = {
@@ -436,10 +501,17 @@ async function verifyZeroDemoAndResponsive(page, label) {
   `);
 
   assert.equal(mobileCheck.nav_5_ok, true, `${label} 5-tab mobile nav fit check failed`);
-  assert.equal(mobileCheck.dark_theme_ok, true, `${label} dark theme toggle failed`);
-  assert.equal(mobileCheck.light_restore_ok, true, `${label} light theme restore failed`);
+  assert.equal(mobileCheck.mobile_hubs_ok, true, `${label} mobile hub card validation failed`);
+  assert.equal(
+    mobileCheck.dark_theme_ok,
+    true,
+    `${label} mobile Settings dark theme toggle failed: ${JSON.stringify(mobileCheck.dark_debug)}`
+  );
+  assert.equal(mobileCheck.light_restore_ok, true, `${label} mobile Settings back & light theme restore failed`);
   delete mobileCheck.nav_5_ok;
+  delete mobileCheck.mobile_hubs_ok;
   delete mobileCheck.dark_theme_ok;
+  delete mobileCheck.dark_debug;
   delete mobileCheck.light_restore_ok;
   for (const [k, dim] of Object.entries(mobileCheck)) {
     assert.ok(dim.sw <= dim.cw, `${label} mobile ${k} overflow: scrollWidth=${dim.sw} > clientWidth=${dim.cw}`);
@@ -451,6 +523,8 @@ async function verifyZeroDemoAndResponsive(page, label) {
     deviceScaleFactor: 1,
     mobile: false
   });
+  await new Promise((r) => setTimeout(r, 100));
+  await page.evalJs(`window.dispatchEvent(new Event('resize'));`);
   await new Promise((r) => setTimeout(r, 60));
 }
 
@@ -653,7 +727,6 @@ async function runFullFeatureWorkflow(page, label) {
     const recipeEditOk = Boolean(fer && fer.querySelector('[name="name"]').value === 'TE Buffer');
     document.querySelector('[data-action="close-modal"]')?.click();
 
-    document.querySelector('[data-action="set-biobank-subtab"][data-subtab="hub"]').click();
     document.querySelector('[data-action="set-biobank-subtab"][data-subtab="sop_audit"]').click();
     document.querySelector('[data-action="open-new-template-modal"]').click();
     const fst = document.querySelector('form[data-form="new-template"]');
@@ -663,7 +736,6 @@ async function runFullFeatureWorkflow(page, label) {
     await new Promise((r) => setTimeout(r, 150));
     const sopCreated = document.body.innerText.includes('RNP 退火 SOP');
 
-    document.querySelector('[data-action="set-biobank-subtab"][data-subtab="hub"]').click();
     document.querySelector('[data-action="set-biobank-subtab"][data-subtab="cryobox"]').click();
     document.querySelector('[data-action="open-new-box-modal"]').click();
     const fb = document.querySelector('form[data-form="new-box"]');
@@ -714,11 +786,15 @@ async function runFullFeatureWorkflow(page, label) {
     // Verify Vision AI API key stays strictly in localStorage and never enters JSON backup export
     document.querySelector('[data-action="open-settings-modal"]')?.click();
     await new Promise((r) => setTimeout(r, 80));
+    document.querySelector('[data-action="settings-select-section"][data-section="vision"]')?.click();
+    await new Promise((r) => setTimeout(r, 80));
     const vForm = document.querySelector('form[data-form="save-vision-ai-config"]');
     if (!vForm) throw new Error('Vision AI config form missing in Settings modal');
     vForm.querySelector('[name="apiKey"]').value = 'test-local-only-vision-key-xyz';
     vForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await new Promise((r) => setTimeout(r, 120));
+    document.querySelector('[data-action="settings-select-section"][data-section="backup"]')?.click();
+    await new Promise((r) => setTimeout(r, 80));
     window.__capturedDownloads = [];
     document.querySelector('[data-action="export-backup"]')?.click();
     await new Promise((r) => setTimeout(r, 200));
@@ -726,13 +802,14 @@ async function runFullFeatureWorkflow(page, label) {
     if (!backupDl || backupDl.text.includes('test-local-only-vision-key-xyz')) {
       throw new Error('Vision AI key leaked into JSON backup or backup export missing');
     }
+    document.querySelector('[data-action="settings-select-section"][data-section="vision"]')?.click();
+    await new Promise((r) => setTimeout(r, 80));
     document.querySelector('[data-action="clear-vision-ai-config"]')?.click();
     await new Promise((r) => setTimeout(r, 80));
     document.querySelector('[data-action="close-modal"]')?.click();
     await new Promise((r) => setTimeout(r, 60));
 
     // Reagent & Antibody Inventory: add p-ERK1/2 primary_ab, cycle stock ok -> low, verify search
-    document.querySelector('[data-action="set-biobank-subtab"][data-subtab="hub"]').click();
     document.querySelector('[data-action="set-biobank-subtab"][data-subtab="reagents"]').click();
     await new Promise((r) => setTimeout(r, 80));
     document.querySelector('[data-action="open-new-reagent-modal"]').click();
@@ -754,7 +831,6 @@ async function runFullFeatureWorkflow(page, label) {
     }
 
     // Dilution Calculator: starts in simplified single + fixed_stock (V1) + P2 (0.2-2 uL) mode
-    document.querySelector('[data-action="set-biobank-subtab"][data-subtab="hub"]').click();
     document.querySelector('[data-action="set-biobank-subtab"][data-subtab="dilution"]').click();
     await new Promise((r) => setTimeout(r, 80));
     const singleDefaultOk =
@@ -951,8 +1027,6 @@ async function runFullFeatureWorkflow(page, label) {
     document.querySelector('[data-action="confirm-delete-submit"]').click();
     await new Promise((r) => setTimeout(r, 150));
 
-    document.querySelector('[data-action="set-molecular-subtab"][data-subtab="hub"]').click();
-    await new Promise((r) => setTimeout(r, 60));
     document.querySelector('[data-action="set-molecular-subtab"][data-subtab="gel"]').click();
     document.querySelector('[data-action="open-new-gel-modal"]').click();
     const ngf = document.querySelector('form[data-form="new-gel"]');
@@ -1315,8 +1389,6 @@ async function runFullFeatureWorkflow(page, label) {
     const weanedOk = document.body.innerText.includes('已离乳建档');
 
     // Batch record cage weights on 2 dates
-    document.querySelector('[data-action="set-animals-subtab"][data-subtab="hub"]').click();
-    await new Promise((r) => setTimeout(r, 60));
     document.querySelector('[data-action="set-animals-subtab"][data-subtab="cohorts"]').click();
     await new Promise((r) => setTimeout(r, 80));
     for (const [dt, val] of [['2026-12-10', '14.5'], ['2026-12-17', '17.8']]) {
@@ -1331,8 +1403,6 @@ async function runFullFeatureWorkflow(page, label) {
       await new Promise((r) => setTimeout(r, 150));
     }
 
-    document.querySelector('[data-action="set-animals-subtab"][data-subtab="hub"]').click();
-    await new Promise((r) => setTimeout(r, 60));
     document.querySelector('[data-action="set-animals-subtab"][data-subtab="weights"]').click();
     await new Promise((r) => setTimeout(r, 120));
     const weightSvg = document.querySelector('.lab-wb-chart-wrap svg')?.outerHTML || '';
@@ -1792,8 +1862,10 @@ async function runFullFeatureWorkflow(page, label) {
     deviceScaleFactor: 2,
     mobile: true
   });
-  await new Promise((r) => setTimeout(r, 100));
+  await new Promise((r) => setTimeout(r, 120));
   const crisprMobileDim = await page.evalJs(`
+    window.dispatchEvent(new Event('resize'));
+    await new Promise((r) => setTimeout(r, 60));
     return {
       sw: document.documentElement.scrollWidth,
       cw: document.documentElement.clientWidth
@@ -1976,13 +2048,51 @@ async function runFullFeatureWorkflow(page, label) {
     deviceScaleFactor: 1,
     mobile: false
   });
+  await new Promise((r) => setTimeout(r, 120));
+  await page.evalJs(`window.dispatchEvent(new Event('resize'));`);
   await new Promise((r) => setTimeout(r, 80));
 
-  // Desktop Escape key back navigation (CryoBox grid -> spatial -> hub, modal close -> input blur -> hub)
-  const escRes = await page.evalJs(`
-    document.querySelector('[data-action="switch-tab"][data-tab="biobank"]').click();
+  // 4a. Desktop Settings Split-Pane & Customizable Shortcuts
+  const shortcutsRes = await page.evalJs(`
+    // Open Settings via Mod+,
+    document.activeElement?.blur?.();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: ',', code: 'Comma', ctrlKey: true, bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 80));
+    const shellOk = Boolean(document.querySelector('.lab-settings-shell'));
+    const navCount = document.querySelectorAll('.lab-settings-nav-item').length;
+    document.querySelector('[data-action="settings-select-section"][data-section="shortcuts"]')?.click();
     await new Promise((r) => setTimeout(r, 60));
-    document.querySelector('[data-action="set-biobank-subtab"][data-subtab="cryobox"]').click();
+
+    // Record Shift+N for new_schedule
+    document.querySelector('[data-action="shortcut-record"][data-shortcut-id="new_schedule"]')?.click();
+    await new Promise((r) => setTimeout(r, 40));
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'N', code: 'KeyN', shiftKey: true, bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 60));
+    const recordedLabel = document.querySelector('[data-action="shortcut-record"][data-shortcut-id="new_schedule"]')?.textContent?.trim() || '';
+
+    // Close modal with Escape
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 60));
+    const closedWithEsc = !document.querySelector('.lab-modal');
+
+    // Alt+2 switches to Animals (default 'cohorts' on desktop)
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: '™', code: 'Digit2', altKey: true, bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 60));
+    const alt2SwitchedAnimals =
+      window.__LAB_STORE__.state.activeTab === 'animals' &&
+      window.__LAB_STORE__.state.animalsSubTab === 'cohorts';
+
+    // Shift+N opens new-schedule modal
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'N', code: 'KeyN', shiftKey: true, bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 60));
+    const shiftNOpensSchedule = Boolean(document.querySelector('form[data-form="new-schedule"]'));
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 60));
+
+    // Escape on CryoBox grid returns to spatial overview and stays on cryobox (not hub)
+    document.querySelector('[data-action="switch-tab"][data-tab="biobank"]')?.click();
+    await new Promise((r) => setTimeout(r, 60));
+    document.querySelector('[data-action="set-biobank-subtab"][data-subtab="cryobox"]')?.click();
     await new Promise((r) => setTimeout(r, 60));
     const backSpatialBtn = document.querySelector('[data-action="set-biobank-view"][data-mode="spatial"]');
     if (backSpatialBtn) {
@@ -1991,79 +2101,192 @@ async function runFullFeatureWorkflow(page, label) {
     }
     document.querySelector('[data-action="open-spatial-box"]')?.click();
     await new Promise((r) => setTimeout(r, 80));
-    const escHintsInGrid = [...document.querySelectorAll('.lab-kbd-hint')].filter((el) => el.textContent.trim() === 'Esc');
-    const singleEscHintOnSpatialBtn =
-      escHintsInGrid.length === 1 &&
-      Boolean(escHintsInGrid[0].closest('[data-action="set-biobank-view"][data-mode="spatial"]'));
+    const zeroKbdHints = document.querySelectorAll('.lab-kbd-hint').length === 0;
     document.activeElement?.blur?.();
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
     await new Promise((r) => setTimeout(r, 80));
     const backToSpatialOk = Boolean(document.querySelector('.lab-spatial-name-card'));
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-    await new Promise((r) => setTimeout(r, 80));
-    const backToBiobankHubOk = document.querySelectorAll('.lab-hub-card').length === 5;
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 60));
+    const staysOnCryobox = window.__LAB_STORE__.state.biobankSubTab === 'cryobox' && document.querySelectorAll('.lab-hub-card').length === 0;
 
-    document.querySelector('[data-action="switch-tab"][data-tab="molecular"]').click();
+    // Reset all shortcuts back to default
+    document.querySelector('[data-action="open-settings-modal"]')?.click();
     await new Promise((r) => setTimeout(r, 60));
-    document.querySelector('[data-action="set-molecular-subtab"][data-subtab="qpcr"]').click();
-    await new Promise((r) => setTimeout(r, 80));
-    document.querySelector('[data-action="open-new-plate-modal"]')?.click();
+    document.querySelector('[data-action="settings-select-section"][data-section="shortcuts"]')?.click();
     await new Promise((r) => setTimeout(r, 60));
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    document.querySelector('[data-action="shortcut-reset-all"]')?.click();
     await new Promise((r) => setTimeout(r, 60));
-    const modalClosedKeptSubpage =
-      !document.querySelector('.lab-modal') &&
-      window.__LAB_STORE__.state.molecularSubTab === 'qpcr';
-
-    // Focus an input if present: 1st Esc blurs without leaving, 2nd Esc returns to Molecular Hub
-    const someInput = document.querySelector('.lab-main input:not([type="hidden"]):not([disabled])');
-    let inputBlurFirstOk = true;
-    if (someInput) {
-      someInput.focus();
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-      await new Promise((r) => setTimeout(r, 60));
-      inputBlurFirstOk = document.activeElement !== someInput && window.__LAB_STORE__.state.molecularSubTab === 'qpcr';
-    }
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-    await new Promise((r) => setTimeout(r, 80));
-    const backToMolecularHubOk = document.querySelectorAll('.lab-hub-card').length === 4;
+    const resetLabel = document.querySelector('[data-action="shortcut-record"][data-shortcut-id="new_schedule"]')?.textContent?.trim() || '';
+    document.querySelector('[data-action="close-modal"]')?.click();
+    await new Promise((r) => setTimeout(r, 60));
 
     return {
-      singleEscHintOnSpatialBtn,
+      shellOk,
+      navCount,
+      recordedLabel,
+      closedWithEsc,
+      alt2SwitchedAnimals,
+      shiftNOpensSchedule,
+      zeroKbdHints,
       backToSpatialOk,
-      backToBiobankHubOk,
-      modalClosedKeptSubpage,
-      inputBlurFirstOk,
-      backToMolecularHubOk
+      staysOnCryobox,
+      resetLabel
     };
   `);
   assert.ok(
-    escRes.singleEscHintOnSpatialBtn &&
-      escRes.backToSpatialOk &&
-      escRes.backToBiobankHubOk &&
-      escRes.modalClosedKeptSubpage &&
-      escRes.inputBlurFirstOk &&
-      escRes.backToMolecularHubOk,
-    `${label} desktop Esc back navigation failed: ${JSON.stringify(escRes)}`
+    shortcutsRes.shellOk &&
+      shortcutsRes.navCount === 6 &&
+      shortcutsRes.recordedLabel.includes('N') &&
+      shortcutsRes.closedWithEsc &&
+      shortcutsRes.alt2SwitchedAnimals &&
+      shortcutsRes.shiftNOpensSchedule &&
+      shortcutsRes.zeroKbdHints &&
+      shortcutsRes.backToSpatialOk &&
+      shortcutsRes.staysOnCryobox &&
+      shortcutsRes.resetLabel === 'N',
+    `${label} Settings split-pane/shortcuts test failed: ${JSON.stringify(shortcutsRes)}`
   );
 
-  // 5. Settings: 09:00 -> 08:30, Client ID, and Clear All Data
+  // 4b. Calendar Cross-Day Spans, Pointer Drag-to-Select & Auto-Archive/Restore
+  const calSpanRes = await page.evalJs(`
+    document.querySelector('[data-action="switch-tab"][data-tab="today"]')?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    document.querySelector('[data-action="today-cal-nav"][data-dir="today"]')?.click();
+    await new Promise((r) => setTimeout(r, 60));
+    document.querySelector('[data-action="today-cal-mode"][data-mode="week"]')?.click();
+    await new Promise((r) => setTimeout(r, 60));
+    const wkCells = [...document.querySelectorAll('.lab-cal-week-card[data-date]')];
+    const startD = wkCells[1]?.dataset?.date || '';
+    const endD = wkCells[3]?.dataset?.date || '';
+    document.querySelector('[data-action="today-cal-mode"][data-mode="month"]')?.click();
+    await new Promise((r) => setTimeout(r, 60));
+
+    // Create pure-range cross-day schedule (empty stepTitle)
+    document.querySelector('[data-action="open-new-schedule-modal"]')?.click();
+    await new Promise((r) => setTimeout(r, 60));
+    const nf = document.querySelector('form[data-form="new-schedule"]');
+    nf.querySelector('[name="scheduleTitle"]').value = '持续给药周期';
+    nf.querySelector('[name="startDate"]').value = startD;
+    nf.querySelector('[name="endDate"]').value = endD;
+    const sageRadio = nf.querySelector('input[name="color"][value="#3F6F58"]');
+    if (sageRadio) sageRadio.checked = true;
+    nf.querySelector('[name="stepTitle"]').value = '';
+    nf.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 150));
+
+    const monthSpanBar = [...document.querySelectorAll('.lab-cal-span-bar')].find((b) => b.textContent.includes('持续给药周期'));
+    const monthSpanOk = Boolean(monthSpanBar);
+
+    document.querySelector('[data-action="today-cal-mode"][data-mode="week"]')?.click();
+    await new Promise((r) => setTimeout(r, 60));
+    const weekSpanBar = [...document.querySelectorAll('.lab-cal-span-bar')].find((b) => b.textContent.includes('持续给药周期'));
+    const weekSpanOk = Boolean(weekSpanBar);
+    weekSpanBar?.click();
+    await new Promise((r) => setTimeout(r, 60));
+    const editModalOpened = Boolean(document.querySelector('form[data-form="edit-schedule"]'));
+    document.querySelector('[data-action="close-modal"]')?.click();
+    await new Promise((r) => setTimeout(r, 60));
+
+    // Pointer drag-to-select date range across 2 visible week cards
+    const dragCells = [...document.querySelectorAll('.lab-cal-week-card[data-date]')];
+    const cellA = dragCells[2];
+    const cellB = dragCells[4];
+    let dragPrefillOk = false;
+    if (cellA && cellB) {
+      cellA.scrollIntoView({ block: 'center' });
+      const rectA = cellA.getBoundingClientRect();
+      const rectB = cellB.getBoundingClientRect();
+      cellA.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 11, button: 0, clientX: rectA.left + rectA.width / 2, clientY: rectA.top + rectA.height / 2, bubbles: true }));
+      cellB.dispatchEvent(new PointerEvent('pointermove', { pointerId: 11, button: 0, clientX: rectB.left + rectB.width / 2, clientY: rectB.top + rectB.height / 2, bubbles: true }));
+      document.dispatchEvent(new PointerEvent('pointerup', { pointerId: 11, button: 0, clientX: rectB.left + rectB.width / 2, clientY: rectB.top + rectB.height / 2, bubbles: true }));
+      await new Promise((r) => setTimeout(r, 80));
+      const df = document.querySelector('form[data-form="new-schedule"]');
+      dragPrefillOk = Boolean(
+        df &&
+        df.querySelector('[name="startDate"]')?.value === cellA.dataset.date &&
+        df.querySelector('[name="endDate"]')?.value === cellB.dataset.date
+      );
+      document.querySelector('[data-action="close-modal"]')?.click();
+      await new Promise((r) => setTimeout(r, 60));
+    }
+
+    // Create expired range schedule -> auto-archives into 已归档排期 -> restore
+    document.querySelector('[data-action="open-new-schedule-modal"]')?.click();
+    await new Promise((r) => setTimeout(r, 60));
+    const ef = document.querySelector('form[data-form="new-schedule"]');
+    ef.querySelector('[name="scheduleTitle"]').value = '历史过期排期';
+    ef.querySelector('[name="startDate"]').value = '2026-01-01';
+    ef.querySelector('[name="endDate"]').value = '2026-01-03';
+    ef.querySelector('[name="stepTitle"]').value = '';
+    ef.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 150));
+
+    document.querySelector('[data-action="today-cal-mode"][data-mode="month"]')?.click();
+    await new Promise((r) => setTimeout(r, 60));
+    const expandAll = document.querySelector('[data-action="toggle-today-schedules"]');
+    if (expandAll && expandAll.getAttribute('aria-expanded') !== 'true') {
+      expandAll.click();
+      await new Promise((r) => setTimeout(r, 60));
+    }
+    const archivedBtn = document.querySelector('[data-action="toggle-today-archived-schedules"]');
+    const archivedCountOk = Boolean(archivedBtn && archivedBtn.textContent.includes('已归档排期 (1)'));
+    archivedBtn?.click();
+    await new Promise((r) => setTimeout(r, 60));
+    const restoreBtn = document.querySelector('.lab-archived-schedules [data-action="toggle-schedule-archived"][data-archived="false"]');
+    const restoreBtnOk = Boolean(restoreBtn);
+    restoreBtn?.click();
+    await new Promise((r) => setTimeout(r, 150));
+    const restoredOutOfArchived =
+      !document.querySelector('[data-action="toggle-today-archived-schedules"]') &&
+      document.body.innerText.includes('历史过期排期');
+
+    return {
+      monthSpanOk,
+      weekSpanOk,
+      editModalOpened,
+      dragPrefillOk,
+      archivedCountOk,
+      restoreBtnOk,
+      restoredOutOfArchived
+    };
+  `);
+  assert.ok(
+    calSpanRes.monthSpanOk &&
+      calSpanRes.weekSpanOk &&
+      calSpanRes.editModalOpened &&
+      calSpanRes.dragPrefillOk &&
+      calSpanRes.archivedCountOk &&
+      calSpanRes.restoreBtnOk &&
+      calSpanRes.restoredOutOfArchived,
+    `${label} calendar span/drag/auto-archive test failed: ${JSON.stringify(calSpanRes)}`
+  );
+
+  // 5. Settings: notifications 09:00 -> 08:30, sync Client ID, backup inline Clear All Data
   const settingsRes = await page.evalJs(`
     document.querySelector('[data-action="open-settings-modal"]').click();
+    await new Promise((r) => setTimeout(r, 60));
+    document.querySelector('[data-action="settings-select-section"][data-section="notifications"]')?.click();
+    await new Promise((r) => setTimeout(r, 60));
     const nf = document.querySelector('form[data-form="save-notification-prefs"]');
     const defaultTime = nf.querySelector('[name="cageReminderTime"]').value;
     nf.querySelector('[name="cageReminderTime"]').value = '08:30';
     nf.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await new Promise((r) => setTimeout(r, 120));
 
+    document.querySelector('[data-action="settings-select-section"][data-section="sync"]')?.click();
+    await new Promise((r) => setTimeout(r, 60));
     const gf = document.querySelector('form[data-form="save-google-client-id"]');
     gf.querySelector('[name="clientId"]').value = 'test-client-id.apps.googleusercontent.com';
     gf.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await new Promise((r) => setTimeout(r, 120));
 
+    document.querySelector('[data-action="settings-select-section"][data-section="backup"]')?.click();
+    await new Promise((r) => setTimeout(r, 60));
     document.querySelector('[data-action="open-clear-all-modal"]').click();
+    await new Promise((r) => setTimeout(r, 60));
     const inlineClearConfirmOk =
-      Boolean(document.querySelector('.lab-modal form[data-form="save-google-client-id"]')) &&
+      Boolean(document.querySelector('.lab-modal [data-action="export-backup"]')) &&
       Boolean(document.querySelector('.lab-modal .lab-inline-confirm'));
     document.querySelector('[data-action="confirm-clear-all-submit"]').click();
     await new Promise((r) => setTimeout(r, 250));
@@ -2168,6 +2391,8 @@ async function verifyCapacitorReadOnly() {
         cw: document.documentElement.clientWidth
       };
       document.querySelector('[data-action="open-settings-modal"]').click();
+      await new Promise((r) => setTimeout(r, 80));
+      document.querySelector('[data-action="settings-select-section"][data-section="sync"]')?.click();
       await new Promise((r) => setTimeout(r, 150));
       const driveConnectVisible = Boolean(document.querySelector('[data-action="drive-connect"]'));
       const credFormHiddenWhenBuiltIn = !document.querySelector('form[data-form="save-google-client-id"]');
@@ -2193,6 +2418,8 @@ async function verifyCapacitorReadOnly() {
       document.querySelector('[data-action="close-modal"]').click();
       await new Promise((r) => setTimeout(r, 80));
       document.querySelector('[data-action="open-settings-modal"]').click();
+      await new Promise((r) => setTimeout(r, 80));
+      document.querySelector('[data-action="settings-select-section"][data-section="sync"]')?.click();
       await new Promise((r) => setTimeout(r, 120));
       const manualFormShownWhenPending = Boolean(document.querySelector('[data-form="android-oauth-manual-callback"]'));
       localStorage.removeItem('lab_google_pkce_pending');

@@ -84,10 +84,8 @@ function renderCryoBoxView(state) {
             class="lab-btn lab-btn--secondary lab-btn--sm"
             data-action="set-biobank-view"
             data-mode="spatial"
-            title="返回空间总览 (Esc)"
           >
             ${iconHtml('arrowLeft', 'w-3 h-3')} 返回空间总览
-            <kbd class="lab-kbd-hint">Esc</kbd>
           </button>
           <select class="lab-select" data-action="select-box" aria-label="选择冻存盒">
             ${state.biobank
@@ -810,8 +808,9 @@ function renderSopAndAuditView(state) {
 }
 
 export function renderBiobankTab(state) {
-  const activeSubTab = state.biobankSubTab || 'hub';
-  if (!['cryobox', 'reagents', 'dilution', 'recipes', 'sop_audit'].includes(activeSubTab)) {
+  const isMobile = Boolean(state.isMobileViewport);
+  const rawSubTab = state.biobankSubTab || (isMobile ? 'hub' : 'cryobox');
+  if (isMobile && !['cryobox', 'reagents', 'dilution', 'recipes', 'sop_audit'].includes(rawSubTab)) {
     return renderModuleHub({
       actionName: 'set-biobank-subtab',
       items: [
@@ -844,6 +843,9 @@ export function renderBiobankTab(state) {
     });
   }
 
+  const activeSubTab = ['cryobox', 'reagents', 'dilution', 'recipes', 'sop_audit'].includes(rawSubTab)
+    ? rawSubTab
+    : 'cryobox';
   const subTitles = {
     cryobox: `空间冻存库 (${state.biobank.length})`,
     reagents: `抗体与试剂库 (${(state.reagents || []).length})`,
@@ -858,14 +860,60 @@ export function renderBiobankTab(state) {
       ? renderSpatialBiobank(state)
       : renderCryoBoxView(state);
 
-  return `
-    <div class="lab-stack-lg">
-      ${renderSubpageBar({
+  const navHeaderHtml = isMobile
+    ? renderSubpageBar({
         backLabel: '返回样本库',
         title: subTitles[activeSubTab],
-        actionName: 'set-biobank-subtab',
-        showEscHint: !(activeSubTab === 'cryobox' && biobankViewMode === 'grid')
-      })}
+        actionName: 'set-biobank-subtab'
+      })
+    : `
+      <div class="lab-subtabs">
+        <button
+          type="button"
+          class="lab-subtab ${activeSubTab === 'cryobox' ? 'is-active' : ''}"
+          data-action="set-biobank-subtab"
+          data-subtab="cryobox"
+        >
+          空间冻存库 (${state.biobank.length})
+        </button>
+        <button
+          type="button"
+          class="lab-subtab ${activeSubTab === 'reagents' ? 'is-active' : ''}"
+          data-action="set-biobank-subtab"
+          data-subtab="reagents"
+        >
+          抗体与试剂库 (${(state.reagents || []).length})
+        </button>
+        <button
+          type="button"
+          class="lab-subtab ${activeSubTab === 'dilution' ? 'is-active' : ''}"
+          data-action="set-biobank-subtab"
+          data-subtab="dilution"
+        >
+          稀释计算器 (${(state.dilutions || []).length})
+        </button>
+        <button
+          type="button"
+          class="lab-subtab ${activeSubTab === 'recipes' ? 'is-active' : ''}"
+          data-action="set-biobank-subtab"
+          data-subtab="recipes"
+        >
+          Buffer / 试剂换算器 (${state.recipes.length})
+        </button>
+        <button
+          type="button"
+          class="lab-subtab ${activeSubTab === 'sop_audit' ? 'is-active' : ''}"
+          data-action="set-biobank-subtab"
+          data-subtab="sop_audit"
+        >
+          SOP 模板与变更记录 (${state.templates.length})
+        </button>
+      </div>
+    `;
+
+  return `
+    <div class="lab-stack-lg">
+      ${navHeaderHtml}
 
       ${
         activeSubTab === 'cryobox'

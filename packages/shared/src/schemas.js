@@ -663,6 +663,14 @@ export function validateTemplate(input) {
 /**
  * 4B. 日程排期 (schedules/{scheduleId}.json)
  */
+export const SCHEDULE_COLORS = [
+  { id: 'blue', label: '科研蓝', hex: '#1E5A94' },
+  { id: 'sage', label: '鼠尾草绿', hex: '#3F6F58' },
+  { id: 'amber', label: '暖琥珀', hex: '#9E6624' },
+  { id: 'plum', label: '灰紫', hex: '#6B5B8D' },
+  { id: 'slate', label: '青灰', hex: '#3B6E8C' }
+];
+
 export function validateSchedule(input) {
   const errors = [];
   if (!isPlainObject(input)) return fail(['schedule 必须为对象']);
@@ -670,6 +678,21 @@ export function validateSchedule(input) {
   if (!isNonEmptyString(input.scheduleId)) errors.push('scheduleId 不能为空');
   if (!isNonEmptyString(input.title)) errors.push('日程标题 title 不能为空');
   if (!isNonEmptyString(input.startDate)) errors.push('startDate 不能为空');
+  const startDate = String(input.startDate || '').trim();
+  const rawEnd = input.endDate === undefined || input.endDate === null ? '' : String(input.endDate).trim();
+  let endDate = null;
+  if (rawEnd) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(rawEnd)) {
+      errors.push('结束日期格式须为 YYYY-MM-DD');
+    } else if (/^\d{4}-\d{2}-\d{2}$/.test(startDate) && rawEnd < startDate) {
+      errors.push('结束日期不能早于开始日期');
+    } else {
+      endDate = rawEnd;
+    }
+  }
+  const rawColor = isNonEmptyString(input.color) ? String(input.color).trim() : '';
+  const color = /^#[0-9A-Fa-f]{3,8}$/.test(rawColor) ? rawColor : '#1E5A94';
+
   if (!Array.isArray(input.steps)) {
     errors.push('steps 必须为数组');
   } else {
@@ -692,6 +715,12 @@ export function validateSchedule(input) {
 
   return pass({
     ...input,
+    startDate,
+    endDate,
+    color,
+    archived: Boolean(input.archived),
+    archivedAt: isNonEmptyString(input.archivedAt) ? String(input.archivedAt).trim() : null,
+    autoArchiveDisabled: Boolean(input.autoArchiveDisabled),
     templateId: input.templateId || null,
     status: input.status || 'active',
     googleCalendarSyncStatus: input.googleCalendarSyncStatus || 'unconfigured',

@@ -20,6 +20,10 @@ import {
   validateAssay,
   validateTemplate,
   validateSchedule,
+  SCHEDULE_COLORS,
+  isScheduleExpired,
+  computeScheduleDisplayArchived,
+  layoutWeekSpanBars,
   validateRecipe,
   validateAuditLog,
   validateDilution,
@@ -1203,6 +1207,118 @@ test('dilution exact precision, pipette ranges, flexible two-step, and per-row V
   assert.equal(batch.items[1].diluentUl, 27);
   assert.equal(batch.items[1].finalUl, 30);
 });
+
+test('validateSchedule cross-day spans, auto-archive rules, and layoutWeekSpanBars packing', () => {
+  assert.equal(SCHEDULE_COLORS.length, 5);
+
+  // Valid pure-range schedule (steps: [])
+  const pureRange = validateSchedule({
+    scheduleId: 'sched-range-1',
+    title: '持续给药周期',
+    startDate: '2026-12-26',
+    endDate: '2027-01-02',
+    color: '#3F6F58',
+    steps: []
+  });
+  assert.equal(pureRange.ok, true);
+  assert.equal(pureRange.data.endDate, '2027-01-02');
+  assert.equal(pureRange.data.steps.length, 0);
+  assert.equal(pureRange.data.color, '#3F6F58');
+  assert.equal(pureRange.data.archived, false);
+  assert.equal(pureRange.data.autoArchiveDisabled, false);
+
+  // Reject endDate earlier than startDate and invalid format
+  const badOrder = validateSchedule({
+    scheduleId: 'sched-bad-1',
+    title: 'Bad order',
+    startDate: '2026-12-30',
+    endDate: '2026-12-28',
+    steps: []
+  });
+  assert.equal(badOrder.ok, false);
+
+  const badFmt = validateSchedule({
+    scheduleId: 'sched-bad-2',
+    title: 'Bad format',
+    startDate: '2026-12-28',
+    endDate: '2026/12/30',
+    steps: []
+  });
+  assert.equal(badFmt.ok, false);
+
+  // Auto-archive expiration checks
+  assert.equal(isScheduleExpired({ startDate: '2026-12-20', endDate: '2026-12-28', steps: [] }, '2026-12-29'), true);
+  assert.equal(isScheduleExpired({ startDate: '2026-12-20', endDate: '2026-12-29', steps: [] }, '2026-12-29'), false);
+  assert.equal(
+    isScheduleExpired(
+      {
+        startDate: '2026-12-20',
+        endDate: null,
+        steps: [
+          { scheduledDate: '2026-12-20', status: 'completed' },
+          { scheduledDate: '2026-12-25', status: 'skipped' }
+        ]
+      },
+      '2026-12-29'
+    ),
+    true
+  );
+  assert.equal(
+    isScheduleExpired(
+      {
+        startDate: '2026-12-20',
+        endDate: null,
+        steps: [
+          { scheduledDate: '2026-12-20', status: 'completed' },
+          { scheduledDate: '2026-12-25', status: 'pending' }
+        ]
+      },
+      '2026-12-29'
+    ),
+    false
+  );
+  // autoArchiveDisabled prevents expiry unless manually archived
+  const restored = { startDate: '2026-12-01', endDate: '2026-12-05', autoArchiveDisabled: true, archived: false, steps: [] };
+  assert.equal(isScheduleExpired(restored, '2026-12-29'), false);
+  assert.equal(computeScheduleDisplayArchived(restored, '2026-12-29'), false);
+  assert.equal(computeScheduleDisplayArchived({ ...restored, archived: true }, '2026-12-29'), true);
+
+  // layoutWeekSpanBars: multi-week wrapping + greedy track packing + archived flag
+  const weekDays = [
+    { date: '2026-12-28' },
+    { date: '2026-12-29' },
+    { date: '2026-12-30' },
+    { date: '2026-12-31' },
+    { date: '2027-01-01' },
+    { date: '2027-01-02' },
+    { date: '2027-01-03' }
+  ];
+  const laid = layoutWeekSpanBars(
+    weekDays,
+    [
+      { scheduleId: 's1', title: '跨周任务', startDate: '2026-12-26', endDate: '2026-12-30', color: '#1E5A94' },
+      { scheduleId: 's2', title: '同轨不重叠', startDate: '2027-01-01', endDate: '2027-01-05', color: '#3F6F58' },
+      { scheduleId: 's3', title: '重叠任务', startDate: '2026-12-29', endDate: '2027-01-01', color: '#9E6624', archived: true },
+      { scheduleId: 's4', title: '无结束日', startDate: '2026-12-29', endDate: null }
+    ],
+    '2026-12-29'
+  );
+  assert.equal(laid.maxTracks, 2);
+  assert.equal(laid.tracks[0].length, 2);
+  assert.equal(laid.tracks[0][0].scheduleId, 's1');
+  assert.equal(laid.tracks[0][0].startCol, 0);
+  assert.equal(laid.tracks[0][0].span, 3);
+  assert.equal(laid.tracks[0][0].continuesBefore, true);
+  assert.equal(laid.tracks[0][0].continuesAfter, false);
+  assert.equal(laid.tracks[0][1].scheduleId, 's2');
+  assert.equal(laid.tracks[0][1].startCol, 4);
+  assert.equal(laid.tracks[0][1].span, 3);
+  assert.equal(laid.tracks[0][1].continuesBefore, false);
+  assert.equal(laid.tracks[0][1].continuesAfter, true);
+  assert.equal(laid.tracks[1][0].scheduleId, 's3');
+  assert.equal(laid.tracks[1][0].archived, true);
+});
+
 
 
 

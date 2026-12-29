@@ -20,6 +20,16 @@ import {
 } from '../src/utils/themes.js';
 import { parseVisionCryoJson } from '../src/utils/vision-ai.js';
 import {
+  DEFAULT_SHORTCUTS,
+  eventToShortcutCombo,
+  findShortcutConflict,
+  formatShortcutLabel,
+  loadShortcuts,
+  matchesShortcut,
+  resetShortcuts,
+  saveShortcuts
+} from '../src/utils/shortcuts.js';
+import {
   applyBatchFindReplace,
   applyBatchTissueType,
   createCryoBatchDraft,
@@ -1024,9 +1034,11 @@ test('LabStore.batchSaveCryoSlots persists updates/removals and reloads only the
   assert.equal(savedBox.slots.A2, undefined);
 });
 
-test('LabStore.navigateBack steps out of CryoBox grid -> spatial -> hub and module subpages -> hub', () => {
+test('LabStore.navigateBack steps out of CryoBox grid -> spatial -> hub on mobile and grid -> spatial only on desktop', () => {
   const store = new LabStore();
-  // Biobank 2-step back: cryobox grid -> spatial -> hub -> false
+
+  // Mobile mode: Biobank 2-step back (grid -> spatial -> hub -> false), plus Animals/Molecular subpage -> hub
+  store.state.isMobileViewport = true;
   store.state.activeTab = 'biobank';
   store.state.biobankSubTab = 'cryobox';
   store.state.biobankViewMode = 'grid';
@@ -1040,23 +1052,136 @@ test('LabStore.navigateBack steps out of CryoBox grid -> spatial -> hub and modu
   assert.equal(store.state.biobankSubTab, 'hub');
   assert.equal(store.navigateBack(), false);
 
-  // Animals subpage -> hub -> false
   store.state.activeTab = 'animals';
   store.state.animalsSubTab = 'breeding';
   assert.equal(store.navigateBack(), true);
   assert.equal(store.state.animalsSubTab, 'hub');
   assert.equal(store.navigateBack(), false);
 
-  // Molecular subpage -> hub -> false
   store.state.activeTab = 'molecular';
   store.state.molecularSubTab = 'qpcr';
   assert.equal(store.navigateBack(), true);
   assert.equal(store.state.molecularSubTab, 'hub');
   assert.equal(store.navigateBack(), false);
 
-  // Today tab -> false
   store.state.activeTab = 'today';
   assert.equal(store.navigateBack(), false);
+
+  // Desktop mode: setViewportMode(false) converts 'hub' subtabs to defaults; navigateBack leaves grid -> spatial then returns false
+  store.state.animalsSubTab = 'hub';
+  store.state.molecularSubTab = 'hub';
+  store.state.biobankSubTab = 'hub';
+  store.setViewportMode(false);
+  assert.equal(store.state.isMobileViewport, false);
+  assert.equal(store.state.animalsSubTab, 'cohorts');
+  assert.equal(store.state.molecularSubTab, 'gel');
+  assert.equal(store.state.biobankSubTab, 'cryobox');
+
+  store.state.activeTab = 'biobank';
+  store.state.biobankSubTab = 'cryobox';
+  store.state.biobankViewMode = 'grid';
+  assert.equal(store.navigateBack(), true);
+  assert.equal(store.state.biobankViewMode, 'spatial');
+  assert.equal(store.navigateBack(), false);
+  assert.equal(store.state.biobankSubTab, 'cryobox');
+});
+
+test('shortcuts utility resolves event.code (incl. macOS Alt+Digit), detects conflicts, persists, and formats labels', () => {
+  assert.equal(DEFAULT_SHORTCUTS.length, 9);
+
+  // macOS Option+1 sends key='¡' while code='Digit1'
+  assert.equal(eventToShortcutCombo({ altKey: true, key: '¡', code: 'Digit1' }), 'Alt+1');
+  assert.equal(eventToShortcutCombo({ ctrlKey: true, key: 'k', code: 'KeyK' }), 'Mod+K');
+  assert.equal(eventToShortcutCombo({ metaKey: true, key: ',', code: 'Comma' }), 'Mod+,');
+  assert.equal(eventToShortcutCombo({ key: 'Escape', code: 'Escape' }), 'Escape');
+  assert.equal(eventToShortcutCombo({ key: 'Shift', code: 'ShiftLeft' }), '');
+
+  assert.equal(matchesShortcut({ altKey: true, key: '™', code: 'Digit2' }, { combo: 'Alt+2', enabled: true }), true);
+  assert.equal(matchesShortcut({ altKey: true, key: '™', code: 'Digit2' }, { combo: 'Alt+2', enabled: false }), false);
+
+  assert.equal(formatShortcutLabel('Mod+K', true), '⌘K');
+  assert.equal(formatShortcutLabel('Mod+K', false), 'Ctrl+K');
+  assert.equal(formatShortcutLabel('Alt+2', true), '⌥2');
+  assert.equal(formatShortcutLabel('Escape', false), 'Esc');
+
+  const lsMem = new Map();
+  const prevLS = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem: (k) => (lsMem.has(k) ? lsMem.get(k) : null),
+    setItem: (k, v) => lsMem.set(k, String(v)),
+    removeItem: (k) => lsMem.delete(k)
+  };
+  try {
+    const saved = saveShortcuts({ new_schedule: { combo: 'Shift+N', enabled: true } });
+    assert.equal(saved.new_schedule.combo, 'Shift+N');
+    const loaded = loadShortcuts();
+    assert.equal(loaded.new_schedule.combo, 'Shift+N');
+    assert.equal(findShortcutConflict(loaded, 'open_search', 'Shift+N')?.id, 'new_schedule');
+    assert.equal(findShortcutConflict(loaded, 'new_schedule', 'Shift+N'), null);
+    const reset = resetShortcuts();
+    assert.equal(reset.new_schedule.combo, 'N');
+    assert.equal(loadShortcuts().new_schedule.combo, 'N');
+  } finally {
+    globalThis.localStorage = prevLS;
+  }
+});
+
+test('LabStore.autoArchiveExpiredSchedules archives expired range schedules and toggleScheduleArchived keeps them restored', async () => {
+  const mem = new Map();
+  const key = (c, id) => `${c}::${id}`;
+  const adapter = {
+    async list(c) {
+      return [...mem.entries()]
+        .filter(([k]) => k.startsWith(`${c}::`))
+        .map(([, v]) => structuredClone(v));
+    },
+    async get(c, id) {
+      return mem.has(key(c, id)) ? structuredClone(mem.get(key(c, id))) : null;
+    },
+    async put(c, doc) {
+      const id = doc.scheduleId || doc.id || 'x';
+      mem.set(key(c, id), structuredClone(doc));
+      return doc;
+    },
+    async delete(c, id) {
+      mem.delete(key(c, id));
+    },
+    async clearAll() {
+      mem.clear();
+    }
+  };
+  mem.set(
+    key('schedules', 'sched-exp-1'),
+    {
+      scheduleId: 'sched-exp-1',
+      title: '历史过期排期',
+      startDate: '2026-01-01',
+      endDate: '2026-01-03',
+      color: '#1E5A94',
+      archived: false,
+      archivedAt: null,
+      autoArchiveDisabled: false,
+      status: 'active',
+      steps: []
+    }
+  );
+
+  const store = new LabStore();
+  store.adapter = adapter;
+
+  await store.reloadCollections(['schedules']);
+  assert.equal(store.state.schedules[0].archived, true);
+  assert.ok(store.state.schedules[0].archivedAt);
+
+  const restoredOk = await store.toggleScheduleArchived('sched-exp-1', false);
+  assert.equal(restoredOk, true);
+  assert.equal(store.state.schedules[0].archived, false);
+  assert.equal(store.state.schedules[0].autoArchiveDisabled, true);
+
+  // Reloading must NOT re-archive after explicit user restore
+  await store.reloadCollections(['schedules']);
+  assert.equal(store.state.schedules[0].archived, false);
+  assert.equal(store.state.schedules[0].autoArchiveDisabled, true);
 });
 
 

@@ -1,5 +1,6 @@
 import {
   deepClone,
+  isScheduleExpired,
   toLocalDateString,
   validateSchedule
 } from '../../../shared/src/index.js';
@@ -25,6 +26,12 @@ import { createDefaultDilutionDraft } from '../components/DilutionCalculator.js'
 import { createDefaultCrisprDraft } from '../components/CrisprQcWorkbench.js';
 import { uid } from '../utils/dom.js';
 import {
+  findShortcutConflict,
+  loadShortcuts,
+  resetShortcuts,
+  saveShortcuts
+} from '../utils/shortcuts.js';
+import {
   getThemeMeta,
   getToggledThemeId,
   normalizeThemeId
@@ -43,6 +50,14 @@ function safeReadTheme() {
   } catch (_err) {
     return normalizeThemeId('');
   }
+}
+
+export function detectIsMobileViewport() {
+  if (typeof window === 'undefined') return false;
+  if (typeof window.matchMedia === 'function') {
+    return window.matchMedia('(max-width: 780px)').matches;
+  }
+  return Number(window.innerWidth || 1280) <= 780;
 }
 
 const clone = deepClone;
@@ -112,6 +127,7 @@ export class LabStore {
       }
     };
 
+    const initialMobile = detectIsMobileViewport();
     this.listeners = new Set();
     this.state = {
       ready: false,
@@ -120,11 +136,13 @@ export class LabStore {
       desktopDataDir: '',
       mcpConfigSnippet: '',
       theme: safeReadTheme(), // 7-theme ID, default 'tongji-light'
+      isMobileViewport: initialMobile,
+      shortcuts: loadShortcuts(),
       activeTab: 'today', // 'today' | 'animals' | 'molecular' | 'biobank' | 'notebook'
-      animalsSubTab: 'hub', // 'hub' | 'cohorts' | 'breeding' | 'weights'
-      molecularSubTab: 'hub', // 'hub' | 'gel' | 'crispr' | 'qpcr' | 'plate'
+      animalsSubTab: initialMobile ? 'hub' : 'cohorts', // 'hub' | 'cohorts' | 'breeding' | 'weights'
+      molecularSubTab: initialMobile ? 'hub' : 'gel', // 'hub' | 'gel' | 'crispr' | 'qpcr' | 'plate'
       gelCategory: 'agarose', // 'agarose' | 'wb'
-      biobankSubTab: 'hub', // 'hub' | 'cryobox' | 'reagents' | 'dilution' | 'recipes' | 'sop_audit'
+      biobankSubTab: initialMobile ? 'hub' : 'cryobox', // 'hub' | 'cryobox' | 'reagents' | 'dilution' | 'recipes' | 'sop_audit'
       cryoBoxDisplayMode: 'grid', // 'grid' | 'table'
       cryoBatchDraft: null,
 
@@ -147,6 +165,7 @@ export class LabStore {
       todayCalendarCursor: null,
       todayCalendarFilter: 'all', // 'all' | 'step' | 'cage_check' | 'breeding_milestone'
       todaySchedulesExpanded: false,
+      todayArchivedSchedulesExpanded: false,
       animalFilter: 'all', // 'all' | 'due'
       selectedCohortFilter: 'all',
       highlightedCageId: null,
@@ -458,6 +477,10 @@ export class LabStore {
         : [];
     }
 
+    if (patch.schedules) {
+      patch.schedules = await this.autoArchiveExpiredSchedules(patch.schedules);
+    }
+
     this.setState(patch);
 
     const schedules = patch.schedules ?? this.state.schedules;
@@ -547,7 +570,7 @@ export class LabStore {
       } else if (item.id === 'act-toggle-theme') {
         this.toggleTheme();
       } else if (item.id === 'act-open-theme-picker') {
-        this.setState({ modal: { type: 'theme-picker' } });
+        this.setState({ modal: { type: 'settings', section: 'appearance', mobileDetail: true } });
       } else if (item.id === 'act-theme-tongji-light') {
         this.setTheme('tongji-light');
       } else if (item.id === 'act-theme-tongji-dark') {
@@ -630,29 +653,89 @@ export class LabStore {
     }
   }
 
+  setViewportMode(isMobile) {
+    const nextMobile = Boolean(isMobile);
+    if (nextMobile === Boolean(this.state.isMobileViewport)) return;
+    const patch = { isMobileViewport: nextMobile };
+    if (!nextMobile) {
+      if (!['cohorts', 'breeding', 'weights'].includes(this.state.animalsSubTab)) {
+        patch.animalsSubTab = 'cohorts';
+      }
+      if (!['gel', 'crispr', 'qpcr', 'plate'].includes(this.state.molecularSubTab)) {
+        patch.molecularSubTab = 'gel';
+      }
+      if (!['cryobox', 'reagents', 'dilution', 'recipes', 'sop_audit'].includes(this.state.biobankSubTab)) {
+        patch.biobankSubTab = 'cryobox';
+      }
+    }
+    this.setState(patch);
+  }
+
+  updateShortcut(id, patch = {}) {
+    const cur = this.state.shortcuts || {};
+    const prevEntry = cur[id] || { combo: '', enabled: true };
+    const nextEntry = {
+      combo: patch.combo !== undefined ? String(patch.combo || '').trim() : prevEntry.combo,
+      enabled: patch.enabled !== undefined ? Boolean(patch.enabled) : prevEntry.enabled !== false
+    };
+    if (nextEntry.enabled && nextEntry.combo) {
+      const conflict = findShortcutConflict(cur, id, nextEntry.combo);
+      if (conflict) {
+        this.toast(`快捷键冲突：该按键已用于「${conflict.label}」`, 'error');
+        return false;
+      }
+    }
+    const nextMap = saveShortcuts({ ...cur, [id]: nextEntry });
+    this.state.shortcuts = nextMap;
+    this.emit('modal');
+    return true;
+  }
+
+  resetAllShortcuts() {
+    this.state.shortcuts = resetShortcuts();
+    this.emit('modal');
+    this.toast('已恢复全部默认快捷键', 'success');
+  }
+
   setActiveTab(tab) {
     const patch = { activeTab: tab, plateBenchMode: false };
-    if (tab === 'animals') patch.animalsSubTab = 'hub';
-    else if (tab === 'molecular') patch.molecularSubTab = 'hub';
-    else if (tab === 'biobank') patch.biobankSubTab = 'hub';
+    if (this.state.isMobileViewport) {
+      if (tab === 'animals') patch.animalsSubTab = 'hub';
+      else if (tab === 'molecular') patch.molecularSubTab = 'hub';
+      else if (tab === 'biobank') patch.biobankSubTab = 'hub';
+    } else {
+      if (tab === 'animals' && !['cohorts', 'breeding', 'weights'].includes(this.state.animalsSubTab)) {
+        patch.animalsSubTab = 'cohorts';
+      } else if (tab === 'molecular' && !['gel', 'crispr', 'qpcr', 'plate'].includes(this.state.molecularSubTab)) {
+        patch.molecularSubTab = 'gel';
+      } else if (
+        tab === 'biobank' &&
+        !['cryobox', 'reagents', 'dilution', 'recipes', 'sop_audit'].includes(this.state.biobankSubTab)
+      ) {
+        patch.biobankSubTab = 'cryobox';
+      }
+    }
     this.setState(patch);
   }
 
   navigateBack() {
-    const { activeTab, biobankSubTab, biobankViewMode, animalsSubTab, molecularSubTab } = this.state;
-    if (activeTab === 'biobank') {
-      if (biobankSubTab === 'cryobox' && biobankViewMode === 'grid') {
-        this.setState({ biobankViewMode: 'spatial', cryoBoxDisplayMode: 'grid', cryoBatchDraft: null });
-        return true;
-      }
-      if (biobankSubTab && biobankSubTab !== 'hub') {
-        this.setState({ biobankSubTab: 'hub' });
-        return true;
-      }
-    } else if (activeTab === 'animals' && animalsSubTab && animalsSubTab !== 'hub') {
+    const { activeTab, biobankSubTab, biobankViewMode, animalsSubTab, molecularSubTab, isMobileViewport } = this.state;
+    if (activeTab === 'biobank' && biobankSubTab === 'cryobox' && biobankViewMode === 'grid') {
+      this.setState({ biobankViewMode: 'spatial', cryoBoxDisplayMode: 'grid', cryoBatchDraft: null });
+      return true;
+    }
+    if (!isMobileViewport) {
+      return false;
+    }
+    if (activeTab === 'biobank' && biobankSubTab && biobankSubTab !== 'hub') {
+      this.setState({ biobankSubTab: 'hub' });
+      return true;
+    }
+    if (activeTab === 'animals' && animalsSubTab && animalsSubTab !== 'hub') {
       this.setState({ animalsSubTab: 'hub' });
       return true;
-    } else if (activeTab === 'molecular' && molecularSubTab && molecularSubTab !== 'hub') {
+    }
+    if (activeTab === 'molecular' && molecularSubTab && molecularSubTab !== 'hub') {
       this.setState({ molecularSubTab: 'hub' });
       return true;
     }
@@ -780,38 +863,70 @@ export class LabStore {
     return true;
   }
 
+  async autoArchiveExpiredSchedules(schedulesList = []) {
+    const today = toLocalDateString(new Date());
+    const out = [];
+    for (const sched of schedulesList || []) {
+      if (sched && !sched.archived && isScheduleExpired(sched, today)) {
+        const next = { ...sched, archived: true, archivedAt: today };
+        const res = validateSchedule(next);
+        if (res.ok) {
+          await this.adapter.put('schedules', res.data).catch(() => {});
+          out.push(res.data);
+          continue;
+        }
+      }
+      out.push(sched);
+    }
+    return out;
+  }
+
   async createScheduleOrStep(payload) {
     const today = toLocalDateString(new Date());
+    const mode = payload.mode === 'existing' && payload.existingScheduleId ? 'existing' : 'new';
     const stepTitle = (payload.stepTitle || '').trim();
-    if (!stepTitle) {
-      this.toast('请填写实验步骤名称', 'error');
-      return false;
-    }
-    const scheduledDate = (payload.scheduledDate || '').trim() || today;
+    const rawSchedTitle = (payload.scheduleTitle || '').trim();
+    const startDate = (payload.startDate || payload.scheduledDate || '').trim() || today;
+    const rawEndDate = (payload.endDate || '').trim();
+    const scheduledDate = (payload.scheduledDate || startDate).trim() || startDate;
     const scheduledTime = (payload.scheduledTime || '').trim() || '09:00';
     const durationMinutes = Math.max(1, Number.parseInt(payload.durationMinutes || '30', 10) || 30);
+    const color = /^#[0-9A-Fa-f]{3,8}$/.test(String(payload.color || '').trim())
+      ? String(payload.color).trim()
+      : '#1E5A94';
     const linkedCohortId = (payload.linkedCohortId || '').trim() || null;
     const linkedCageIds = Array.isArray(payload.linkedCageIds) ? payload.linkedCageIds.filter(Boolean) : [];
     const linkedSamples = Array.isArray(payload.linkedSamples) ? payload.linkedSamples : [];
 
-    const newStep = {
-      stepId: uid('step'),
-      title: stepTitle,
-      offsetLabel: payload.offsetLabel || '自定义',
-      scheduledDate,
-      scheduledTime,
-      durationMinutes,
-      status: 'pending',
-      startedAt: null,
-      completedAt: null,
-      linkedCohortId,
-      linkedCageIds,
-      linkedSamples,
-      observations: []
-    };
+    if (mode === 'existing' && !stepTitle) {
+      this.toast('请填写实验步骤名称', 'error');
+      return false;
+    }
+    if (mode === 'new' && !stepTitle && !rawSchedTitle) {
+      this.toast('请填写排期标题或步骤名称', 'error');
+      return false;
+    }
+
+    const newStep = stepTitle
+      ? {
+          stepId: uid('step'),
+          title: stepTitle,
+          offsetLabel: payload.offsetLabel || '自定义',
+          scheduledDate,
+          scheduledTime,
+          durationMinutes,
+          status: 'pending',
+          startedAt: null,
+          completedAt: null,
+          linkedCohortId,
+          linkedCageIds,
+          linkedSamples,
+          observations: []
+        }
+      : null;
 
     let targetSched;
-    if (payload.mode === 'existing' && payload.existingScheduleId) {
+    if (mode === 'existing') {
       targetSched = clone(this.state.schedules.find((s) => s.scheduleId === payload.existingScheduleId));
       if (!targetSched) {
         this.toast('未找到所选排期', 'error');
@@ -819,15 +934,20 @@ export class LabStore {
       }
       targetSched.steps.push(newStep);
     } else {
-      const scheduleTitle = (payload.scheduleTitle || '').trim() || `${stepTitle} (${scheduledDate})`;
+      const scheduleTitle = rawSchedTitle || `${stepTitle} (${startDate})`;
       targetSched = {
         scheduleId: uid('sched'),
         title: scheduleTitle,
         templateId: null,
-        startDate: scheduledDate,
+        startDate,
+        endDate: rawEndDate || null,
+        color,
+        archived: false,
+        archivedAt: null,
+        autoArchiveDisabled: false,
         status: 'active',
         googleCalendarSyncStatus: 'unconfigured',
-        steps: [newStep]
+        steps: newStep ? [newStep] : []
       };
     }
 
@@ -837,9 +957,71 @@ export class LabStore {
       return false;
     }
     await this.adapter.put('schedules', res.data);
-    this.state.todaySelectedDate = scheduledDate;
+    this.state.todaySelectedDate = newStep ? scheduledDate : startDate;
     await this.reloadAll();
-    this.toast(`已添加实验步骤「${stepTitle}」`, 'success');
+    this.toast(
+      newStep ? `已添加实验步骤「${stepTitle}」` : `已新建排期「${res.data.title}」`,
+      'success'
+    );
+    return true;
+  }
+
+  async updateScheduleMeta(scheduleId, patch = {}) {
+    const sched = clone(this.state.schedules.find((s) => s.scheduleId === scheduleId));
+    if (!sched) {
+      this.toast('未找到目标排期', 'error');
+      return false;
+    }
+    const today = toLocalDateString(new Date());
+    const nextTitle = patch.title !== undefined ? String(patch.title || '').trim() : sched.title;
+    if (!nextTitle) {
+      this.toast('排期标题不能为空', 'error');
+      return false;
+    }
+    const nextStart = patch.startDate !== undefined ? String(patch.startDate || '').trim() : sched.startDate;
+    const nextEndRaw = patch.endDate !== undefined ? String(patch.endDate || '').trim() : (sched.endDate || '');
+    const nextColor = patch.color !== undefined ? String(patch.color || '').trim() : (sched.color || '#1E5A94');
+    sched.title = nextTitle;
+    sched.startDate = nextStart;
+    sched.endDate = nextEndRaw || null;
+    sched.color = /^#[0-9A-Fa-f]{3,8}$/.test(nextColor) ? nextColor : '#1E5A94';
+    if (sched.endDate && sched.endDate >= today) {
+      sched.autoArchiveDisabled = false;
+      sched.archived = false;
+      sched.archivedAt = null;
+    }
+    const res = validateSchedule(sched);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('schedules', res.data);
+    await this.reloadAll();
+    this.toast('已保存排期设置', 'success');
+    return true;
+  }
+
+  async toggleScheduleArchived(scheduleId, archived) {
+    const sched = clone(this.state.schedules.find((s) => s.scheduleId === scheduleId));
+    if (!sched) return false;
+    const today = toLocalDateString(new Date());
+    if (archived) {
+      sched.archived = true;
+      sched.archivedAt = today;
+      sched.autoArchiveDisabled = false;
+    } else {
+      sched.archived = false;
+      sched.archivedAt = null;
+      sched.autoArchiveDisabled = true;
+    }
+    const res = validateSchedule(sched);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('schedules', res.data);
+    await this.reloadAll();
+    this.toast(archived ? '已归档该排期' : '已恢复为进行中排期', 'success');
     return true;
   }
 
@@ -873,7 +1055,7 @@ export class LabStore {
     const sched = clone(this.state.schedules.find((s) => s.scheduleId === scheduleId));
     if (!sched) return false;
     sched.steps = (sched.steps || []).filter((st) => st.stepId !== stepId);
-    if (sched.steps.length === 0) {
+    if (sched.steps.length === 0 && !sched.endDate) {
       await this.adapter.delete('schedules', scheduleId);
       await this.reloadAll();
       this.toast('已删除该步骤及空排期', 'info');
@@ -1142,9 +1324,11 @@ export class LabStore {
   async clearAllData() {
     await this.adapter.clearAll();
     this.syncManager.dirtyQueue?.clear();
-    this.state.animalsSubTab = 'hub';
-    this.state.molecularSubTab = 'hub';
-    this.state.biobankSubTab = 'hub';
+    const isMobile = Boolean(this.state.isMobileViewport);
+    this.state.animalsSubTab = isMobile ? 'hub' : 'cohorts';
+    this.state.molecularSubTab = isMobile ? 'hub' : 'gel';
+    this.state.biobankSubTab = isMobile ? 'hub' : 'cryobox';
+    this.state.todayArchivedSchedulesExpanded = false;
     this.state.cryoBoxDisplayMode = 'grid';
     this.state.cryoBatchDraft = null;
     this.state.highlightedBreedingId = null;

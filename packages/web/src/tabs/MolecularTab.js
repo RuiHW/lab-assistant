@@ -1083,8 +1083,9 @@ export function renderMolecularTab(state) {
   const currentQpcrPlate =
     qpcrPlates.find((p) => p.assayId === state.selectedQpcrPlateId) || qpcrPlates[0];
   const gelCategory = state.gelCategory === 'wb' ? 'wb' : 'agarose';
-  const activeSubTab = state.molecularSubTab || 'hub';
-  if (!['gel', 'crispr', 'qpcr', 'plate'].includes(activeSubTab)) {
+  const isMobile = Boolean(state.isMobileViewport);
+  const rawSubTab = state.molecularSubTab || (isMobile ? 'hub' : 'gel');
+  if (isMobile && !['gel', 'crispr', 'qpcr', 'plate'].includes(rawSubTab)) {
     return renderModuleHub({
       actionName: 'set-molecular-subtab',
       cols: 2,
@@ -1113,6 +1114,7 @@ export function renderMolecularTab(state) {
     });
   }
 
+  const activeSubTab = ['gel', 'crispr', 'qpcr', 'plate'].includes(rawSubTab) ? rawSubTab : 'gel';
   const subTitles = {
     gel: `跑胶分析 (${gels.length + wbs.length})`,
     crispr: `CRISPR 测序质控 (${crisprs.length})`,
@@ -1160,13 +1162,52 @@ export function renderMolecularTab(state) {
     activeContent = renderPlateView(state, plates);
   }
 
-  const mainHtml = `
-    <div class="lab-stack-lg">
-      ${renderSubpageBar({
+  const navHeaderHtml = isMobile
+    ? renderSubpageBar({
         backLabel: '返回分子',
         title: subTitles[activeSubTab],
         actionName: 'set-molecular-subtab'
-      })}
+      })
+    : `
+      <div class="lab-subtabs">
+        <button
+          type="button"
+          class="lab-subtab ${activeSubTab === 'gel' ? 'is-active' : ''}"
+          data-action="set-molecular-subtab"
+          data-subtab="gel"
+        >
+          跑胶分析 (${gels.length + wbs.length})
+        </button>
+        <button
+          type="button"
+          class="lab-subtab ${activeSubTab === 'crispr' ? 'is-active' : ''}"
+          data-action="set-molecular-subtab"
+          data-subtab="crispr"
+        >
+          CRISPR 测序质控 (${crisprs.length})
+        </button>
+        <button
+          type="button"
+          class="lab-subtab ${activeSubTab === 'qpcr' ? 'is-active' : ''}"
+          data-action="set-molecular-subtab"
+          data-subtab="qpcr"
+        >
+          qPCR 定量 (${qpcrPlates.length})
+        </button>
+        <button
+          type="button"
+          class="lab-subtab ${activeSubTab === 'plate' ? 'is-active' : ''}"
+          data-action="set-molecular-subtab"
+          data-subtab="plate"
+        >
+          孔板加样 (${generalPlates.length})
+        </button>
+      </div>
+    `;
+
+  const mainHtml = `
+    <div class="lab-stack-lg">
+      ${navHeaderHtml}
 
       ${activeContent}
     </div>
