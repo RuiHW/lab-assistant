@@ -253,37 +253,40 @@ async function verifyZeroDemoAndResponsive(page, label) {
     const forbiddenHits = ${JSON.stringify(FORBIDDEN_STRINGS)}.filter((s) => html.includes(s));
 
     const counts = {};
+    const hubInfo = {};
     for (const t of ['today', 'animals', 'molecular', 'biobank']) {
       document.querySelector(\`[data-action="switch-tab"][data-tab="\${t}"]\`)?.click();
       await new Promise((r) => setTimeout(r, 40));
       counts[t] = document.body.innerText;
+      if (t !== 'today') {
+        const cards = [...document.querySelectorAll('.lab-hub-card')];
+        hubInfo[t] = cards.map((c) => ({
+          subtab: c.dataset.subtab,
+          title: c.querySelector('.lab-hub-title')?.textContent?.trim() || '',
+          count: c.querySelector('.lab-badge--neutral')?.textContent?.trim() || ''
+        }));
+      }
     }
     document.querySelector('[data-action="switch-tab"][data-tab="today"]')?.click();
+    const checkHub = (tab, expectedIds) =>
+      JSON.stringify((hubInfo[tab] || []).map((c) => c.subtab)) === JSON.stringify(expectedIds) &&
+      (hubInfo[tab] || []).every((c) => c.count === '0');
     return {
       title: document.title,
       forbiddenHits,
-      animalsZero: counts.animals.includes('全部笼位 (0)'),
-      molecularPlateZero: counts.molecular.includes('孔板加样 (0)'),
-      molecularQpcrZero: counts.molecular.includes('qPCR 定量 (0)'),
-      molecularGelZero: counts.molecular.includes('跑胶分析 (0)'),
-      molecularCrisprZero: counts.molecular.includes('CRISPR 测序质控 (0)'),
-      biobankBoxZero: counts.biobank.includes('空间冻存库 (0)'),
-      biobankReagentsZero: counts.biobank.includes('抗体与试剂库 (0)'),
-      biobankDilZero: counts.biobank.includes('稀释计算器 (0)'),
-      biobankRecZero: counts.biobank.includes('Buffer / 试剂换算器 (0)'),
-      biobankSopZero: counts.biobank.includes('SOP 模板与变更记录 (0)'),
+      hubInfo,
+      animalsZero: checkHub('animals', ['cohorts', 'breeding', 'weights']),
+      molecularZero: checkHub('molecular', ['gel', 'crispr', 'qpcr', 'plate']),
+      biobankZero: checkHub('biobank', ['cryobox', 'reagents', 'dilution', 'recipes', 'sop_audit']),
       todayEmpty: counts.today.includes('新建日程 / 步骤') && !counts.today.includes('C57BL/6J')
     };
   `);
 
   assert.deepEqual(state.forbiddenHits, [], `${label}: found forbidden demo strings`);
   assert.ok(state.todayEmpty, `${label}: Today tab not clean empty`);
-  assert.ok(state.animalsZero, `${label}: Animals tab not 0`);
-  assert.ok(state.molecularPlateZero && state.molecularQpcrZero && state.molecularGelZero && state.molecularCrisprZero, `${label}: Molecular tab not 0`);
-  assert.ok(
-    state.biobankBoxZero && state.biobankReagentsZero && state.biobankDilZero && state.biobankRecZero && state.biobankSopZero,
-    `${label}: Biobank subtabs not 0`
-  );
+  assert.ok(state.animalsZero, `${label}: Animals hub cards not 0: ${JSON.stringify(state.hubInfo?.animals)}`);
+  assert.ok(state.molecularZero, `${label}: Molecular hub cards not 0: ${JSON.stringify(state.hubInfo?.molecular)}`);
+  assert.ok(state.biobankZero, `${label}: Biobank hub cards not 0: ${JSON.stringify(state.hubInfo?.biobank)}`);
 
   // Mobile viewport 390x844 horizontal overflow check across all tabs
   await page.cdp('Emulation.setDeviceMetricsOverride', {
@@ -310,16 +313,20 @@ async function verifyZeroDemoAndResponsive(page, label) {
         document.querySelector('[data-action="set-animals-subtab"][data-subtab="breeding"]')?.click();
         await new Promise((r) => setTimeout(r, 50));
         overflows.breeding = { sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth };
+        document.querySelector('[data-action="set-animals-subtab"][data-subtab="hub"]')?.click();
+        await new Promise((r) => setTimeout(r, 40));
         document.querySelector('[data-action="set-animals-subtab"][data-subtab="weights"]')?.click();
         await new Promise((r) => setTimeout(r, 50));
         overflows.weights = { sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth };
+        document.querySelector('[data-action="set-animals-subtab"][data-subtab="hub"]')?.click();
+        await new Promise((r) => setTimeout(r, 40));
         document.querySelector('[data-action="set-animals-subtab"][data-subtab="cohorts"]')?.click();
         await new Promise((r) => setTimeout(r, 30));
       }
       if (t === 'molecular') {
         const subtabOrder = [...document.querySelectorAll('[data-action="set-molecular-subtab"]')].map((el) => el.dataset.subtab);
         if (JSON.stringify(subtabOrder) !== JSON.stringify(['gel', 'crispr', 'qpcr', 'plate'])) {
-          throw new Error('Unexpected molecular subtab order: ' + JSON.stringify(subtabOrder));
+          throw new Error('Unexpected molecular hub order: ' + JSON.stringify(subtabOrder));
         }
         document.querySelector('[data-action="set-molecular-subtab"][data-subtab="gel"]')?.click();
         await new Promise((r) => setTimeout(r, 50));
@@ -361,18 +368,24 @@ async function verifyZeroDemoAndResponsive(page, label) {
           document.documentElement.dataset.scheme === 'light' &&
           document.querySelector('.lab-app')?.getAttribute('data-theme') === 'tongji-light';
         document.querySelector('[data-action="set-gel-category"][data-category="agarose"]')?.click();
+        document.querySelector('[data-action="set-molecular-subtab"][data-subtab="hub"]')?.click();
+        await new Promise((r) => setTimeout(r, 40));
         document.querySelector('[data-action="set-molecular-subtab"][data-subtab="crispr"]')?.click();
         await new Promise((r) => setTimeout(r, 50));
         overflows.crispr = {
           sw: document.documentElement.scrollWidth,
           cw: document.documentElement.clientWidth
         };
+        document.querySelector('[data-action="set-molecular-subtab"][data-subtab="hub"]')?.click();
+        await new Promise((r) => setTimeout(r, 40));
         document.querySelector('[data-action="set-molecular-subtab"][data-subtab="qpcr"]')?.click();
         await new Promise((r) => setTimeout(r, 50));
         overflows.qpcr = {
           sw: document.documentElement.scrollWidth,
           cw: document.documentElement.clientWidth
         };
+        document.querySelector('[data-action="set-molecular-subtab"][data-subtab="hub"]')?.click();
+        await new Promise((r) => setTimeout(r, 40));
         document.querySelector('[data-action="set-molecular-subtab"][data-subtab="plate"]')?.click();
         await new Promise((r) => setTimeout(r, 30));
       }
@@ -383,6 +396,8 @@ async function verifyZeroDemoAndResponsive(page, label) {
           sw: document.documentElement.scrollWidth,
           cw: document.documentElement.clientWidth
         };
+        document.querySelector('[data-action="set-biobank-subtab"][data-subtab="hub"]')?.click();
+        await new Promise((r) => setTimeout(r, 40));
         document.querySelector('[data-action="set-biobank-subtab"][data-subtab="dilution"]')?.click();
         await new Promise((r) => setTimeout(r, 50));
         overflows.dilution = {
@@ -505,6 +520,8 @@ async function runFullFeatureWorkflow(page, label) {
   // 2. Animals: cohort/cage/animal CRUD + Bug #1 regression checks
   const animalRes = await page.evalJs(`
     document.querySelector('[data-action="switch-tab"][data-tab="animals"]').click();
+    await new Promise((r) => setTimeout(r, 60));
+    document.querySelector('[data-action="set-animals-subtab"][data-subtab="cohorts"]').click();
     document.querySelector('[data-action="open-new-cohort-modal"]').click();
     const fc = document.querySelector('form[data-form="new-cohort"]');
     fc.querySelector('[name="name"]').value = 'CRISPR sgRNA 测试组';
@@ -558,6 +575,8 @@ async function runFullFeatureWorkflow(page, label) {
     await new Promise((r) => setTimeout(r, 150));
     const dismissedTodayOk = !document.querySelector('[data-action="quick-check-cage"][data-cage-id="C-201-REN"]');
     document.querySelector('[data-action="switch-tab"][data-tab="animals"]').click();
+    await new Promise((r) => setTimeout(r, 80));
+    document.querySelector('[data-action="set-animals-subtab"][data-subtab="cohorts"]')?.click();
     await new Promise((r) => setTimeout(r, 100));
 
     const beforeAnimalBtns = document.querySelectorAll('[data-action="open-animal-detail"]').length;
@@ -628,6 +647,7 @@ async function runFullFeatureWorkflow(page, label) {
     const recipeEditOk = Boolean(fer && fer.querySelector('[name="name"]').value === 'TE Buffer');
     document.querySelector('[data-action="close-modal"]')?.click();
 
+    document.querySelector('[data-action="set-biobank-subtab"][data-subtab="hub"]').click();
     document.querySelector('[data-action="set-biobank-subtab"][data-subtab="sop_audit"]').click();
     document.querySelector('[data-action="open-new-template-modal"]').click();
     const fst = document.querySelector('form[data-form="new-template"]');
@@ -637,6 +657,7 @@ async function runFullFeatureWorkflow(page, label) {
     await new Promise((r) => setTimeout(r, 150));
     const sopCreated = document.body.innerText.includes('RNP 退火 SOP');
 
+    document.querySelector('[data-action="set-biobank-subtab"][data-subtab="hub"]').click();
     document.querySelector('[data-action="set-biobank-subtab"][data-subtab="cryobox"]').click();
     document.querySelector('[data-action="open-new-box-modal"]').click();
     const fb = document.querySelector('form[data-form="new-box"]');
@@ -705,6 +726,7 @@ async function runFullFeatureWorkflow(page, label) {
     await new Promise((r) => setTimeout(r, 60));
 
     // Reagent & Antibody Inventory: add p-ERK1/2 primary_ab, cycle stock ok -> low, verify search
+    document.querySelector('[data-action="set-biobank-subtab"][data-subtab="hub"]').click();
     document.querySelector('[data-action="set-biobank-subtab"][data-subtab="reagents"]').click();
     await new Promise((r) => setTimeout(r, 80));
     document.querySelector('[data-action="open-new-reagent-modal"]').click();
@@ -726,6 +748,7 @@ async function runFullFeatureWorkflow(page, label) {
     }
 
     // Dilution Calculator: starts in simplified single + fixed_stock (V1) + P2 (0.2-2 uL) mode
+    document.querySelector('[data-action="set-biobank-subtab"][data-subtab="hub"]').click();
     document.querySelector('[data-action="set-biobank-subtab"][data-subtab="dilution"]').click();
     await new Promise((r) => setTimeout(r, 80));
     const singleDefaultOk =
@@ -922,6 +945,8 @@ async function runFullFeatureWorkflow(page, label) {
     document.querySelector('[data-action="confirm-delete-submit"]').click();
     await new Promise((r) => setTimeout(r, 150));
 
+    document.querySelector('[data-action="set-molecular-subtab"][data-subtab="hub"]').click();
+    await new Promise((r) => setTimeout(r, 60));
     document.querySelector('[data-action="set-molecular-subtab"][data-subtab="gel"]').click();
     document.querySelector('[data-action="open-new-gel-modal"]').click();
     const ngf = document.querySelector('form[data-form="new-gel"]');
@@ -1211,7 +1236,7 @@ async function runFullFeatureWorkflow(page, label) {
     delWbBtn?.click();
     document.querySelector('[data-action="confirm-delete-submit"]')?.click();
     await new Promise((r) => setTimeout(r, 150));
-    const deletedOk = document.body.innerText.includes('Western Blot (蛋白 · kDa) (0)');
+    const deletedOk = document.body.innerText.includes('Western Blot (蛋白) (0)');
     document.querySelector('[data-action="set-gel-category"][data-category="agarose"]')?.click();
     return { canvasOk: true, nonWhiteCount, hasPixels: nonWhiteCount > 20, roiCanvasOk, chartOk, csvOk, deletedOk };
   `);
@@ -1284,6 +1309,8 @@ async function runFullFeatureWorkflow(page, label) {
     const weanedOk = document.body.innerText.includes('已离乳建档');
 
     // Batch record cage weights on 2 dates
+    document.querySelector('[data-action="set-animals-subtab"][data-subtab="hub"]').click();
+    await new Promise((r) => setTimeout(r, 60));
     document.querySelector('[data-action="set-animals-subtab"][data-subtab="cohorts"]').click();
     await new Promise((r) => setTimeout(r, 80));
     for (const [dt, val] of [['2026-12-10', '14.5'], ['2026-12-17', '17.8']]) {
@@ -1298,6 +1325,8 @@ async function runFullFeatureWorkflow(page, label) {
       await new Promise((r) => setTimeout(r, 150));
     }
 
+    document.querySelector('[data-action="set-animals-subtab"][data-subtab="hub"]').click();
+    await new Promise((r) => setTimeout(r, 60));
     document.querySelector('[data-action="set-animals-subtab"][data-subtab="weights"]').click();
     await new Promise((r) => setTimeout(r, 120));
     const weightSvg = document.querySelector('.lab-wb-chart-wrap svg')?.outerHTML || '';
@@ -1661,6 +1690,8 @@ async function runFullFeatureWorkflow(page, label) {
       await new Promise((r) => setTimeout(r, 220));
       const badgeShown = document.body.innerText.includes('已回写动物档案');
       document.querySelector('[data-action="switch-tab"][data-tab="animals"]').click();
+      await new Promise((r) => setTimeout(r, 80));
+      document.querySelector('[data-action="set-animals-subtab"][data-subtab="cohorts"]')?.click();
       await new Promise((r) => setTimeout(r, 100));
       const animalUpdated = document.body.innerText.includes('Edited 50.0%');
       writeBackOk = badgeShown && animalUpdated;
@@ -1766,6 +1797,173 @@ async function runFullFeatureWorkflow(page, label) {
     crisprMobileDim.sw <= crisprMobileDim.cw,
     `${label} mobile CRISPR rendered overflow: scrollWidth=${crisprMobileDim.sw} > clientWidth=${crisprMobileDim.cw}`
   );
+
+  // Mobile 390x844 check: CryoBox 9x9 grid + batch table, CryoPhotoImport modal, and 96-well / qPCR Q3 grids
+  const mobileGridRes = await page.evalJs(`
+    const checkOverflow = (tag) => {
+      const sw = document.documentElement.scrollWidth;
+      const cw = document.documentElement.clientWidth;
+      if (sw > cw + 2) throw new Error(tag + ' page overflow: ' + sw + ' > ' + cw);
+      return { sw, cw };
+    };
+    const checkGridScroll = (tag, sel) => {
+      const el = document.querySelector(sel);
+      if (!el) throw new Error(tag + ' missing grid scroll element: ' + sel);
+      if (el.scrollWidth > el.clientWidth + 2) {
+        throw new Error(tag + ' scroll overflow: ' + el.scrollWidth + ' > ' + el.clientWidth);
+      }
+      return { sw: el.scrollWidth, cw: el.clientWidth };
+    };
+
+    // 1. CryoBox 9x9 grid + batch table
+    document.querySelector('[data-action="switch-tab"][data-tab="biobank"]').click();
+    await new Promise((r) => setTimeout(r, 60));
+    document.querySelector('[data-action="set-biobank-subtab"][data-subtab="cryobox"]').click();
+    await new Promise((r) => setTimeout(r, 80));
+    const targetBox = (window.__LAB_STORE__.state.biobank || []).find((b) => b.name === 'Box-sgRNA-1') || window.__LAB_STORE__.state.biobank[0];
+    if (!targetBox) throw new Error('No biobank box found for mobile grid test');
+    await window.__LAB_STORE__.updateCryoSlot(targetBox.boxId, 'A1', { label: 's91-Control-Liver-LongLabel-001', tissueType: '肝脏' });
+    await window.__LAB_STORE__.updateCryoSlot(targetBox.boxId, 'A2', { label: 's91-Model-Serum-002', tissueType: '血清' });
+    await window.__LAB_STORE__.updateCryoSlot(targetBox.boxId, 'B1', { label: 's91-Treat-Brain-003', tissueType: '海马' });
+    const backSpatialBtn = document.querySelector('[data-action="set-biobank-view"][data-mode="spatial"]');
+    if (backSpatialBtn) {
+      backSpatialBtn.click();
+      await new Promise((r) => setTimeout(r, 80));
+    }
+    const openBoxBtn = document.querySelector(\`[data-action="open-spatial-box"][data-box-id="\${targetBox.boxId}"]\`);
+    if (!openBoxBtn) throw new Error('Missing open-spatial-box button for ' + targetBox.boxId);
+    openBoxBtn.click();
+    await new Promise((r) => setTimeout(r, 100));
+    const cryoGridPage = checkOverflow('cryobox-grid');
+    const cryoGridScroll = checkGridScroll('cryobox-grid', '.lab-grid-scroll');
+    document.querySelector('[data-grid-id="biobank-grid"][data-coord="A2"]')?.click();
+    await new Promise((r) => setTimeout(r, 60));
+    const selectedBarText = document.querySelector('.lab-cryo-selected-bar')?.innerText || '';
+    const selectedBarOk = selectedBarText.includes('A2') && selectedBarText.includes('s91-Model-Serum-002');
+    if (!selectedBarOk) throw new Error('Selected bar mismatch: ' + selectedBarText);
+
+    // 2. Switch to inline batch table editing
+    document.querySelector('[data-action="set-cryobox-display-mode"][data-mode="table"]').click();
+    await new Promise((r) => setTimeout(r, 80));
+    const cryoTablePage = checkOverflow('cryobox-table');
+    const b1Input = document.querySelector('[data-action="cryo-table-cell-input"][data-coord="B1"][data-field="label"]');
+    if (!b1Input) throw new Error('Missing B1 inline label input');
+    b1Input.value = 's91-Treat-Brain-Edited';
+    b1Input.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 40));
+    const dirtyBadgeShown = (document.querySelector('[data-cryo-batch-dirty-badge]')?.innerText || '').includes('有未保存改动');
+    if (!dirtyBadgeShown) throw new Error('Dirty badge did not update in-place');
+
+    const findInp = document.querySelector('[data-action="cryo-table-tool-input"][data-field="findText"]');
+    const replInp = document.querySelector('[data-action="cryo-table-tool-input"][data-field="replaceText"]');
+    findInp.value = 's91';
+    findInp.dispatchEvent(new Event('input', { bubbles: true }));
+    replInp.value = 's1';
+    replInp.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector('[data-action="cryo-table-find-replace"]').click();
+    await new Promise((r) => setTimeout(r, 60));
+
+    const tisInp = document.querySelector('[data-action="cryo-table-tool-input"][data-field="batchTissueType"]');
+    tisInp.value = '脑组织';
+    tisInp.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector('[data-action="cryo-table-batch-tissue"]').click();
+    await new Promise((r) => setTimeout(r, 60));
+
+    document.querySelector('[data-action="cryo-table-save-all"]').click();
+    await new Promise((r) => setTimeout(r, 150));
+    const savedBox = window.__LAB_STORE__.state.biobank.find((b) => b.boxId === targetBox.boxId);
+    const batchSavedOk =
+      savedBox?.slots?.A1?.label === 's1-Control-Liver-LongLabel-001' &&
+      savedBox?.slots?.A2?.label === 's1-Model-Serum-002' &&
+      savedBox?.slots?.B1?.label === 's1-Treat-Brain-Edited' &&
+      savedBox?.slots?.A1?.tissueType === '脑组织' &&
+      savedBox?.slots?.B1?.tissueType === '脑组织';
+    if (!batchSavedOk) throw new Error('CryoBox batch save mismatch: ' + JSON.stringify(savedBox?.slots));
+
+    // 3. CryoPhotoImport modal on 390x844
+    document.querySelector('[data-action="set-biobank-view"][data-mode="spatial"]')?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    document.querySelector('[data-action="open-cryo-photo-modal"][data-mode="new"]').click();
+    await new Promise((r) => setTimeout(r, 80));
+    document.querySelector('[data-action="cryo-photo-enter-manual"]').click();
+    await new Promise((r) => setTimeout(r, 80));
+    const photoBoxName = document.querySelector('[data-action="cryo-photo-meta"][data-field="boxName"]');
+    photoBoxName.value = 'Photo-Batch-E2E';
+    photoBoxName.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector('[data-action="cryo-photo-select-cell"][data-coord="A1"]')?.click();
+    await new Promise((r) => setTimeout(r, 40));
+    const pa1 = document.querySelector('[data-action="cryo-photo-cell-input"][data-field="label"]');
+    pa1.value = 's91-Alpha';
+    pa1.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector('[data-action="cryo-photo-select-cell"][data-coord="A2"]')?.click();
+    await new Promise((r) => setTimeout(r, 40));
+    const pa2 = document.querySelector('[data-action="cryo-photo-cell-input"][data-field="label"]');
+    pa2.value = 's91-Beta';
+    pa2.dispatchEvent(new Event('input', { bubbles: true }));
+    const miniGridScroll = checkGridScroll('cryo-photo-mini-grid', '.lab-cryo-mini-scroll');
+
+    document.querySelector('[data-action="cryo-photo-view-tab"][data-tab="table"]').click();
+    await new Promise((r) => setTimeout(r, 80));
+    const pf = document.querySelector('[data-action="cryo-photo-tool-input"][data-field="findText"]');
+    const pr = document.querySelector('[data-action="cryo-photo-tool-input"][data-field="replaceText"]');
+    pf.value = 's91';
+    pf.dispatchEvent(new Event('input', { bubbles: true }));
+    pr.value = 's1';
+    pr.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector('[data-action="cryo-photo-find-replace"]').click();
+    await new Promise((r) => setTimeout(r, 60));
+
+    const pt = document.querySelector('[data-action="cryo-photo-tool-input"][data-field="batchTissueType"]');
+    pt.value = '海马';
+    pt.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector('[data-action="cryo-photo-batch-tissue"]').click();
+    await new Promise((r) => setTimeout(r, 60));
+
+    const pa2Row = document.querySelector('[data-action="cryo-photo-cell-input"][data-coord="A2"][data-field="label"]');
+    if (!pa2Row) throw new Error('Missing CryoPhotoImport table A2 inline input');
+    pa2Row.value = 's1-Beta-Edited';
+    pa2Row.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 40));
+    document.querySelector('[data-action="cryo-photo-commit"]').click();
+    await new Promise((r) => setTimeout(r, 150));
+    const photoSavedBox = window.__LAB_STORE__.state.biobank.find((b) => b.name === 'Photo-Batch-E2E');
+    const photoBatchOk =
+      photoSavedBox?.slots?.A1?.label === 's1-Alpha' &&
+      photoSavedBox?.slots?.A2?.label === 's1-Beta-Edited' &&
+      photoSavedBox?.slots?.A1?.tissueType === '海马' &&
+      photoSavedBox?.slots?.A2?.tissueType === '海马';
+    if (!photoBatchOk) throw new Error('CryoPhotoImport batch save mismatch: ' + JSON.stringify(photoSavedBox?.slots));
+
+    // 4. 96-well plate & qPCR Q3 grid on 390x844
+    document.querySelector('[data-action="switch-tab"][data-tab="molecular"]').click();
+    await new Promise((r) => setTimeout(r, 60));
+    document.querySelector('[data-action="set-molecular-subtab"][data-subtab="qpcr"]').click();
+    await new Promise((r) => setTimeout(r, 80));
+    document.querySelector('[data-action="set-qpcr-step"][data-step="design"]')?.click();
+    await new Promise((r) => setTimeout(r, 100));
+    const qpcrPage = checkOverflow('qpcr-q3');
+    const qpcrScroll = checkGridScroll('qpcr-q3', '.lab-grid-scroll');
+
+    document.querySelector('[data-action="set-molecular-subtab"][data-subtab="hub"]').click();
+    await new Promise((r) => setTimeout(r, 60));
+    document.querySelector('[data-action="set-molecular-subtab"][data-subtab="plate"]').click();
+    await new Promise((r) => setTimeout(r, 80));
+    if (!document.querySelector('.lab-grid-scroll')) {
+      document.querySelector('[data-action="open-new-plate-modal"]')?.click();
+      await new Promise((r) => setTimeout(r, 60));
+      document.querySelector('form[data-form="new-plate"]')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    const platePage = checkOverflow('plate-96');
+    const plateScroll = checkGridScroll('plate-96', '.lab-grid-scroll');
+
+    return { cryoGridPage, cryoGridScroll, selectedBarOk, cryoTablePage, dirtyBadgeShown, batchSavedOk, miniGridScroll, photoBatchOk, qpcrPage, qpcrScroll, platePage, plateScroll };
+  `);
+  assert.ok(
+    mobileGridRes.selectedBarOk && mobileGridRes.dirtyBadgeShown && mobileGridRes.batchSavedOk && mobileGridRes.photoBatchOk,
+    `${label} mobile grid/batch verification failed: ${JSON.stringify(mobileGridRes)}`
+  );
+
   await page.cdp('Emulation.setDeviceMetricsOverride', {
     width: 1280,
     height: 800,
@@ -1801,6 +1999,7 @@ async function runFullFeatureWorkflow(page, label) {
       nativeDialogs: window.__nativeDialogCalls,
       clearedOk: (() => {
         document.querySelector('[data-action="switch-tab"][data-tab="animals"]').click();
+        document.querySelector('[data-action="set-animals-subtab"][data-subtab="cohorts"]')?.click();
         return document.body.innerText.includes('全部笼位 (0)');
       })()
     };

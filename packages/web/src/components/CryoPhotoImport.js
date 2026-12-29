@@ -1,5 +1,6 @@
 import { STORAGE_ZONES, formatCoord, rowIndexToLabel } from '../../../shared/src/index.js';
 import { escapeHtml } from '../utils/dom.js';
+import { sortCoordsNaturally } from '../utils/cryo-batch.js';
 import { VISION_PROVIDER_PRESETS, isVisionConfigured, loadVisionConfig } from '../utils/vision-ai.js';
 import { iconHtml } from './Icons.js';
 import { renderModalShell } from './Modal.js';
@@ -32,6 +33,9 @@ export function createDefaultCryoPhotoDraft({ mode = 'new', targetBox = null } =
     slots: {},
     selectedCoord: 'A1',
     viewTab: 'grid', // 'grid' | 'table'
+    findText: '',
+    replaceText: '',
+    batchTissueType: '',
     recognizedCount: 0,
     usedAi: false
   };
@@ -72,7 +76,7 @@ export function renderCryoPhotoModal(state) {
     : null;
 
   const miniGridHtml = (() => {
-    const colStyle = `grid-template-columns: 20px repeat(${cols}, 44px);`;
+    const colStyle = `--mini-cols: ${cols};`;
     let html = `<div class="lab-cryo-mini-scroll"><div class="lab-cryo-mini-grid" style="${colStyle}">`;
     html += `<div class="lab-cryo-mini-head"></div>`;
     for (let c = 0; c < cols; c += 1) {
@@ -94,7 +98,7 @@ export function renderCryoPhotoModal(state) {
         ].filter(Boolean).join(' ');
         const txt = filled ? (s.label || s.animalId || s.tissueType) : '';
         html += `<button type="button" class="${cls}" data-action="cryo-photo-select-cell" data-coord="${coord}" title="${coord}${txt ? ' · ' + escapeHtml(txt) : ''}">
-          <span style="opacity: 0.6;">${coord}</span>
+          <span class="lab-cryo-mini-cell-coord">${coord}</span>
           ${txt ? `<span class="lab-cryo-mini-cell-txt">${escapeHtml(txt)}</span>` : ''}
         </button>`;
       }
@@ -103,37 +107,108 @@ export function renderCryoPhotoModal(state) {
     return html;
   })();
 
-  const tableHtml = slotEntries.length > 0
-    ? `<div class="lab-table-wrap" style="max-height: 250px; overflow-y: auto;">
-        <table class="lab-table">
-          <thead>
-            <tr>
-              <th>坐标</th>
-              <th>标签</th>
-              <th>组织/类型</th>
-              <th>动物号</th>
-              <th>状态</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
-            ${slotEntries
-              .sort((a, b) => a.coord.localeCompare(b.coord, undefined, { numeric: true }))
-              .map(
-                (s) => `
-                  <tr class="${Number(s.confidence ?? 1) < 0.75 ? 'is-flagged' : ''}">
-                    <td class="lab-mono lab-text-strong">${escapeHtml(s.coord)}</td>
-                    <td>${escapeHtml(s.label || '-')}</td>
-                    <td>${escapeHtml(s.tissueType || draft.defaultTissueType || '-')}</td>
-                    <td class="lab-mono">${escapeHtml(s.animalId || '-')}</td>
-                    <td class="lab-text-xs">${Number(s.confidence ?? 1) < 0.75 ? '<span class="lab-badge lab-badge--amber">待核对</span>' : '<span class="lab-badge lab-badge--neutral">已确认</span>'}</td>
-                    <td><button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="cryo-photo-clear-cell" data-coord="${escapeHtml(s.coord)}">移除</button></td>
-                  </tr>
-                `
-              )
-              .join('')}
-          </tbody>
-        </table>
+  const sortedSlotEntries = sortCoordsNaturally(slotEntries.map((s) => s.coord))
+    .map((coord) => draft.slots?.[coord])
+    .filter(Boolean);
+
+  const tableHtml = sortedSlotEntries.length > 0
+    ? `<div class="lab-stack-sm">
+        <div class="lab-batch-toolbar lab-batch-toolbar--compact">
+          <div class="lab-batch-tool-group">
+            <input
+              type="text"
+              class="lab-input lab-input--sm"
+              placeholder="查找（如 s91）"
+              value="${escapeHtml(draft.findText || '')}"
+              data-action="cryo-photo-tool-input"
+              data-field="findText"
+            />
+            <input
+              type="text"
+              class="lab-input lab-input--sm"
+              placeholder="替换为（如 s1）"
+              value="${escapeHtml(draft.replaceText || '')}"
+              data-action="cryo-photo-tool-input"
+              data-field="replaceText"
+            />
+            <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="cryo-photo-find-replace">批量替换</button>
+          </div>
+          <div class="lab-batch-tool-group">
+            <input
+              type="text"
+              class="lab-input lab-input--sm"
+              placeholder="统一样本类型"
+              value="${escapeHtml(draft.batchTissueType || '')}"
+              data-action="cryo-photo-tool-input"
+              data-field="batchTissueType"
+            />
+            <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="cryo-photo-batch-tissue">统一改类型</button>
+          </div>
+        </div>
+        <div class="lab-batch-table lab-batch-table--photo" style="max-height: 280px; overflow-y: auto;">
+          <div class="lab-batch-head">
+            <span>坐标</span>
+            <span>标签</span>
+            <span>组织/类型</span>
+            <span>动物号</span>
+            <span>备注</span>
+            <span>操作</span>
+          </div>
+          ${sortedSlotEntries
+            .map((s) => {
+              const isFlagged = Number(s.confidence ?? 1) < 0.75;
+              return `
+                <div class="lab-batch-row ${isFlagged ? 'is-flagged' : ''}" data-coord="${escapeHtml(s.coord)}">
+                  <span class="lab-batch-coord lab-mono lab-text-strong">
+                    ${escapeHtml(s.coord)}
+                    ${isFlagged ? '<span class="lab-badge lab-badge--amber" data-photo-flag-badge>待核对</span>' : ''}
+                  </span>
+                  <input
+                    type="text"
+                    class="lab-input lab-input--sm"
+                    placeholder="标签"
+                    aria-label="${escapeHtml(s.coord)} 标签"
+                    value="${escapeHtml(s.label || '')}"
+                    data-action="cryo-photo-cell-input"
+                    data-coord="${escapeHtml(s.coord)}"
+                    data-field="label"
+                  />
+                  <input
+                    type="text"
+                    class="lab-input lab-input--sm"
+                    placeholder="组织/类型"
+                    aria-label="${escapeHtml(s.coord)} 组织类型"
+                    value="${escapeHtml(s.tissueType || draft.defaultTissueType || '')}"
+                    data-action="cryo-photo-cell-input"
+                    data-coord="${escapeHtml(s.coord)}"
+                    data-field="tissueType"
+                  />
+                  <input
+                    type="text"
+                    class="lab-input lab-input--sm lab-mono"
+                    placeholder="动物号"
+                    aria-label="${escapeHtml(s.coord)} 动物号"
+                    value="${escapeHtml(s.animalId || '')}"
+                    data-action="cryo-photo-cell-input"
+                    data-coord="${escapeHtml(s.coord)}"
+                    data-field="animalId"
+                  />
+                  <input
+                    type="text"
+                    class="lab-input lab-input--sm"
+                    placeholder="备注"
+                    aria-label="${escapeHtml(s.coord)} 备注"
+                    value="${escapeHtml(s.notes || '')}"
+                    data-action="cryo-photo-cell-input"
+                    data-coord="${escapeHtml(s.coord)}"
+                    data-field="notes"
+                  />
+                  <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="cryo-photo-clear-cell" data-coord="${escapeHtml(s.coord)}">移除</button>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
       </div>`
     : `<div class="lab-empty-inline">尚未录入任何格子。</div>`;
 

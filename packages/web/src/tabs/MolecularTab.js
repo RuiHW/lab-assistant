@@ -8,6 +8,7 @@ import { escapeHtml } from '../utils/dom.js';
 import { iconHtml } from '../components/Icons.js';
 import { renderLabGrid } from '../components/LabGrid.js';
 import { renderModalShell } from '../components/Modal.js';
+import { renderModuleHub, renderSubpageBar } from '../components/ModuleHub.js';
 import {
   DEFAULT_MARKER_PROFILES,
   DEFAULT_PROTEIN_MARKER_PROFILES,
@@ -1082,9 +1083,46 @@ export function renderMolecularTab(state) {
   const currentQpcrPlate =
     qpcrPlates.find((p) => p.assayId === state.selectedQpcrPlateId) || qpcrPlates[0];
   const gelCategory = state.gelCategory === 'wb' ? 'wb' : 'agarose';
-  const activeSubTab = ['gel', 'crispr', 'qpcr', 'plate'].includes(state.molecularSubTab)
-    ? state.molecularSubTab
-    : 'gel';
+  const activeSubTab = state.molecularSubTab || 'hub';
+  if (!['gel', 'crispr', 'qpcr', 'plate'].includes(activeSubTab)) {
+    return renderModuleHub({
+      actionName: 'set-molecular-subtab',
+      cols: 2,
+      items: [
+        {
+          id: 'gel',
+          icon: 'dna',
+          label: '跑胶分析',
+          count: gels.length + wbs.length
+        },
+        {
+          id: 'crispr',
+          icon: 'scissors',
+          label: 'CRISPR 测序质控',
+          count: crisprs.length
+        },
+        {
+          id: 'qpcr',
+          icon: 'barChart',
+          label: 'qPCR 定量',
+          count: qpcrPlates.length
+        },
+        {
+          id: 'plate',
+          icon: 'molecular',
+          label: '孔板加样',
+          count: generalPlates.length
+        }
+      ]
+    });
+  }
+
+  const subTitles = {
+    gel: `跑胶分析 (${gels.length + wbs.length})`,
+    crispr: `CRISPR 测序质控 (${crisprs.length})`,
+    qpcr: `qPCR 定量 (${qpcrPlates.length})`,
+    plate: `孔板加样 (${generalPlates.length})`
+  };
 
   let activeContent = '';
   if (activeSubTab === 'gel') {
@@ -1098,7 +1136,7 @@ export function renderMolecularTab(state) {
             data-category="agarose"
           >
             ${iconHtml('dna', 'w-3 h-3')}
-            <span>琼脂糖凝胶电泳 (DNA · bp) (${gels.length})</span>
+            <span>琼脂糖凝胶 (DNA) (${gels.length})</span>
           </button>
           <button
             type="button"
@@ -1107,7 +1145,7 @@ export function renderMolecularTab(state) {
             data-category="wb"
           >
             ${iconHtml('layers', 'w-3 h-3')}
-            <span>Western Blot (蛋白 · kDa) (${wbs.length})</span>
+            <span>Western Blot (蛋白) (${wbs.length})</span>
           </button>
         </div>
       </div>
@@ -1128,40 +1166,11 @@ export function renderMolecularTab(state) {
 
   const mainHtml = `
     <div class="lab-stack-lg">
-      <div class="lab-subtabs">
-        <button
-          type="button"
-          class="lab-subtab ${activeSubTab === 'gel' ? 'is-active' : ''}"
-          data-action="set-molecular-subtab"
-          data-subtab="gel"
-        >
-          跑胶分析 (${gels.length + wbs.length})
-        </button>
-        <button
-          type="button"
-          class="lab-subtab ${activeSubTab === 'crispr' ? 'is-active' : ''}"
-          data-action="set-molecular-subtab"
-          data-subtab="crispr"
-        >
-          CRISPR 测序质控 (${crisprs.length})
-        </button>
-        <button
-          type="button"
-          class="lab-subtab ${activeSubTab === 'qpcr' ? 'is-active' : ''}"
-          data-action="set-molecular-subtab"
-          data-subtab="qpcr"
-        >
-          qPCR 定量 (${qpcrPlates.length})
-        </button>
-        <button
-          type="button"
-          class="lab-subtab ${activeSubTab === 'plate' ? 'is-active' : ''}"
-          data-action="set-molecular-subtab"
-          data-subtab="plate"
-        >
-          孔板加样 (${generalPlates.length})
-        </button>
-      </div>
+      ${renderSubpageBar({
+        backLabel: '返回分子',
+        title: subTitles[activeSubTab],
+        actionName: 'set-molecular-subtab'
+      })}
 
       ${activeContent}
     </div>

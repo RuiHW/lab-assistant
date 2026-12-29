@@ -55,7 +55,8 @@ export const biobankMethods = {
     this.state.selectedSlotCoord = 'A1';
     this.state.highlightedSlotCoords = [];
     this.state.boxSelectedCoords = [];
-    await this.reloadAll();
+    this.state.cryoBatchDraft = null;
+    await this.reloadCollections(['biobank']);
     this.toast(`已新建 ${dim.data.rows}×${dim.data.cols} 冻存盒「${res.data.name}」`, 'success');
     return true;
   },
@@ -108,7 +109,8 @@ export const biobankMethods = {
       await this.adapter.put('biobank', res.data);
       this.state.selectedBoxId = box.boxId;
       this.state.biobankViewMode = 'grid';
-      await this.reloadAll();
+      this.state.cryoBatchDraft = null;
+      await this.reloadCollections(['biobank']);
       this.toast(`已补充导入 ${added} 个样本${skipped > 0 ? `（保留原有 ${skipped} 格）` : ''}`, 'success');
       return true;
     }
@@ -170,7 +172,8 @@ export const biobankMethods = {
     this.state.selectedSlotCoord = Object.keys(slots)[0] || 'A1';
     this.state.highlightedSlotCoords = [];
     this.state.boxSelectedCoords = [];
-    await this.reloadAll();
+    this.state.cryoBatchDraft = null;
+    await this.reloadCollections(['biobank']);
     this.toast(`已创建冻存盒「${res.data.name}」并导入 ${Object.keys(slots).length} 个样本`, 'success');
     return true;
   },
@@ -206,8 +209,79 @@ export const biobankMethods = {
       return false;
     }
     await this.adapter.put('biobank', res.data);
-    await this.reloadAll();
+    this.state.cryoBatchDraft = null;
+    await this.reloadCollections(['biobank']);
     this.toast(`冻存格 ${coord} 已保存`, 'success');
+    return true;
+  },
+
+  async batchSaveCryoSlots(boxId, draftRows = {}, removedCoords = []) {
+    const box = clone(this.state.biobank.find((b) => b.boxId === boxId));
+    if (!box) {
+      this.toast('未找到目标冻存盒', 'error');
+      return false;
+    }
+    const today = toLocalDateString(new Date());
+    let updatedCount = 0;
+    let removedCount = 0;
+
+    for (const coord of removedCoords || []) {
+      if (box.slots[coord]) {
+        delete box.slots[coord];
+        removedCount += 1;
+      }
+    }
+
+    for (const [coord, row] of Object.entries(draftRows || {})) {
+      if (!row) continue;
+      const existing = box.slots[coord];
+      const tissueType = String(row.tissueType || '').trim() || existing?.tissueType || '冻存样本';
+      const animalId = String(row.animalId || '').trim() || null;
+      const label = String(row.label || '').trim() || `${animalId || ''} ${tissueType}`.trim();
+      const notes = String(row.notes || '').trim();
+      const status = row.status === 'used' ? 'used' : 'stored';
+      const changed =
+        !existing ||
+        existing.label !== label ||
+        existing.tissueType !== tissueType ||
+        (existing.animalId || null) !== animalId ||
+        (existing.notes || '') !== notes ||
+        (existing.status === 'used' ? 'used' : 'stored') !== status;
+      if (changed) {
+        box.slots[coord] = {
+          sampleId: existing?.sampleId || uid('smp'),
+          coord,
+          label,
+          cohortId: existing?.cohortId || null,
+          animalId,
+          tissueType,
+          harvestDate: existing?.harvestDate || today,
+          color: existing?.color || '#3F6F58',
+          status,
+          notes
+        };
+        updatedCount += 1;
+      }
+    }
+
+    if (updatedCount === 0 && removedCount === 0) {
+      this.toast('没有需要保存的改动', 'info');
+      return true;
+    }
+
+    box.updatedAt = today;
+    const res = validateCryoBox(box);
+    if (!res.ok) {
+      this.toast(res.errors.join('；'), 'error');
+      return false;
+    }
+    await this.adapter.put('biobank', res.data);
+    this.state.cryoBatchDraft = null;
+    await this.reloadCollections(['biobank']);
+    this.toast(
+      `已批量保存 ${updatedCount} 条修改${removedCount > 0 ? `，移除 ${removedCount} 格` : ''}`,
+      'success'
+    );
     return true;
   },
 
@@ -232,7 +306,8 @@ export const biobankMethods = {
     box.updatedAt = toLocalDateString(new Date());
     await this.adapter.put('biobank', box);
     this.state.boxSelectedCoords = [];
-    await this.reloadAll();
+    this.state.cryoBatchDraft = null;
+    await this.reloadCollections(['biobank']);
     const label = targetStatus === 'used' ? '已标记为已用完' : targetStatus === 'empty' ? '已清空' : '已恢复为在库';
     this.toast(`已对 ${count} 个冻存格完成「${label}」`, 'success');
   },
@@ -287,7 +362,8 @@ export const biobankMethods = {
     this.state.boxMultiSelectMode = false;
     this.state.selectedBoxId = targetBox.boxId;
     this.state.highlightedSlotCoords = empty.coords;
-    await this.reloadAll();
+    this.state.cryoBatchDraft = null;
+    await this.reloadCollections(['biobank']);
     this.toast(`已将 ${movedEntries.length} 个样本移入「${targetBox.name}」(${empty.coords.join(', ')})`, 'success');
     return true;
   },
@@ -319,7 +395,7 @@ export const biobankMethods = {
       return false;
     }
     await this.adapter.put('biobank', res.data);
-    await this.reloadAll();
+    await this.reloadCollections(['biobank']);
     this.toast(`已更新冻存盒「${res.data.name}」`, 'success');
     return true;
   },
@@ -331,8 +407,9 @@ export const biobankMethods = {
       this.state.selectedSlotCoord = 'A1';
       this.state.highlightedSlotCoords = [];
       this.state.boxSelectedCoords = [];
+      this.state.cryoBatchDraft = null;
     }
-    await this.reloadAll();
+    await this.reloadCollections(['biobank']);
     this.toast('已删除冻存盒', 'info');
     return true;
   },
@@ -356,7 +433,7 @@ export const biobankMethods = {
     await this.adapter.put('recipes', res.data);
     this.state.selectedRecipeId = res.data.recipeId;
     this.state.recipeTargetVolumeMl = res.data.baseVolumeMl;
-    await this.reloadAll();
+    await this.reloadCollections(['recipes']);
     this.toast(`已新增配方「${res.data.name}」`, 'success');
     return true;
   },
@@ -381,7 +458,7 @@ export const biobankMethods = {
     }
     await this.adapter.put('recipes', res.data);
     this.state.recipeTargetVolumeMl = res.data.baseVolumeMl;
-    await this.reloadAll();
+    await this.reloadCollections(['recipes']);
     this.toast(`已更新配方「${res.data.name}」`, 'success');
     return true;
   },
@@ -392,7 +469,7 @@ export const biobankMethods = {
       this.state.selectedRecipeId = null;
       this.state.recipeTargetVolumeMl = null;
     }
-    await this.reloadAll();
+    await this.reloadCollections(['recipes']);
     this.toast('已删除配方', 'info');
     return true;
   },
@@ -418,7 +495,7 @@ export const biobankMethods = {
       return false;
     }
     await this.adapter.put('templates', res.data);
-    await this.reloadAll();
+    await this.reloadCollections(['templates']);
     this.toast(`已新增 SOP 模板「${res.data.name}」`, 'success');
     return true;
   },
@@ -446,14 +523,14 @@ export const biobankMethods = {
       return false;
     }
     await this.adapter.put('templates', res.data);
-    await this.reloadAll();
+    await this.reloadCollections(['templates']);
     this.toast(`已更新 SOP 模板「${res.data.name}」`, 'success');
     return true;
   },
 
   async deleteTemplate(templateId) {
     await this.adapter.delete('templates', templateId);
-    await this.reloadAll();
+    await this.reloadCollections(['templates']);
     this.toast('已删除 SOP 模板', 'info');
     return true;
   },
@@ -495,7 +572,7 @@ export const biobankMethods = {
       return false;
     }
     await this.adapter.put('schedules', res.data);
-    await this.reloadAll();
+    await this.reloadCollections(['schedules']);
     this.toast(`已套用 SOP「${tpl.name}」，生成 ${res.data.steps.length} 个排期步骤`, 'success', {
       label: '去今天页查看',
       onClick: () => this.setActiveTab('today')
@@ -527,7 +604,7 @@ export const biobankMethods = {
     log.rolledBack = true;
     log.rolledBackAt = new Date().toISOString();
     await this.adapter.put('audit_logs', log);
-    await this.reloadAll();
+    await this.reloadCollections([collection, 'audit_logs']);
     this.toast(`已回滚「${log.targetPath}」至操作前完整快照！`, 'success');
   },
 
@@ -542,7 +619,7 @@ export const biobankMethods = {
       return false;
     }
     await this.adapter.put('reagents', check.data);
-    await this.reloadAll();
+    await this.reloadCollections(['reagents']);
     this.toast(`已录入「${check.data.name}」`, 'success');
     return true;
   },
@@ -561,14 +638,14 @@ export const biobankMethods = {
       return false;
     }
     await this.adapter.put('reagents', check.data);
-    await this.reloadAll();
+    await this.reloadCollections(['reagents']);
     this.toast(`已更新「${check.data.name}」`, 'success');
     return true;
   },
 
   async deleteReagent(reagentId) {
     await this.adapter.delete('reagents', reagentId);
-    await this.reloadAll();
+    await this.reloadCollections(['reagents']);
     this.toast('已删除抗体/试剂记录', 'info');
     return true;
   },

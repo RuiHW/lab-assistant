@@ -9,6 +9,8 @@ import { escapeHtml, formatIsoShort } from '../utils/dom.js';
 import { iconHtml } from '../components/Icons.js';
 import { renderLabGrid } from '../components/LabGrid.js';
 import { renderModalShell } from '../components/Modal.js';
+import { renderModuleHub, renderSubpageBar } from '../components/ModuleHub.js';
+import { createCryoBatchDraft, sortCoordsNaturally } from '../utils/cryo-batch.js';
 import { renderDilutionCalculator } from '../components/DilutionCalculator.js';
 import { renderSpatialBiobank } from '../components/SpatialBiobank.js';
 import { renderCryoPhotoModal } from '../components/CryoPhotoImport.js';
@@ -59,6 +61,20 @@ function renderCryoBoxView(state) {
     }
   }
 
+  const displayMode = state.cryoBoxDisplayMode === 'table' ? 'table' : 'grid';
+  const batchDraft =
+    state.cryoBatchDraft && state.cryoBatchDraft.boxId === box.boxId
+      ? state.cryoBatchDraft
+      : createCryoBatchDraft(box);
+  const allBatchCoords = sortCoordsNaturally(Object.keys(batchDraft.rows || {}));
+  const visibleBatchCoords = allBatchCoords.filter((coord) => {
+    if (!query) return true;
+    const row = batchDraft.rows[coord];
+    if (!row) return false;
+    const hay = `${coord} ${row.label || ''} ${row.animalId || ''} ${row.tissueType || ''} ${row.notes || ''}`.toLowerCase();
+    return hay.includes(query);
+  });
+
   return `
     <div class="lab-stack-lg">
       <section class="lab-toolbar">
@@ -93,13 +109,17 @@ function renderCryoBoxView(state) {
           >
             ${iconHtml('camera', 'w-3 h-3')} 拍照补充导入
           </button>
-          <button
-            type="button"
-            class="lab-btn ${state.boxMultiSelectMode ? 'lab-btn--primary' : 'lab-btn--secondary'} lab-btn--glove"
-            data-action="toggle-box-multiselect"
-          >
-            ${state.boxMultiSelectMode ? '退出多选批量' : '多选批量操作'}
-          </button>
+          ${
+            displayMode === 'grid'
+              ? `<button
+                  type="button"
+                  class="lab-btn ${state.boxMultiSelectMode ? 'lab-btn--primary' : 'lab-btn--secondary'} lab-btn--glove"
+                  data-action="toggle-box-multiselect"
+                >
+                  ${state.boxMultiSelectMode ? '退出多选批量' : '多选批量操作'}
+                </button>`
+              : ''
+          }
           <button type="button" class="lab-btn lab-btn--primary lab-btn--glove" data-action="open-new-box-modal">
             ${iconHtml('plus', 'w-4 h-4')} 新建冻存盒
           </button>
@@ -137,66 +157,237 @@ function renderCryoBoxView(state) {
             />
             ${
               query
-                ? `<span class="lab-badge lab-badge--sage lab-mono">命中 ${matchedCoords.length} 格</span>`
+                ? `<span class="lab-badge lab-badge--sage lab-mono">命中 ${displayMode === 'table' ? visibleBatchCoords.length : matchedCoords.length} 格</span>`
                 : ''
             }
           </div>
-          <div class="lab-text-xs lab-text-muted">${escapeHtml(box.notes || '')}</div>
+          <div class="lab-pill-group lab-pill-group--segmented" role="tablist" aria-label="冻存盒视图切换">
+            <button
+              type="button"
+              class="lab-pill ${displayMode === 'grid' ? 'is-active' : ''}"
+              data-action="set-cryobox-display-mode"
+              data-mode="grid"
+            >
+              盒图视图
+            </button>
+            <button
+              type="button"
+              class="lab-pill ${displayMode === 'table' ? 'is-active' : ''}"
+              data-action="set-cryobox-display-mode"
+              data-mode="table"
+            >
+              表格批量编辑 (${storedCount + usedCount})
+            </button>
+          </div>
         </div>
 
         ${
-          state.boxMultiSelectMode
+          displayMode === 'grid'
             ? `
-              <div class="lab-inset-box lab-inset-box--sage lab-row-between lab-wrap" style="margin-bottom: 16px;">
-                <div class="lab-row-inline">
-                  <span class="lab-text-strong">多选模式：已选中 <span class="lab-mono">${state.boxSelectedCoords.length}</span> 格</span>
-                  ${
-                    state.boxSelectedCoords.length > 0
-                      ? `<button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="clear-box-selection">清空选择</button>`
-                      : ''
-                  }
+              ${
+                state.boxMultiSelectMode
+                  ? `
+                    <div class="lab-inset-box lab-inset-box--sage lab-row-between lab-wrap" style="margin-bottom: 16px;">
+                      <div class="lab-row-inline">
+                        <span class="lab-text-strong">多选模式：已选中 <span class="lab-mono">${state.boxSelectedCoords.length}</span> 格</span>
+                        ${
+                          state.boxSelectedCoords.length > 0
+                            ? `<button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="clear-box-selection">清空选择</button>`
+                            : ''
+                        }
+                      </div>
+                      <div class="lab-btn-row lab-wrap">
+                        <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="batch-mark-slots" data-status="used">
+                          标为已用完
+                        </button>
+                        <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="batch-mark-slots" data-status="stored">
+                          恢复在库
+                        </button>
+                        <div class="lab-row-inline">
+                          <select class="lab-input lab-input--sm" id="batch-move-target-box" aria-label="选择目标冻存盒">
+                            ${state.biobank
+                              .map(
+                                (b) =>
+                                  `<option value="${escapeHtml(b.boxId)}" ${b.boxId === box.boxId ? 'selected' : ''}>${escapeHtml(b.name)} (${escapeHtml(b.specLabel)})</option>`
+                              )
+                              .join('')}
+                          </select>
+                          <button type="button" class="lab-btn lab-btn--primary lab-btn--sm" data-action="batch-move-slots">
+                            批量移至目标盒空位
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  `
+                  : `<div class="lab-cryo-selected-bar">
+                      <span class="lab-badge lab-badge--neutral lab-mono">${escapeHtml(selectedCoord)}</span>
+                      <span class="lab-text-strong lab-cryo-selected-name">${selectedSlot ? escapeHtml(selectedSlot.label || selectedSlot.tissueType) : '空槽位'}</span>
+                      ${selectedSlot?.tissueType ? `<span class="lab-text-xs lab-text-muted">${escapeHtml(selectedSlot.tissueType)}</span>` : ''}
+                      ${selectedSlot?.status === 'used' ? `<span class="lab-badge lab-badge--amber">已用完</span>` : ''}
+                    </div>`
+              }
+
+              ${renderLabGrid({
+                gridId: 'biobank-grid',
+                rows: box.rows,
+                cols: box.cols,
+                mode: 'biobank',
+                itemsByCoord: box.slots || {},
+                selectedCoords: state.boxMultiSelectMode ? state.boxSelectedCoords : [selectedCoord],
+                highlightedCoords: state.highlightedSlotCoords,
+                dimUnmatched: Boolean(query),
+                matchedCoords
+              })}
+            `
+            : `
+              <div class="lab-batch-toolbar">
+                <div class="lab-batch-tool-group">
+                  <input
+                    type="text"
+                    class="lab-input lab-input--sm"
+                    placeholder="查找（如 s91）"
+                    value="${escapeHtml(batchDraft.findText || '')}"
+                    data-action="cryo-table-tool-input"
+                    data-field="findText"
+                  />
+                  <input
+                    type="text"
+                    class="lab-input lab-input--sm"
+                    placeholder="替换为（如 s1）"
+                    value="${escapeHtml(batchDraft.replaceText || '')}"
+                    data-action="cryo-table-tool-input"
+                    data-field="replaceText"
+                  />
+                  <button
+                    type="button"
+                    class="lab-btn lab-btn--secondary lab-btn--sm"
+                    data-action="cryo-table-find-replace"
+                  >
+                    批量替换
+                  </button>
                 </div>
-                <div class="lab-btn-row lab-wrap">
-                  <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="batch-mark-slots" data-status="used">
-                    标为已用完
+                <div class="lab-batch-tool-group">
+                  <input
+                    type="text"
+                    class="lab-input lab-input--sm"
+                    placeholder="统一样本类型"
+                    value="${escapeHtml(batchDraft.batchTissueType || '')}"
+                    data-action="cryo-table-tool-input"
+                    data-field="batchTissueType"
+                  />
+                  <button
+                    type="button"
+                    class="lab-btn lab-btn--secondary lab-btn--sm"
+                    data-action="cryo-table-batch-tissue"
+                  >
+                    统一改类型
                   </button>
-                  <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="batch-mark-slots" data-status="stored">
-                    恢复在库
+                </div>
+                <div class="lab-batch-tool-actions">
+                  <span data-cryo-batch-dirty-badge>${
+                    batchDraft.dirty
+                      ? `<span class="lab-badge lab-badge--amber">有未保存改动</span>`
+                      : ''
+                  }</span>
+                  <button
+                    type="button"
+                    class="lab-btn lab-btn--primary lab-btn--sm"
+                    data-action="cryo-table-save-all"
+                  >
+                    保存全部修改
                   </button>
-                  <div class="lab-row-inline">
-                    <select class="lab-input lab-input--sm" id="batch-move-target-box" aria-label="选择目标冻存盒">
-                      ${state.biobank
-                        .map(
-                          (b) =>
-                            `<option value="${escapeHtml(b.boxId)}" ${b.boxId === box.boxId ? 'selected' : ''}>${escapeHtml(b.name)} (${escapeHtml(b.specLabel)})</option>`
-                        )
-                        .join('')}
-                    </select>
-                    <button type="button" class="lab-btn lab-btn--primary lab-btn--sm" data-action="batch-move-slots">
-                      批量移至目标盒空位
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    class="lab-btn lab-btn--ghost lab-btn--sm"
+                    data-action="cryo-table-discard"
+                  >
+                    放弃改动
+                  </button>
                 </div>
               </div>
+              ${
+                batchDraft.removed?.length
+                  ? `<div class="lab-text-xs lab-text-amber" style="margin-bottom: 8px;">已暂移 ${batchDraft.removed.length} 格，点击「保存全部修改」后生效</div>`
+                  : ''
+              }
+              ${
+                visibleBatchCoords.length === 0
+                  ? `<div class="lab-empty-inline">${query ? '没有匹配的样本行' : '当前冻存盒暂无样本'}</div>`
+                  : `<div class="lab-batch-table">
+                      <div class="lab-batch-head">
+                        <span>坐标</span>
+                        <span>标签</span>
+                        <span>组织/类型</span>
+                        <span>备注</span>
+                        <span>状态</span>
+                        <span>操作</span>
+                      </div>
+                      ${visibleBatchCoords
+                        .map((coord) => {
+                          const row = batchDraft.rows[coord];
+                          return `
+                            <div class="lab-batch-row" data-coord="${escapeHtml(coord)}">
+                              <span class="lab-batch-coord lab-mono lab-text-strong">${escapeHtml(coord)}</span>
+                              <input
+                                type="text"
+                                class="lab-input lab-input--sm"
+                                placeholder="管标签"
+                                aria-label="${escapeHtml(coord)} 标签"
+                                value="${escapeHtml(row.label || '')}"
+                                data-action="cryo-table-cell-input"
+                                data-coord="${escapeHtml(coord)}"
+                                data-field="label"
+                              />
+                              <input
+                                type="text"
+                                class="lab-input lab-input--sm"
+                                placeholder="组织 / 样本类型"
+                                aria-label="${escapeHtml(coord)} 组织类型"
+                                value="${escapeHtml(row.tissueType || '')}"
+                                data-action="cryo-table-cell-input"
+                                data-coord="${escapeHtml(coord)}"
+                                data-field="tissueType"
+                              />
+                              <input
+                                type="text"
+                                class="lab-input lab-input--sm"
+                                placeholder="备注"
+                                aria-label="${escapeHtml(coord)} 备注"
+                                value="${escapeHtml(row.notes || '')}"
+                                data-action="cryo-table-cell-input"
+                                data-coord="${escapeHtml(coord)}"
+                                data-field="notes"
+                              />
+                              <select
+                                class="lab-input lab-input--sm"
+                                aria-label="${escapeHtml(coord)} 状态"
+                                data-action="cryo-table-cell-input"
+                                data-coord="${escapeHtml(coord)}"
+                                data-field="status"
+                              >
+                                <option value="stored" ${row.status !== 'used' ? 'selected' : ''}>在库</option>
+                                <option value="used" ${row.status === 'used' ? 'selected' : ''}>已用完</option>
+                              </select>
+                              <button
+                                type="button"
+                                class="lab-btn lab-btn--ghost lab-btn--sm"
+                                data-action="cryo-table-remove-row"
+                                data-coord="${escapeHtml(coord)}"
+                              >
+                                移除
+                              </button>
+                            </div>
+                          `;
+                        })
+                        .join('')}
+                    </div>`
+              }
             `
-            : ''
         }
-
-        ${renderLabGrid({
-          gridId: 'biobank-grid',
-          rows: box.rows,
-          cols: box.cols,
-          mode: 'biobank',
-          itemsByCoord: box.slots || {},
-          selectedCoords: state.boxMultiSelectMode ? state.boxSelectedCoords : [selectedCoord],
-          highlightedCoords: state.highlightedSlotCoords,
-          dimUnmatched: Boolean(query),
-          matchedCoords
-        })}
       </section>
 
       ${
-        !state.boxMultiSelectMode
+        displayMode === 'grid' && !state.boxMultiSelectMode
           ? `
             <section class="lab-card">
               <div class="lab-row-between lab-wrap" style="margin-bottom: 16px;">
@@ -617,6 +808,53 @@ function renderSopAndAuditView(state) {
 }
 
 export function renderBiobankTab(state) {
+  const activeSubTab = state.biobankSubTab || 'hub';
+  if (!['cryobox', 'reagents', 'dilution', 'recipes', 'sop_audit'].includes(activeSubTab)) {
+    return renderModuleHub({
+      actionName: 'set-biobank-subtab',
+      items: [
+        {
+          id: 'cryobox',
+          icon: 'biobank',
+          label: '空间冻存库',
+          count: state.biobank.length
+        },
+        {
+          id: 'reagents',
+          icon: 'vial',
+          label: '抗体与试剂库',
+          count: (state.reagents || []).length
+        },
+        {
+          id: 'dilution',
+          icon: 'crosshair',
+          label: '稀释计算器',
+          count: (state.dilutions || []).length
+        },
+        {
+          id: 'recipes',
+          icon: 'flask',
+          label: 'Buffer / 试剂换算器',
+          count: state.recipes.length
+        },
+        {
+          id: 'sop_audit',
+          icon: 'fileText',
+          label: 'SOP 模板与变更记录',
+          count: state.templates.length
+        }
+      ]
+    });
+  }
+
+  const subTitles = {
+    cryobox: `空间冻存库 (${state.biobank.length})`,
+    reagents: `抗体与试剂库 (${(state.reagents || []).length})`,
+    dilution: `稀释计算器 (${(state.dilutions || []).length})`,
+    recipes: `Buffer / 试剂换算器 (${state.recipes.length})`,
+    sop_audit: `SOP 模板与变更记录 (${state.templates.length})`
+  };
+
   const biobankViewMode = state.biobankViewMode === 'grid' ? 'grid' : 'spatial';
   const cryoboxContent =
     biobankViewMode === 'spatial'
@@ -625,57 +863,20 @@ export function renderBiobankTab(state) {
 
   return `
     <div class="lab-stack-lg">
-      <div class="lab-subtabs">
-        <button
-          type="button"
-          class="lab-subtab ${state.biobankSubTab === 'cryobox' ? 'is-active' : ''}"
-          data-action="set-biobank-subtab"
-          data-subtab="cryobox"
-        >
-          空间冻存库 (${state.biobank.length})
-        </button>
-        <button
-          type="button"
-          class="lab-subtab ${state.biobankSubTab === 'reagents' ? 'is-active' : ''}"
-          data-action="set-biobank-subtab"
-          data-subtab="reagents"
-        >
-          抗体与试剂库 (${(state.reagents || []).length})
-        </button>
-        <button
-          type="button"
-          class="lab-subtab ${state.biobankSubTab === 'dilution' ? 'is-active' : ''}"
-          data-action="set-biobank-subtab"
-          data-subtab="dilution"
-        >
-          稀释计算器 (${(state.dilutions || []).length})
-        </button>
-        <button
-          type="button"
-          class="lab-subtab ${state.biobankSubTab === 'recipes' ? 'is-active' : ''}"
-          data-action="set-biobank-subtab"
-          data-subtab="recipes"
-        >
-          Buffer / 试剂换算器 (${state.recipes.length})
-        </button>
-        <button
-          type="button"
-          class="lab-subtab ${state.biobankSubTab === 'sop_audit' ? 'is-active' : ''}"
-          data-action="set-biobank-subtab"
-          data-subtab="sop_audit"
-        >
-          SOP 模板与变更记录 (${state.templates.length})
-        </button>
-      </div>
+      ${renderSubpageBar({
+        backLabel: '返回样本库',
+        title: subTitles[activeSubTab],
+        actionName: 'set-biobank-subtab'
+      })}
 
       ${
-        state.biobankSubTab === 'cryobox'
+        activeSubTab === 'cryobox'
           ? cryoboxContent
-          : state.biobankSubTab === 'reagents'
+          : activeSubTab === 'reagents'
             ? renderReagentInventory(state)
-            : state.biobankSubTab === 'dilution'
+            : activeSubTab === 'dilution'
               ? renderDilutionCalculator(state)
-              : state.biobankSubTab === 'recipes'
+              : activeSubTab === 'recipes'
                 ? renderRecipesView(state)
                 : renderSopAndAuditView(state)
       }

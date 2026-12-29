@@ -20,6 +20,12 @@ import {
 } from '../src/utils/themes.js';
 import { parseVisionCryoJson } from '../src/utils/vision-ai.js';
 import {
+  applyBatchFindReplace,
+  applyBatchTissueType,
+  createCryoBatchDraft,
+  sortCoordsNaturally
+} from '../src/utils/cryo-batch.js';
+import {
   buildTodayWidgetSnapshot,
   syncAndroidTodayWidget
 } from '../src/platform/android-widget.js';
@@ -887,3 +893,134 @@ test('prepareWebDist emits privacy.html, .nojekyll, and injects window.__LAB_CON
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('cryo-batch helpers sort naturally, fix typos via find/replace (full & scoped), and bulk update tissueType', () => {
+  assert.deepEqual(sortCoordsNaturally(['A10', 'A2', 'B1', 'A1']), ['A1', 'A2', 'A10', 'B1']);
+
+  const draft = createCryoBatchDraft({
+    boxId: 'box-1',
+    slots: {
+      A1: { coord: 'A1', label: 's91-Liver', tissueType: '肝脏', animalId: 'M-1', notes: 'n1', status: 'stored', confidence: 0.5 },
+      A2: { coord: 'A2', label: 's91-Serum', tissueType: '血清', animalId: 'M-2', notes: 's91 note', status: 'used', confidence: 0.6 },
+      B1: { coord: 'B1', label: 'Ctrl', tissueType: '肝脏', animalId: '', notes: '', status: 'stored', confidence: 1 }
+    }
+  });
+  assert.deepEqual(Object.keys(draft.rows), ['A1', 'A2', 'B1']);
+
+  const allSlots = {
+    A1: { label: 's91-Liver', tissueType: '肝脏', notes: 'n1', confidence: 0.5 },
+    A2: { label: 's91-Serum', tissueType: '血清', notes: 's91 note', confidence: 0.6 },
+    B1: { label: 'Ctrl', tissueType: '肝脏', notes: '', confidence: 1 }
+  };
+
+  // Scoped find/replace updates only A1 and resets confidence to 1
+  const scoped = applyBatchFindReplace(allSlots, {
+    findText: 's91',
+    replaceText: 's1',
+    coords: ['A1'],
+    fields: ['label', 'notes']
+  });
+  assert.equal(scoped.replacedCount, 1);
+  assert.equal(scoped.nextSlots.A1.label, 's1-Liver');
+  assert.equal(scoped.nextSlots.A1.confidence, 1);
+  assert.equal(scoped.nextSlots.A2.label, 's91-Serum');
+  assert.equal(scoped.nextSlots.A2.confidence, 0.6);
+
+  // Full find/replace across all coords and fields
+  const full = applyBatchFindReplace(allSlots, {
+    findText: 's91',
+    replaceText: 's1',
+    fields: ['label', 'notes']
+  });
+  assert.equal(full.replacedCount, 2);
+  assert.equal(full.nextSlots.A1.label, 's1-Liver');
+  assert.equal(full.nextSlots.A2.label, 's1-Serum');
+  assert.equal(full.nextSlots.A2.notes, 's1 note');
+  assert.equal(full.nextSlots.A2.confidence, 1);
+
+  // Bulk tissueType update (full + scoped, counting only changed rows)
+  const tissueAll = applyBatchTissueType(allSlots, { tissueType: '肝脏' });
+  assert.equal(tissueAll.updatedCount, 1);
+  assert.equal(tissueAll.nextSlots.A2.tissueType, '肝脏');
+  assert.equal(tissueAll.nextSlots.A2.confidence, 1);
+  assert.equal(tissueAll.nextSlots.A1.confidence, 0.5);
+
+  const tissueScoped = applyBatchTissueType(allSlots, { tissueType: '脑组织', coords: ['A1', 'B1'] });
+  assert.equal(tissueScoped.updatedCount, 2);
+  assert.equal(tissueScoped.nextSlots.A1.tissueType, '脑组织');
+  assert.equal(tissueScoped.nextSlots.A2.tissueType, '血清');
+  assert.equal(tissueScoped.nextSlots.B1.tissueType, '脑组织');
+});
+
+test('LabStore.batchSaveCryoSlots persists updates/removals and reloads only the biobank collection', async () => {
+  const mem = new Map();
+  const listCalls = [];
+  const boxId = 'box-batch-1';
+  mem.set(`biobank/${boxId}`, {
+    boxId,
+    name: 'Batch Box',
+    storageZone: '-80℃',
+    freezerName: '1号 -80℃',
+    shelfRack: '上层',
+    freezerLocation: '-80℃ / 1号 -80℃ / 上层',
+    rows: 9,
+    cols: 9,
+    specLabel: '9×9',
+    slots: {
+      A1: { sampleId: 'smp-1', coord: 'A1', label: 's91-A1', tissueType: '肝脏', animalId: null, harvestDate: '2026-12-20', color: '#3F6F58', status: 'stored', notes: '' },
+      A2: { sampleId: 'smp-2', coord: 'A2', label: 's91-A2', tissueType: '血清', animalId: null, harvestDate: '2026-12-20', color: '#3F6F58', status: 'stored', notes: '' }
+    }
+  });
+
+  const adapter = {
+    async list(col) {
+      listCalls.push(col);
+      return Array.from(mem.entries())
+        .filter(([k]) => k.startsWith(`${col}/`))
+        .map(([, v]) => JSON.parse(JSON.stringify(v)));
+    },
+    async get(col, id) {
+      const v = mem.get(`${col}/${id}`);
+      return v ? JSON.parse(JSON.stringify(v)) : null;
+    },
+    async put(col, entity) {
+      const id = entity.boxId || entity.id || entity.key;
+      mem.set(`${col}/${id}`, JSON.parse(JSON.stringify(entity)));
+      return entity;
+    },
+    async delete(col, id) {
+      mem.delete(`${col}/${id}`);
+    },
+    async listMedia() {
+      return [];
+    },
+    async clearAll() {
+      mem.clear();
+    }
+  };
+
+  const store = new LabStore();
+  store.adapter = adapter;
+  await store.reloadAll();
+  listCalls.length = 0;
+
+  const draft = createCryoBatchDraft(store.state.biobank[0]);
+  draft.rows.A1.label = 's1-A1-Fixed';
+  draft.rows.A1.tissueType = '脑组织';
+  draft.rows.A1.status = 'used';
+  delete draft.rows.A2;
+  draft.removed = ['A2'];
+  store.state.cryoBatchDraft = draft;
+
+  const ok = await store.batchSaveCryoSlots(boxId, draft.rows, draft.removed);
+  assert.equal(ok, true);
+  assert.equal(store.state.cryoBatchDraft, null);
+  assert.deepEqual(listCalls, ['biobank']);
+
+  const savedBox = store.state.biobank.find((b) => b.boxId === boxId);
+  assert.equal(savedBox.slots.A1.label, 's1-A1-Fixed');
+  assert.equal(savedBox.slots.A1.tissueType, '脑组织');
+  assert.equal(savedBox.slots.A1.status, 'used');
+  assert.equal(savedBox.slots.A2, undefined);
+});
+
