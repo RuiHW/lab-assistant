@@ -1024,3 +1024,39 @@ test('LabStore.batchSaveCryoSlots persists updates/removals and reloads only the
   assert.equal(savedBox.slots.A2, undefined);
 });
 
+test('LabStore.navigateBack steps out of CryoBox grid -> spatial -> hub and module subpages -> hub', () => {
+  const store = new LabStore();
+  // Biobank 2-step back: cryobox grid -> spatial -> hub -> false
+  store.state.activeTab = 'biobank';
+  store.state.biobankSubTab = 'cryobox';
+  store.state.biobankViewMode = 'grid';
+  store.state.cryoBoxDisplayMode = 'table';
+  store.state.cryoBatchDraft = { boxId: 'b1', rows: {}, removed: [], dirty: true };
+  assert.equal(store.navigateBack(), true);
+  assert.equal(store.state.biobankViewMode, 'spatial');
+  assert.equal(store.state.cryoBoxDisplayMode, 'grid');
+  assert.equal(store.state.cryoBatchDraft, null);
+  assert.equal(store.navigateBack(), true);
+  assert.equal(store.state.biobankSubTab, 'hub');
+  assert.equal(store.navigateBack(), false);
+
+  // Animals subpage -> hub -> false
+  store.state.activeTab = 'animals';
+  store.state.animalsSubTab = 'breeding';
+  assert.equal(store.navigateBack(), true);
+  assert.equal(store.state.animalsSubTab, 'hub');
+  assert.equal(store.navigateBack(), false);
+
+  // Molecular subpage -> hub -> false
+  store.state.activeTab = 'molecular';
+  store.state.molecularSubTab = 'qpcr';
+  assert.equal(store.navigateBack(), true);
+  assert.equal(store.state.molecularSubTab, 'hub');
+  assert.equal(store.navigateBack(), false);
+
+  // Today tab -> false
+  store.state.activeTab = 'today';
+  assert.equal(store.navigateBack(), false);
+});
+
+

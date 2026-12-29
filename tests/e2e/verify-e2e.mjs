@@ -263,30 +263,36 @@ async function verifyZeroDemoAndResponsive(page, label) {
         hubInfo[t] = cards.map((c) => ({
           subtab: c.dataset.subtab,
           title: c.querySelector('.lab-hub-title')?.textContent?.trim() || '',
-          count: c.querySelector('.lab-badge--neutral')?.textContent?.trim() || ''
+          neutralBadgeCount: c.querySelectorAll('.lab-badge--neutral').length
         }));
       }
     }
     document.querySelector('[data-action="switch-tab"][data-tab="today"]')?.click();
+    const st = window.__LAB_STORE__?.state || {};
+    const zeroStateOk = [
+      'cohorts', 'breedings', 'assays', 'biobank', 'reagents', 'dilutions', 'recipes', 'templates', 'schedules'
+    ].every((k) => Array.isArray(st[k]) && st[k].length === 0);
     const checkHub = (tab, expectedIds) =>
       JSON.stringify((hubInfo[tab] || []).map((c) => c.subtab)) === JSON.stringify(expectedIds) &&
-      (hubInfo[tab] || []).every((c) => c.count === '0');
+      (hubInfo[tab] || []).every((c) => c.neutralBadgeCount === 0);
     return {
       title: document.title,
       forbiddenHits,
       hubInfo,
-      animalsZero: checkHub('animals', ['cohorts', 'breeding', 'weights']),
-      molecularZero: checkHub('molecular', ['gel', 'crispr', 'qpcr', 'plate']),
-      biobankZero: checkHub('biobank', ['cryobox', 'reagents', 'dilution', 'recipes', 'sop_audit']),
+      zeroStateOk,
+      animalsClean: checkHub('animals', ['cohorts', 'breeding', 'weights']),
+      molecularClean: checkHub('molecular', ['gel', 'crispr', 'qpcr', 'plate']),
+      biobankClean: checkHub('biobank', ['cryobox', 'reagents', 'dilution', 'recipes', 'sop_audit']),
       todayEmpty: counts.today.includes('新建日程 / 步骤') && !counts.today.includes('C57BL/6J')
     };
   `);
 
   assert.deepEqual(state.forbiddenHits, [], `${label}: found forbidden demo strings`);
   assert.ok(state.todayEmpty, `${label}: Today tab not clean empty`);
-  assert.ok(state.animalsZero, `${label}: Animals hub cards not 0: ${JSON.stringify(state.hubInfo?.animals)}`);
-  assert.ok(state.molecularZero, `${label}: Molecular hub cards not 0: ${JSON.stringify(state.hubInfo?.molecular)}`);
-  assert.ok(state.biobankZero, `${label}: Biobank hub cards not 0: ${JSON.stringify(state.hubInfo?.biobank)}`);
+  assert.ok(state.zeroStateOk, `${label}: initial store arrays must all be empty`);
+  assert.ok(state.animalsClean, `${label}: Animals hub cards invalid: ${JSON.stringify(state.hubInfo?.animals)}`);
+  assert.ok(state.molecularClean, `${label}: Molecular hub cards invalid: ${JSON.stringify(state.hubInfo?.molecular)}`);
+  assert.ok(state.biobankClean, `${label}: Biobank hub cards invalid: ${JSON.stringify(state.hubInfo?.biobank)}`);
 
   // Mobile viewport 390x844 horizontal overflow check across all tabs
   await page.cdp('Emulation.setDeviceMetricsOverride', {
@@ -1971,6 +1977,75 @@ async function runFullFeatureWorkflow(page, label) {
     mobile: false
   });
   await new Promise((r) => setTimeout(r, 80));
+
+  // Desktop Escape key back navigation (CryoBox grid -> spatial -> hub, modal close -> input blur -> hub)
+  const escRes = await page.evalJs(`
+    document.querySelector('[data-action="switch-tab"][data-tab="biobank"]').click();
+    await new Promise((r) => setTimeout(r, 60));
+    document.querySelector('[data-action="set-biobank-subtab"][data-subtab="cryobox"]').click();
+    await new Promise((r) => setTimeout(r, 60));
+    const backSpatialBtn = document.querySelector('[data-action="set-biobank-view"][data-mode="spatial"]');
+    if (backSpatialBtn) {
+      backSpatialBtn.click();
+      await new Promise((r) => setTimeout(r, 60));
+    }
+    document.querySelector('[data-action="open-spatial-box"]')?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const escHintsInGrid = [...document.querySelectorAll('.lab-kbd-hint')].filter((el) => el.textContent.trim() === 'Esc');
+    const singleEscHintOnSpatialBtn =
+      escHintsInGrid.length === 1 &&
+      Boolean(escHintsInGrid[0].closest('[data-action="set-biobank-view"][data-mode="spatial"]'));
+    document.activeElement?.blur?.();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 80));
+    const backToSpatialOk = Boolean(document.querySelector('.lab-spatial-name-card'));
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 80));
+    const backToBiobankHubOk = document.querySelectorAll('.lab-hub-card').length === 5;
+
+    document.querySelector('[data-action="switch-tab"][data-tab="molecular"]').click();
+    await new Promise((r) => setTimeout(r, 60));
+    document.querySelector('[data-action="set-molecular-subtab"][data-subtab="qpcr"]').click();
+    await new Promise((r) => setTimeout(r, 80));
+    document.querySelector('[data-action="open-new-plate-modal"]')?.click();
+    await new Promise((r) => setTimeout(r, 60));
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 60));
+    const modalClosedKeptSubpage =
+      !document.querySelector('.lab-modal') &&
+      window.__LAB_STORE__.state.molecularSubTab === 'qpcr';
+
+    // Focus an input if present: 1st Esc blurs without leaving, 2nd Esc returns to Molecular Hub
+    const someInput = document.querySelector('.lab-main input:not([type="hidden"]):not([disabled])');
+    let inputBlurFirstOk = true;
+    if (someInput) {
+      someInput.focus();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 60));
+      inputBlurFirstOk = document.activeElement !== someInput && window.__LAB_STORE__.state.molecularSubTab === 'qpcr';
+    }
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 80));
+    const backToMolecularHubOk = document.querySelectorAll('.lab-hub-card').length === 4;
+
+    return {
+      singleEscHintOnSpatialBtn,
+      backToSpatialOk,
+      backToBiobankHubOk,
+      modalClosedKeptSubpage,
+      inputBlurFirstOk,
+      backToMolecularHubOk
+    };
+  `);
+  assert.ok(
+    escRes.singleEscHintOnSpatialBtn &&
+      escRes.backToSpatialOk &&
+      escRes.backToBiobankHubOk &&
+      escRes.modalClosedKeptSubpage &&
+      escRes.inputBlurFirstOk &&
+      escRes.backToMolecularHubOk,
+    `${label} desktop Esc back navigation failed: ${JSON.stringify(escRes)}`
+  );
 
   // 5. Settings: 09:00 -> 08:30, Client ID, and Clear All Data
   const settingsRes = await page.evalJs(`

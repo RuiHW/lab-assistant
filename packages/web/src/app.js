@@ -972,11 +972,30 @@ export function mountLabApp(rootEl) {
       }
     }
 
-    if (event.key !== 'Escape') return;
+    if (event.key !== 'Escape' || event.isComposing) return;
     if (store.state.modal) {
+      event.preventDefault();
       store.setState({ modal: null });
-    } else if (store.state.plateBenchMode) {
+      return;
+    }
+    if (store.state.plateBenchMode) {
+      event.preventDefault();
       store.setState({ plateBenchMode: false });
+      return;
+    }
+    const activeEl = document.activeElement;
+    if (
+      activeEl &&
+      (activeEl.tagName === 'INPUT' ||
+        activeEl.tagName === 'TEXTAREA' ||
+        activeEl.tagName === 'SELECT' ||
+        activeEl.isContentEditable)
+    ) {
+      activeEl.blur();
+      return;
+    }
+    if (store.navigateBack()) {
+      event.preventDefault();
     }
   });
 

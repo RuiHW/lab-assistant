@@ -84,8 +84,10 @@ function renderCryoBoxView(state) {
             class="lab-btn lab-btn--secondary lab-btn--sm"
             data-action="set-biobank-view"
             data-mode="spatial"
+            title="返回空间总览 (Esc)"
           >
             ${iconHtml('arrowLeft', 'w-3 h-3')} 返回空间总览
+            <kbd class="lab-kbd-hint">Esc</kbd>
           </button>
           <select class="lab-select" data-action="select-box" aria-label="选择冻存盒">
             ${state.biobank
@@ -816,32 +818,27 @@ export function renderBiobankTab(state) {
         {
           id: 'cryobox',
           icon: 'biobank',
-          label: '空间冻存库',
-          count: state.biobank.length
+          label: '空间冻存库'
         },
         {
           id: 'reagents',
           icon: 'vial',
-          label: '抗体与试剂库',
-          count: (state.reagents || []).length
+          label: '抗体与试剂库'
         },
         {
           id: 'dilution',
           icon: 'crosshair',
-          label: '稀释计算器',
-          count: (state.dilutions || []).length
+          label: '稀释计算器'
         },
         {
           id: 'recipes',
           icon: 'flask',
-          label: 'Buffer / 试剂换算器',
-          count: state.recipes.length
+          label: 'Buffer / 试剂换算器'
         },
         {
           id: 'sop_audit',
           icon: 'fileText',
-          label: 'SOP 模板与变更记录',
-          count: state.templates.length
+          label: 'SOP 模板与变更记录'
         }
       ]
     });
@@ -866,7 +863,8 @@ export function renderBiobankTab(state) {
       ${renderSubpageBar({
         backLabel: '返回样本库',
         title: subTitles[activeSubTab],
-        actionName: 'set-biobank-subtab'
+        actionName: 'set-biobank-subtab',
+        showEscHint: !(activeSubTab === 'cryobox' && biobankViewMode === 'grid')
       })}
 
       ${

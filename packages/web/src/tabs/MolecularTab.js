@@ -1092,26 +1092,22 @@ export function renderMolecularTab(state) {
         {
           id: 'gel',
           icon: 'dna',
-          label: '跑胶分析',
-          count: gels.length + wbs.length
+          label: '跑胶分析'
         },
         {
           id: 'crispr',
           icon: 'scissors',
-          label: 'CRISPR 测序质控',
-          count: crisprs.length
+          label: 'CRISPR 测序质控'
         },
         {
           id: 'qpcr',
           icon: 'barChart',
-          label: 'qPCR 定量',
-          count: qpcrPlates.length
+          label: 'qPCR 定量'
         },
         {
           id: 'plate',
           icon: 'molecular',
-          label: '孔板加样',
-          count: generalPlates.length
+          label: '孔板加样'
         }
       ]
     });

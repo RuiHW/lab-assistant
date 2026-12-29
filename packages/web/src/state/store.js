@@ -638,6 +638,27 @@ export class LabStore {
     this.setState(patch);
   }
 
+  navigateBack() {
+    const { activeTab, biobankSubTab, biobankViewMode, animalsSubTab, molecularSubTab } = this.state;
+    if (activeTab === 'biobank') {
+      if (biobankSubTab === 'cryobox' && biobankViewMode === 'grid') {
+        this.setState({ biobankViewMode: 'spatial', cryoBoxDisplayMode: 'grid', cryoBatchDraft: null });
+        return true;
+      }
+      if (biobankSubTab && biobankSubTab !== 'hub') {
+        this.setState({ biobankSubTab: 'hub' });
+        return true;
+      }
+    } else if (activeTab === 'animals' && animalsSubTab && animalsSubTab !== 'hub') {
+      this.setState({ animalsSubTab: 'hub' });
+      return true;
+    } else if (activeTab === 'molecular' && molecularSubTab && molecularSubTab !== 'hub') {
+      this.setState({ molecularSubTab: 'hub' });
+      return true;
+    }
+    return false;
+  }
+
   jumpToCryoSlot(boxId, coord) {
     this.setState({
       activeTab: 'biobank',

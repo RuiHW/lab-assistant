@@ -278,20 +278,17 @@ export function renderAnimalsTab(state) {
           id: 'cohorts',
           icon: 'animals',
           label: '实验批次与笼位',
-          count: totalCages,
           alert: dueNowCages > 0 ? `${dueNowCages} 笼待查` : ''
         },
         {
           id: 'breeding',
           icon: 'gitBranch',
-          label: '繁育配笼与产仔',
-          count: (state.breedings || []).length
+          label: '繁育配笼与产仔'
         },
         {
           id: 'weights',
           icon: 'activity',
-          label: '体重曲线',
-          count: (state.cohorts || []).length
+          label: '体重曲线'
         }
       ]
     });
