@@ -61,18 +61,21 @@ export class CapacitorFsStorageAdapter {
         .filter((name) => name && name.endsWith('.json') && !name.includes('_conflict_') && !name.startsWith('.tmp-'))
         .sort();
 
-      const items = [];
-      for (const name of files) {
-        const res = await this.fs.readFile({
-          path: `${ROOT_DIR}/${collection}/${name}`,
-          directory: DATA_DIRECTORY,
-          encoding: 'utf8'
-        });
-        if (res?.data) {
-          items.push(JSON.parse(res.data));
-        }
-      }
-      return items;
+      const items = await Promise.all(
+        files.map(async (name) => {
+          try {
+            const res = await this.fs.readFile({
+              path: `${ROOT_DIR}/${collection}/${name}`,
+              directory: DATA_DIRECTORY,
+              encoding: 'utf8'
+            });
+            return res?.data ? JSON.parse(res.data) : null;
+          } catch (_e) {
+            return null;
+          }
+        })
+      );
+      return items.filter(Boolean);
     } catch (_err) {
       return [];
     }

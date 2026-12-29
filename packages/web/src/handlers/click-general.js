@@ -24,6 +24,11 @@ import {
   setCryoPhotoDraft
 } from '../components/CryoPhotoImport.js';
 import {
+  applyBatchFindReplace,
+  applyBatchTissueType,
+  createCryoBatchDraft
+} from '../utils/cryo-batch.js';
+import {
   clearVisionConfig,
   loadVisionConfig,
   recognizeCryoboxPhoto
@@ -93,6 +98,37 @@ export async function handleGeneralClick(ctx, action, actionEl) {
         delete nextSlots[coord];
         setCryoPhotoDraft({ slots: nextSlots });
         store.setState({ modal: { type: 'cryo-photo-import', rev: Date.now() } });
+        break;
+      }
+      case 'cryo-photo-find-replace': {
+        const draft = getCryoPhotoDraft();
+        if (!String(draft.findText || '')) {
+          store.toast('请输入要查找的文字', 'info');
+          break;
+        }
+        const { nextSlots, replacedCount } = applyBatchFindReplace(draft.slots || {}, {
+          findText: draft.findText,
+          replaceText: draft.replaceText,
+          fields: ['label', 'tissueType', 'animalId', 'notes']
+        });
+        setCryoPhotoDraft({ slots: nextSlots });
+        store.setState({ modal: { type: 'cryo-photo-import', rev: Date.now() } });
+        store.toast(replacedCount > 0 ? `已替换 ${replacedCount} 行` : '未找到匹配内容', replacedCount > 0 ? 'success' : 'info');
+        break;
+      }
+      case 'cryo-photo-batch-tissue': {
+        const draft = getCryoPhotoDraft();
+        const nextType = String(draft.batchTissueType || '').trim();
+        if (!nextType) {
+          store.toast('请输入目标组织 / 样本类型', 'info');
+          break;
+        }
+        const { nextSlots, updatedCount } = applyBatchTissueType(draft.slots || {}, {
+          tissueType: nextType
+        });
+        setCryoPhotoDraft({ slots: nextSlots });
+        store.setState({ modal: { type: 'cryo-photo-import', rev: Date.now() } });
+        store.toast(updatedCount > 0 ? `已统一更新 ${updatedCount} 行类型` : '全部行已是该类型', updatedCount > 0 ? 'success' : 'info');
         break;
       }
       case 'cryo-photo-run-ai': {
@@ -170,7 +206,11 @@ export async function handleGeneralClick(ctx, action, actionEl) {
         break;
       }
       case 'set-biobank-view':
-        store.setState({ biobankViewMode: actionEl.dataset.mode === 'grid' ? 'grid' : 'spatial' });
+        store.setState({
+          biobankViewMode: actionEl.dataset.mode === 'grid' ? 'grid' : 'spatial',
+          cryoBoxDisplayMode: 'grid',
+          cryoBatchDraft: null
+        });
         break;
       case 'set-biobank-zone-filter':
         store.setState({ biobankZoneFilter: actionEl.dataset.zone || 'all' });
@@ -178,6 +218,8 @@ export async function handleGeneralClick(ctx, action, actionEl) {
       case 'open-spatial-box':
         store.setState({
           biobankViewMode: 'grid',
+          cryoBoxDisplayMode: 'grid',
+          cryoBatchDraft: null,
           selectedBoxId: actionEl.dataset.boxId,
           selectedSlotCoord: 'A1',
           highlightedSlotCoords: []
@@ -406,7 +448,7 @@ export async function handleGeneralClick(ctx, action, actionEl) {
 
       // Tab 3: Molecular
       case 'set-animals-subtab':
-        store.setState({ animalsSubTab: actionEl.dataset.subtab || 'cohorts' });
+        store.setState({ animalsSubTab: actionEl.dataset.subtab || 'hub' });
         break;
       case 'open-new-breeding-modal':
         store.setState({ modal: { type: 'new-breeding' } });
@@ -541,8 +583,127 @@ export async function handleGeneralClick(ctx, action, actionEl) {
         store.setState({ activeTab: 'today', todaySelectedDate: actionEl.dataset.date || null });
         break;
       case 'set-biobank-subtab':
-        store.setState({ biobankSubTab: actionEl.dataset.subtab });
+        store.setState({ biobankSubTab: actionEl.dataset.subtab || 'hub' });
         break;
+      case 'set-cryobox-display-mode': {
+        const mode = actionEl.dataset.mode === 'table' ? 'table' : 'grid';
+        const box = store.state.biobank.find((b) => b.boxId === store.state.selectedBoxId) || store.state.biobank[0];
+        store.setState({
+          cryoBoxDisplayMode: mode,
+          boxMultiSelectMode: mode === 'table' ? false : store.state.boxMultiSelectMode,
+          cryoBatchDraft:
+            mode === 'table' && box
+              ? store.state.cryoBatchDraft?.boxId === box.boxId
+                ? store.state.cryoBatchDraft
+                : createCryoBatchDraft(box)
+              : store.state.cryoBatchDraft
+        });
+        break;
+      }
+      case 'cryo-table-find-replace': {
+        const box = store.state.biobank.find((b) => b.boxId === store.state.selectedBoxId) || store.state.biobank[0];
+        if (!box) break;
+        const draft = store.state.cryoBatchDraft?.boxId === box.boxId
+          ? store.state.cryoBatchDraft
+          : createCryoBatchDraft(box);
+        if (!String(draft.findText || '')) {
+          store.toast('请输入要查找的文字', 'info');
+          break;
+        }
+        const query = (store.state.boxSearchQuery || '').trim().toLowerCase();
+        const coords = query
+          ? Object.entries(draft.rows || {})
+              .filter(([coord, row]) => {
+                const hay = `${coord} ${row.label || ''} ${row.animalId || ''} ${row.tissueType || ''} ${row.notes || ''}`.toLowerCase();
+                return hay.includes(query);
+              })
+              .map(([coord]) => coord)
+          : null;
+        const { nextSlots, replacedCount } = applyBatchFindReplace(draft.rows || {}, {
+          findText: draft.findText,
+          replaceText: draft.replaceText,
+          coords,
+          fields: ['label', 'tissueType', 'animalId', 'notes']
+        });
+        store.setState({
+          cryoBatchDraft: {
+            ...draft,
+            rows: nextSlots,
+            dirty: draft.dirty || replacedCount > 0
+          }
+        });
+        store.toast(replacedCount > 0 ? `已替换 ${replacedCount} 行` : '未找到匹配内容', replacedCount > 0 ? 'success' : 'info');
+        break;
+      }
+      case 'cryo-table-batch-tissue': {
+        const box = store.state.biobank.find((b) => b.boxId === store.state.selectedBoxId) || store.state.biobank[0];
+        if (!box) break;
+        const draft = store.state.cryoBatchDraft?.boxId === box.boxId
+          ? store.state.cryoBatchDraft
+          : createCryoBatchDraft(box);
+        const nextType = String(draft.batchTissueType || '').trim();
+        if (!nextType) {
+          store.toast('请输入目标组织 / 样本类型', 'info');
+          break;
+        }
+        const query = (store.state.boxSearchQuery || '').trim().toLowerCase();
+        const coords = query
+          ? Object.entries(draft.rows || {})
+              .filter(([coord, row]) => {
+                const hay = `${coord} ${row.label || ''} ${row.animalId || ''} ${row.tissueType || ''} ${row.notes || ''}`.toLowerCase();
+                return hay.includes(query);
+              })
+              .map(([coord]) => coord)
+          : null;
+        const { nextSlots, updatedCount } = applyBatchTissueType(draft.rows || {}, {
+          tissueType: nextType,
+          coords
+        });
+        store.setState({
+          cryoBatchDraft: {
+            ...draft,
+            rows: nextSlots,
+            dirty: draft.dirty || updatedCount > 0
+          }
+        });
+        store.toast(updatedCount > 0 ? `已统一更新 ${updatedCount} 行类型` : '全部行已是该类型', updatedCount > 0 ? 'success' : 'info');
+        break;
+      }
+      case 'cryo-table-remove-row': {
+        const box = store.state.biobank.find((b) => b.boxId === store.state.selectedBoxId) || store.state.biobank[0];
+        const coord = actionEl.dataset.coord;
+        if (!box || !coord) break;
+        const draft = store.state.cryoBatchDraft?.boxId === box.boxId
+          ? store.state.cryoBatchDraft
+          : createCryoBatchDraft(box);
+        const nextRows = { ...(draft.rows || {}) };
+        delete nextRows[coord];
+        const removed = Array.from(new Set([...(draft.removed || []), coord]));
+        store.setState({
+          cryoBatchDraft: {
+            ...draft,
+            rows: nextRows,
+            removed,
+            dirty: true
+          }
+        });
+        break;
+      }
+      case 'cryo-table-save-all': {
+        const box = store.state.biobank.find((b) => b.boxId === store.state.selectedBoxId) || store.state.biobank[0];
+        if (!box) break;
+        const draft = store.state.cryoBatchDraft?.boxId === box.boxId
+          ? store.state.cryoBatchDraft
+          : createCryoBatchDraft(box);
+        await store.batchSaveCryoSlots(box.boxId, draft.rows, draft.removed);
+        break;
+      }
+      case 'cryo-table-discard': {
+        const box = store.state.biobank.find((b) => b.boxId === store.state.selectedBoxId) || store.state.biobank[0];
+        store.setState({ cryoBatchDraft: box ? createCryoBatchDraft(box) : null });
+        store.toast('已放弃未保存改动', 'info');
+        break;
+      }
       case 'open-new-box-modal':
         store.setState({ modal: { type: 'new-box', rows: 9, cols: 9 } });
         break;

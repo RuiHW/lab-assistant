@@ -70,7 +70,7 @@ export async function handleMolecularClick(ctx, action, actionEl, event) {
 
   switch (action) {
       case 'set-molecular-subtab':
-        store.setState({ molecularSubTab: actionEl.dataset.subtab });
+        store.setState({ molecularSubTab: actionEl.dataset.subtab || 'hub' });
         break;
       case 'open-new-plate-modal':
         store.setState({

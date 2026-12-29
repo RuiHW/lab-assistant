@@ -29,6 +29,7 @@ import {
   getQpcrImportDraft,
   setQpcrImportDraft
 } from '../components/QpcrWorkbench.js';
+import { createCryoBatchDraft } from '../utils/cryo-batch.js';
 import {
   buildSearchItems,
   filterSearchItems,
@@ -443,7 +444,14 @@ export function bindChangeAndInputHandlers(ctx) {
         store.toast('未在所选目录中匹配到成对的 .bam + .fastq 文件', 'info');
       }
     } else if (action === 'select-box') {
-      store.setState({ selectedBoxId: target.value, selectedSlotCoord: 'A1', highlightedSlotCoords: [], boxSelectedCoords: [] });
+      store.setState({
+        selectedBoxId: target.value,
+        selectedSlotCoord: 'A1',
+        highlightedSlotCoords: [],
+        boxSelectedCoords: [],
+        cryoBatchDraft: null,
+        cryoBoxDisplayMode: 'grid'
+      });
     } else if (action === 'gel-lane-label') {
       await store.updateGelLane(target.dataset.assayId, Number(target.dataset.laneNumber), {
         label: target.value.trim()
@@ -643,6 +651,26 @@ export function bindChangeAndInputHandlers(ctx) {
       if (numeric) {
         store.setState({ modal: { type: 'cryo-photo-import', rev: Date.now() } });
       }
+    } else if (action === 'cryo-table-cell-input') {
+      const box = store.state.biobank.find((b) => b.boxId === store.state.selectedBoxId) || store.state.biobank[0];
+      if (!box) return;
+      const draft = store.state.cryoBatchDraft?.boxId === box.boxId
+        ? store.state.cryoBatchDraft
+        : createCryoBatchDraft(box);
+      const coord = target.dataset.coord;
+      const field = target.dataset.field;
+      if (coord && field && draft.rows?.[coord]) {
+        draft.rows[coord] = {
+          ...draft.rows[coord],
+          [field]: field === 'status' ? (target.value === 'used' ? 'used' : 'stored') : target.value
+        };
+        draft.dirty = true;
+        store.state.cryoBatchDraft = draft;
+        const badge = rootEl.querySelector('[data-cryo-batch-dirty-badge]');
+        if (badge) {
+          badge.innerHTML = '<span class="lab-badge lab-badge--amber">有未保存改动</span>';
+        }
+      }
     } else if (action === 'import-backup') {
       const file = target.files?.[0];
       if (!file) return;
@@ -665,6 +693,42 @@ export function bindChangeAndInputHandlers(ctx) {
 
     if (action === 'search-box-slots') {
       store.setState({ boxSearchQuery: target.value, highlightedSlotCoords: [] });
+    } else if (action === 'cryo-table-tool-input') {
+      const box = store.state.biobank.find((b) => b.boxId === store.state.selectedBoxId) || store.state.biobank[0];
+      if (!box) return;
+      const draft = store.state.cryoBatchDraft?.boxId === box.boxId
+        ? store.state.cryoBatchDraft
+        : createCryoBatchDraft(box);
+      const field = target.dataset.field;
+      if (field === 'findText' || field === 'replaceText' || field === 'batchTissueType') {
+        draft[field] = target.value;
+        store.state.cryoBatchDraft = draft;
+      }
+    } else if (action === 'cryo-table-cell-input') {
+      const box = store.state.biobank.find((b) => b.boxId === store.state.selectedBoxId) || store.state.biobank[0];
+      if (!box) return;
+      const draft = store.state.cryoBatchDraft?.boxId === box.boxId
+        ? store.state.cryoBatchDraft
+        : createCryoBatchDraft(box);
+      const coord = target.dataset.coord;
+      const field = target.dataset.field;
+      if (coord && field && draft.rows?.[coord]) {
+        draft.rows[coord] = {
+          ...draft.rows[coord],
+          [field]: field === 'status' ? (target.value === 'used' ? 'used' : 'stored') : target.value
+        };
+        draft.dirty = true;
+        store.state.cryoBatchDraft = draft;
+        const badge = rootEl.querySelector('[data-cryo-batch-dirty-badge]');
+        if (badge) {
+          badge.innerHTML = '<span class="lab-badge lab-badge--amber">有未保存改动</span>';
+        }
+      }
+    } else if (action === 'cryo-photo-tool-input') {
+      const field = target.dataset.field;
+      if (field === 'findText' || field === 'replaceText' || field === 'batchTissueType') {
+        setCryoPhotoDraft({ [field]: target.value });
+      }
     } else if (action === 'cryo-photo-meta') {
       const field = target.dataset.field;
       if (field && field !== 'rows' && field !== 'cols') {
@@ -684,6 +748,11 @@ export function bindChangeAndInputHandlers(ctx) {
         delete nextSlots[coord];
       }
       setCryoPhotoDraft({ slots: nextSlots });
+      const rowEl = rootEl.querySelector(`.lab-batch-row[data-coord="${coord}"]`);
+      if (rowEl) {
+        rowEl.classList.remove('is-flagged');
+        rowEl.querySelector('[data-photo-flag-badge]')?.remove();
+      }
       const cellBtn = rootEl.querySelector(`[data-action="cryo-photo-select-cell"][data-coord="${coord}"]`);
       if (cellBtn) {
         cellBtn.classList.toggle('is-filled', Boolean(hasVal));

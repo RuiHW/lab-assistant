@@ -1040,7 +1040,7 @@ export const molecularMethods = {
 
     this.toast(`已将 ${updatedCount} 只小鼠的基因型回写至动物档案！`, 'success', {
       label: '去动物页查看',
-      onClick: () => this.setActiveTab('animals')
+      onClick: () => this.setState({ activeTab: 'animals', animalsSubTab: 'cohorts', plateBenchMode: false })
     });
     return updatedCount;
   },
@@ -1233,7 +1233,7 @@ export const molecularMethods = {
     await this.reloadAll();
     this.toast(`已将测序结论「${summary}」回写至动物 ${animal.animalId}`, 'success', {
       label: '去动物页查看',
-      onClick: () => this.setActiveTab('animals')
+      onClick: () => this.setState({ activeTab: 'animals', animalsSubTab: 'cohorts', plateBenchMode: false })
     });
     return true;
   },

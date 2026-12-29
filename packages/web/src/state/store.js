@@ -121,10 +121,12 @@ export class LabStore {
       mcpConfigSnippet: '',
       theme: safeReadTheme(), // 7-theme ID, default 'tongji-light'
       activeTab: 'today', // 'today' | 'animals' | 'molecular' | 'biobank' | 'notebook'
-      animalsSubTab: 'cohorts', // 'cohorts' | 'breeding' | 'weights'
-      molecularSubTab: 'gel', // 'gel' | 'crispr' | 'qpcr' | 'plate'
+      animalsSubTab: 'hub', // 'hub' | 'cohorts' | 'breeding' | 'weights'
+      molecularSubTab: 'hub', // 'hub' | 'gel' | 'crispr' | 'qpcr' | 'plate'
       gelCategory: 'agarose', // 'agarose' | 'wb'
-      biobankSubTab: 'cryobox', // 'cryobox' | 'reagents' | 'dilution' | 'recipes' | 'sop_audit'
+      biobankSubTab: 'hub', // 'hub' | 'cryobox' | 'reagents' | 'dilution' | 'recipes' | 'sop_audit'
+      cryoBoxDisplayMode: 'grid', // 'grid' | 'table'
+      cryoBatchDraft: null,
 
       // Collections
       cohorts: [],
@@ -369,104 +371,110 @@ export class LabStore {
   }
 
   async reloadAll() {
-    const loaded = {};
-    for (const c of COLLECTIONS) {
-      loaded[c] = await this.adapter.list(c);
-    }
-    loaded.audit_logs.sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
-    loaded.dilutions.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-    loaded.breedings.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
-    loaded.projects.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+    return this.reloadCollections([...COLLECTIONS, 'meta_custom_markers']);
+  }
 
-    const plates = loaded.assays.filter((a) => a.type === 'plate_96');
-    const qpcrPlates = plates.filter((p) => p.assaySubtype === 'qPCR');
-    const generalPlates = plates.filter((p) => p.assaySubtype !== 'qPCR');
-    const gels = loaded.assays.filter((a) => a.type === 'dna_gel');
-    const wbs = loaded.assays.filter((a) => a.type === 'wb_gel');
-    const crisprs = loaded.assays.filter((a) => a.type === 'crispr_qc');
+  async reloadCollections(collections = []) {
+    const requested = new Set(Array.isArray(collections) ? collections : []);
+    if (requested.size === 0) return;
+    const targetCols = COLLECTIONS.filter((c) => requested.has(c));
+    const loadMarkers = requested.has('meta_custom_markers');
 
-    const platePool = this.state.plateListFilter === 'all' ? plates : generalPlates;
-    const selectedPlateId =
-      platePool.some((p) => p.assayId === this.state.selectedPlateId)
-        ? this.state.selectedPlateId
-        : platePool[0]?.assayId || null;
+    const [colResults, customProfilesRec] = await Promise.all([
+      Promise.all(targetCols.map((c) => this.adapter.list(c))),
+      loadMarkers
+        ? this.adapter.get('meta', 'custom_marker_profiles_v1').catch(() => null)
+        : Promise.resolve(null)
+    ]);
 
-    const selectedQpcrPlateId =
-      qpcrPlates.some((p) => p.assayId === this.state.selectedQpcrPlateId)
-        ? this.state.selectedQpcrPlateId
-        : qpcrPlates[0]?.assayId || null;
-
-    const selectedGelId =
-      gels.some((g) => g.assayId === this.state.selectedGelId)
-        ? this.state.selectedGelId
-        : gels[0]?.assayId || null;
-
-    const selectedWbId =
-      wbs.some((w) => w.assayId === this.state.selectedWbId)
-        ? this.state.selectedWbId
-        : wbs[0]?.assayId || null;
-
-    const selectedCrisprId =
-      crisprs.some((c) => c.assayId === this.state.selectedCrisprId)
-        ? this.state.selectedCrisprId
-        : crisprs[0]?.assayId || null;
-
-    const selectedBoxId =
-      loaded.biobank.some((b) => b.boxId === this.state.selectedBoxId)
-        ? this.state.selectedBoxId
-        : loaded.biobank[0]?.boxId || null;
-
-    const selectedRecipeId =
-      loaded.recipes.some((r) => r.recipeId === this.state.selectedRecipeId)
-        ? this.state.selectedRecipeId
-        : loaded.recipes[0]?.recipeId || null;
-
-    const weightCohortId =
-      loaded.cohorts.some((c) => c.cohortId === this.state.weightCohortId)
-        ? this.state.weightCohortId
-        : loaded.cohorts[0]?.cohortId || null;
-
-    const selectedProjectId =
-      loaded.projects.some((p) => p.projectId === this.state.selectedProjectId)
-        ? this.state.selectedProjectId
-        : loaded.projects[0]?.projectId || null;
-
-    const currentRecipe = loaded.recipes.find((r) => r.recipeId === selectedRecipeId);
-    const recipeTargetVolumeMl =
-      this.state.recipeTargetVolumeMl && loaded.recipes.some((r) => r.recipeId === this.state.selectedRecipeId)
-        ? this.state.recipeTargetVolumeMl
-        : currentRecipe?.baseVolumeMl || 100;
-
-    const customProfilesRec = await this.adapter.get('meta', 'custom_marker_profiles_v1').catch(() => null);
-    const customMarkerProfiles = Array.isArray(customProfilesRec?.value)
-      ? customProfilesRec.value.filter((p) => p && p.id && p.name && Array.isArray(p.bands) && p.bands.length >= 2)
-      : [];
-
-    this.setState({
-      ...loaded,
-      selectedPlateId,
-      selectedQpcrPlateId,
-      selectedGelId,
-      selectedWbId,
-      selectedCrisprId,
-      selectedBoxId,
-      selectedRecipeId,
-      weightCohortId,
-      selectedProjectId,
-      recipeTargetVolumeMl,
-      customMarkerProfiles
+    const patch = {};
+    targetCols.forEach((c, idx) => {
+      const items = colResults[idx];
+      if (c === 'audit_logs') items.sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
+      else if (c === 'dilutions') items.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      else if (c === 'breedings') items.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+      else if (c === 'projects') items.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+      patch[c] = items;
     });
 
-    this.notifications
-      .syncAllReminders({ schedules: loaded.schedules, cohorts: loaded.cohorts })
-      .catch(() => {});
-    syncAndroidTodayWidget({
-      schedules: loaded.schedules,
-      cohorts: loaded.cohorts,
-      breedings: loaded.breedings,
-      runtime: this.runtime,
-      plugins: getCapacitorPlugins()
-    }).catch(() => {});
+    if (patch.assays) {
+      const plates = patch.assays.filter((a) => a.type === 'plate_96');
+      const qpcrPlates = plates.filter((p) => p.assaySubtype === 'qPCR');
+      const generalPlates = plates.filter((p) => p.assaySubtype !== 'qPCR');
+      const gels = patch.assays.filter((a) => a.type === 'dna_gel');
+      const wbs = patch.assays.filter((a) => a.type === 'wb_gel');
+      const crisprs = patch.assays.filter((a) => a.type === 'crispr_qc');
+
+      const platePool = this.state.plateListFilter === 'all' ? plates : generalPlates;
+      patch.selectedPlateId = platePool.some((p) => p.assayId === this.state.selectedPlateId)
+        ? this.state.selectedPlateId
+        : platePool[0]?.assayId || null;
+      patch.selectedQpcrPlateId = qpcrPlates.some((p) => p.assayId === this.state.selectedQpcrPlateId)
+        ? this.state.selectedQpcrPlateId
+        : qpcrPlates[0]?.assayId || null;
+      patch.selectedGelId = gels.some((g) => g.assayId === this.state.selectedGelId)
+        ? this.state.selectedGelId
+        : gels[0]?.assayId || null;
+      patch.selectedWbId = wbs.some((w) => w.assayId === this.state.selectedWbId)
+        ? this.state.selectedWbId
+        : wbs[0]?.assayId || null;
+      patch.selectedCrisprId = crisprs.some((c) => c.assayId === this.state.selectedCrisprId)
+        ? this.state.selectedCrisprId
+        : crisprs[0]?.assayId || null;
+    }
+
+    if (patch.biobank) {
+      patch.selectedBoxId = patch.biobank.some((b) => b.boxId === this.state.selectedBoxId)
+        ? this.state.selectedBoxId
+        : patch.biobank[0]?.boxId || null;
+    }
+
+    if (patch.recipes) {
+      patch.selectedRecipeId = patch.recipes.some((r) => r.recipeId === this.state.selectedRecipeId)
+        ? this.state.selectedRecipeId
+        : patch.recipes[0]?.recipeId || null;
+      const currentRecipe = patch.recipes.find((r) => r.recipeId === patch.selectedRecipeId);
+      patch.recipeTargetVolumeMl =
+        this.state.recipeTargetVolumeMl && patch.recipes.some((r) => r.recipeId === this.state.selectedRecipeId)
+          ? this.state.recipeTargetVolumeMl
+          : currentRecipe?.baseVolumeMl || 100;
+    }
+
+    if (patch.cohorts) {
+      patch.weightCohortId = patch.cohorts.some((c) => c.cohortId === this.state.weightCohortId)
+        ? this.state.weightCohortId
+        : patch.cohorts[0]?.cohortId || null;
+    }
+
+    if (patch.projects) {
+      patch.selectedProjectId = patch.projects.some((p) => p.projectId === this.state.selectedProjectId)
+        ? this.state.selectedProjectId
+        : patch.projects[0]?.projectId || null;
+    }
+
+    if (loadMarkers) {
+      patch.customMarkerProfiles = Array.isArray(customProfilesRec?.value)
+        ? customProfilesRec.value.filter((p) => p && p.id && p.name && Array.isArray(p.bands) && p.bands.length >= 2)
+        : [];
+    }
+
+    this.setState(patch);
+
+    const schedules = patch.schedules ?? this.state.schedules;
+    const cohorts = patch.cohorts ?? this.state.cohorts;
+    const breedings = patch.breedings ?? this.state.breedings;
+    if (requested.has('schedules') || requested.has('cohorts')) {
+      this.notifications.syncAllReminders({ schedules, cohorts }).catch(() => {});
+    }
+    if (requested.has('schedules') || requested.has('cohorts') || requested.has('breedings')) {
+      syncAndroidTodayWidget({
+        schedules,
+        cohorts,
+        breedings,
+        runtime: this.runtime,
+        plugins: getCapacitorPlugins()
+      }).catch(() => {});
+    }
   }
 
   // --- Theme & Navigation ---
@@ -623,7 +631,11 @@ export class LabStore {
   }
 
   setActiveTab(tab) {
-    this.setState({ activeTab: tab, plateBenchMode: false });
+    const patch = { activeTab: tab, plateBenchMode: false };
+    if (tab === 'animals') patch.animalsSubTab = 'hub';
+    else if (tab === 'molecular') patch.molecularSubTab = 'hub';
+    else if (tab === 'biobank') patch.biobankSubTab = 'hub';
+    this.setState(patch);
   }
 
   jumpToCryoSlot(boxId, coord) {
@@ -631,6 +643,8 @@ export class LabStore {
       activeTab: 'biobank',
       biobankSubTab: 'cryobox',
       biobankViewMode: 'grid',
+      cryoBoxDisplayMode: 'grid',
+      cryoBatchDraft: null,
       selectedBoxId: boxId,
       selectedSlotCoord: coord,
       highlightedSlotCoords: coord ? [coord] : [],
@@ -647,6 +661,7 @@ export class LabStore {
   jumpToCage(cohortId, cageId) {
     this.setState({
       activeTab: 'animals',
+      animalsSubTab: 'cohorts',
       animalFilter: 'all',
       selectedCohortFilter: cohortId || 'all',
       highlightedCageId: cageId,
@@ -1106,7 +1121,11 @@ export class LabStore {
   async clearAllData() {
     await this.adapter.clearAll();
     this.syncManager.dirtyQueue?.clear();
-    this.state.animalsSubTab = 'cohorts';
+    this.state.animalsSubTab = 'hub';
+    this.state.molecularSubTab = 'hub';
+    this.state.biobankSubTab = 'hub';
+    this.state.cryoBoxDisplayMode = 'grid';
+    this.state.cryoBatchDraft = null;
     this.state.highlightedBreedingId = null;
     this.state.weightCohortId = null;
     this.state.weightGroupBy = 'group';
