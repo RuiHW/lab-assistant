@@ -85,13 +85,18 @@ export function renderAnimalsTab(state) {
                       ? 'lab-badge--amber'
                       : 'lab-badge--neutral';
 
+                const rawLabel = String(cage.label || '').trim();
+                const cleanLabel = rawLabel.startsWith(cage.cageId)
+                  ? rawLabel.slice(cage.cageId.length).replace(/^[\s·\-:]+/, '').trim()
+                  : rawLabel;
+
                 return `
                   <article class="lab-cage-card ${isHighlighted ? 'is-highlighted' : ''}" id="cage-${escapeHtml(cage.cageId)}">
                     <div class="lab-cage-top lab-row-between lab-wrap">
                       <div>
                         <div class="lab-row-inline lab-wrap">
                           <span class="lab-cage-id lab-mono">${escapeHtml(cage.cageId)}</span>
-                          <span class="lab-text-strong">${escapeHtml(cage.label)}</span>
+                          ${cleanLabel ? `<span class="lab-text-strong">${escapeHtml(cleanLabel)}</span>` : ''}
                           <span class="lab-badge lab-badge--neutral">${aliveCount}/${cageAnimals.length} 只在笼</span>
                         </div>
                         <div class="lab-text-xs lab-text-muted" style="margin-top: 4px;">
@@ -346,23 +351,16 @@ export function renderAnimalsTab(state) {
   return `
     <div class="lab-stack-lg">
       ${navHeaderHtml}
-      <section class="lab-stat-strip">
-        <div class="lab-stat-card">
-          <div class="lab-stat-label">当前共有小鼠笼位</div>
-          <div class="lab-stat-value lab-mono">${totalCages} <span class="lab-stat-unit">笼</span></div>
-        </div>
-        <div class="lab-stat-card">
-          <div class="lab-stat-label">在笼存活小鼠总数</div>
-          <div class="lab-stat-value lab-mono">${totalAliveMice} <span class="lab-stat-unit">只</span></div>
-        </div>
-        <div class="lab-stat-card ${dueNowCages > 0 ? 'is-alert' : ''}">
-          <div class="lab-stat-label">今日 / 逾期需检查</div>
-          <div class="lab-stat-value lab-mono">${dueNowCages} <span class="lab-stat-unit">笼</span></div>
-        </div>
-        <div class="lab-stat-card">
-          <div class="lab-stat-label">明天待查</div>
-          <div class="lab-stat-value lab-mono">${upcomingCages} <span class="lab-stat-unit">笼</span></div>
-        </div>
+      <section class="lab-stat-bar" aria-label="动物笼位汇总">
+        <span class="lab-stat-item"><span class="lab-text-muted">笼位</span> <strong class="lab-mono">${totalCages}</strong></span>
+        <span class="lab-stat-sep" aria-hidden="true">·</span>
+        <span class="lab-stat-item"><span class="lab-text-muted">在笼存活</span> <strong class="lab-mono">${totalAliveMice}</strong> <span class="lab-text-muted">只</span></span>
+        <span class="lab-stat-sep" aria-hidden="true">·</span>
+        <span class="lab-stat-item">
+          ${dueNowCages > 0 ? `<span class="lab-badge lab-badge--amber lab-mono">今日 / 逾期需查 ${dueNowCages} 笼</span>` : `<span class="lab-text-muted">今日 / 逾期需查</span> <strong class="lab-mono">0</strong>`}
+        </span>
+        <span class="lab-stat-sep" aria-hidden="true">·</span>
+        <span class="lab-stat-item"><span class="lab-text-muted">明天待查</span> <strong class="lab-mono">${upcomingCages}</strong> <span class="lab-text-muted">笼</span></span>
       </section>
 
       <section class="lab-toolbar">

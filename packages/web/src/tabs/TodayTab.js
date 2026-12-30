@@ -85,22 +85,44 @@ export function renderTodayTab(state) {
 
     activeCardHtml = `
       <section class="lab-card lab-card--active-step">
-        <div class="lab-card-header">
-          <div>
+        <div class="lab-card-header lab-active-step-top">
+          <div class="lab-active-step-title">
             <div class="lab-eyebrow">
               <span class="lab-status-dot is-live"></span>
-              正在进行的实验步骤 · ${escapeHtml(schedule.title)}
+              正在进行 · ${escapeHtml(schedule.title)}
             </div>
             <h2 class="lab-title-lg">${escapeHtml(step.title)}</h2>
           </div>
-          <div class="lab-timer-box ${timer.overdue ? 'is-overdue' : ''}">
-            <span class="lab-timer-label">${timer.overdue ? '已超出预定耗时' : '预计剩余时间'}</span>
-            <span
-              class="lab-timer-clock lab-mono"
-              data-countdown-display="true"
-              data-started-at="${escapeHtml(step.startedAt)}"
-              data-duration-minutes="${step.durationMinutes}"
-            >${formatTimeClock(timer.remainingSec)}</span>
+          <div class="lab-active-step-right">
+            <div class="lab-timer-box ${timer.overdue ? 'is-overdue' : ''}">
+              <span class="lab-timer-label">${timer.overdue ? '已超时' : '剩余'}</span>
+              <span
+                class="lab-timer-clock lab-mono"
+                data-countdown-display="true"
+                data-started-at="${escapeHtml(step.startedAt)}"
+                data-duration-minutes="${step.durationMinutes}"
+              >${formatTimeClock(timer.remainingSec)}</span>
+            </div>
+            <div class="lab-btn-row-tight lab-wrap">
+              <button
+                type="button"
+                class="lab-btn lab-btn--secondary lab-btn--sm"
+                data-action="restart-step-timer"
+                data-schedule-id="${escapeHtml(schedule.scheduleId)}"
+                data-step-id="${escapeHtml(step.stepId)}"
+              >
+                重新计时
+              </button>
+              <button
+                type="button"
+                class="lab-btn lab-btn--primary lab-btn--sm"
+                data-action="complete-step"
+                data-schedule-id="${escapeHtml(schedule.scheduleId)}"
+                data-step-id="${escapeHtml(step.stepId)}"
+              >
+                ${iconHtml('check', 'w-4 h-4')} 标记完成
+              </button>
+            </div>
           </div>
         </div>
 
@@ -118,35 +140,14 @@ export function renderTodayTab(state) {
             : ''
         }
 
-        <div class="lab-btn-row">
-          <button
-            type="button"
-            class="lab-btn lab-btn--secondary lab-btn--glove"
-            data-action="restart-step-timer"
-            data-schedule-id="${escapeHtml(schedule.scheduleId)}"
-            data-step-id="${escapeHtml(step.stepId)}"
-          >
-            重新计时
-          </button>
-          <button
-            type="button"
-            class="lab-btn lab-btn--primary lab-btn--glove"
-            data-action="complete-step"
-            data-schedule-id="${escapeHtml(schedule.scheduleId)}"
-            data-step-id="${escapeHtml(step.stepId)}"
-          >
-            ${iconHtml('check', 'w-4 h-4')} 标记完成
-          </button>
-        </div>
-
         <form class="lab-obs-form" data-form="step-observation" data-schedule-id="${escapeHtml(schedule.scheduleId)}" data-step-id="${escapeHtml(step.stepId)}">
           <input
             type="text"
             name="observationText"
-            class="lab-input"
-            placeholder="快速记录观察（如：试剂混匀无气泡 / 室温 23℃），直接挂载到当前步骤..."
+            class="lab-input lab-input--sm"
+            placeholder="快速记录观察（如：试剂混匀无气泡 / 室温 23℃）..."
           />
-          <button type="submit" class="lab-btn lab-btn--secondary lab-btn--glove">快速记录观察</button>
+          <button type="submit" class="lab-btn lab-btn--secondary lab-btn--sm">快速记录观察</button>
         </form>
 
         ${
@@ -230,10 +231,10 @@ export function renderTodayTab(state) {
             return `
               <div class="lab-checklist-row">
                 <div class="lab-checklist-main">
-                  <div class="lab-row-inline">
-                    <span class="lab-mono lab-text-strong">${escapeHtml(cage.cageId)}</span>
+                  <div class="lab-row-inline lab-wrap">
+                    <span class="lab-mono lab-text-strong lab-nowrap">${escapeHtml(cage.cageId)}</span>
                     <span class="lab-badge ${badgeClass}">${escapeHtml(checkInfo.label)}</span>
-                    <span class="lab-text-xs lab-text-muted">${aliveCount} 只在笼</span>
+                    <span class="lab-text-xs lab-text-muted lab-nowrap">${aliveCount} 只在笼</span>
                   </div>
                   <div class="lab-text-sm">${escapeHtml(cage.checkPurpose)}</div>
                   <div class="lab-text-xs lab-text-muted">${escapeHtml(cage.location)} · ${escapeHtml(cohort.strain)}</div>
@@ -376,9 +377,13 @@ export function renderTodayTab(state) {
     return ev.status === 'completed' ? 'is-step-done' : 'is-step';
   };
 
-  const renderSpanLayer = (daysSlice) => {
-    if (calFilter !== 'all' && calFilter !== 'step') return '';
-    const { tracks, maxTracks } = layoutWeekSpanBars(daysSlice, state.schedules || [], today);
+  const getWeekSpanLayout = (daysSlice) => {
+    if (calFilter !== 'all' && calFilter !== 'step') return { tracks: [], maxTracks: 0 };
+    return layoutWeekSpanBars(daysSlice, state.schedules || [], today);
+  };
+
+  const renderSpanLayer = (spanLayout) => {
+    const { tracks, maxTracks } = spanLayout;
     if (maxTracks === 0) return '';
     return `
       <div class="lab-cal-span-layer">
@@ -425,10 +430,10 @@ export function renderTodayTab(state) {
     </div>
     <div class="lab-cal-month-rows">
       ${monthWeeks
-        .map(
-          (wkDays) => `
-            <div class="lab-cal-week-row">
-              ${renderSpanLayer(wkDays)}
+        .map((wkDays) => {
+          const spanLayout = getWeekSpanLayout(wkDays);
+          return `
+            <div class="lab-cal-week-row" style="--span-tracks: ${spanLayout.maxTracks};">
               <div class="lab-cal-week-cells">
                 ${wkDays
                   .map((day) => {
@@ -464,16 +469,18 @@ export function renderTodayTab(state) {
                   })
                   .join('')}
               </div>
+              ${renderSpanLayer(spanLayout)}
             </div>
-          `
-        )
+          `;
+        })
         .join('')}
     </div>
   `;
 
+  const weekSpanLayout = getWeekSpanLayout(weekDays);
   const weekGridHtml = `
-    <div class="lab-cal-week-row">
-      ${renderSpanLayer(weekDays)}
+    <div class="lab-cal-week-block">
+      ${renderSpanLayer(weekSpanLayout)}
       <div class="lab-cal-week-grid">
         ${weekDays
           .map((day) => {
@@ -807,31 +814,59 @@ export function renderTodayTab(state) {
     <div class="lab-stack-lg">
       ${activeCardHtml}
 
-      <div class="lab-grid-2">
-        <section class="lab-card">
-          <div class="lab-card-subhead">
-            <div>
-              <h3 class="lab-title-md">今日需处理动物笼位</h3>
-            </div>
-            <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="switch-tab" data-tab="animals">
-              全部笼位 ${iconHtml('arrowRight', 'w-3 h-3')}
-            </button>
-          </div>
-          <div class="lab-stack-sm">${cageChecklistHtml}</div>
-        </section>
+      ${
+        groupedByBox.size > 0
+          ? `<div class="lab-grid-2">
+              <section class="lab-card">
+                <div class="lab-card-subhead">
+                  <div>
+                    <h3 class="lab-title-md">今日需处理动物笼位</h3>
+                  </div>
+                  <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="switch-tab" data-tab="animals">
+                    全部笼位 ${iconHtml('arrowRight', 'w-3 h-3')}
+                  </button>
+                </div>
+                <div class="lab-stack-sm">${cageChecklistHtml}</div>
+              </section>
 
-        <section class="lab-card">
-          <div class="lab-card-subhead">
-            <div>
-              <h3 class="lab-title-md">${selectedDate === today ? '今日' : escapeHtml(selectedDate)} 取样清单</h3>
-            </div>
-            <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="switch-tab" data-tab="biobank">
-              查看冻存盒 ${iconHtml('arrowRight', 'w-3 h-3')}
-            </button>
-          </div>
-          <div class="lab-stack-sm">${samplePullHtml}</div>
-        </section>
-      </div>
+              <section class="lab-card">
+                <div class="lab-card-subhead">
+                  <div>
+                    <h3 class="lab-title-md">${selectedDate === today ? '今日' : escapeHtml(selectedDate)} 取样清单</h3>
+                  </div>
+                  <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="switch-tab" data-tab="biobank">
+                    查看冻存盒 ${iconHtml('arrowRight', 'w-3 h-3')}
+                  </button>
+                </div>
+                <div class="lab-stack-sm">${samplePullHtml}</div>
+              </section>
+            </div>`
+          : `<div class="lab-stack-sm">
+              <section class="lab-card">
+                <div class="lab-card-subhead">
+                  <div>
+                    <h3 class="lab-title-md">今日需处理动物笼位</h3>
+                  </div>
+                  <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="switch-tab" data-tab="animals">
+                    全部笼位 ${iconHtml('arrowRight', 'w-3 h-3')}
+                  </button>
+                </div>
+                <div class="lab-stack-sm">${cageChecklistHtml}</div>
+              </section>
+
+              <section class="lab-card lab-card--slim">
+                <div class="lab-row-between lab-wrap">
+                  <div class="lab-row-inline lab-wrap">
+                    <h3 class="lab-title-sm">${selectedDate === today ? '今日' : escapeHtml(selectedDate)} 取样清单</h3>
+                    <span class="lab-text-xs lab-text-muted">该日期暂无待取样本</span>
+                  </div>
+                  <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="switch-tab" data-tab="biobank">
+                    查看冻存盒 ${iconHtml('arrowRight', 'w-3 h-3')}
+                  </button>
+                </div>
+              </section>
+            </div>`
+      }
 
       <section class="lab-card">
         <div class="lab-cal-toolbar">

@@ -335,7 +335,7 @@ function renderAppShellInner(state) {
                 </span>
                 <button
                   type="button"
-                  class="lab-icon-btn"
+                  class="lab-icon-btn lab-settings-trigger--mobile"
                   data-action="open-settings-modal"
                   title="设置"
                   aria-label="打开设置"
@@ -348,19 +348,6 @@ function renderAppShellInner(state) {
 
           <main class="lab-main">
             ${tabHtml}
-            <footer class="lab-footer">
-              <span>Lab Assistant · 个人湿实验科学助手</span>
-              <span aria-hidden="true">·</span>
-              <a href="${
-                typeof window !== 'undefined' &&
-                (window.location?.protocol === 'http:' || window.location?.protocol === 'https:') &&
-                !state.runtime?.isNative
-                  ? './privacy.html'
-                  : 'https://ruihw.github.io/lab-assistant/privacy.html'
-              }" target="_blank" rel="noopener noreferrer">隐私政策 / Privacy Policy</a>
-              <span aria-hidden="true">·</span>
-              <a href="https://github.com/RuiHW/lab-assistant" target="_blank" rel="noopener noreferrer">GitHub</a>
-            </footer>
           </main>
         </div>
       </div>

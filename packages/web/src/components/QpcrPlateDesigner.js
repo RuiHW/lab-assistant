@@ -99,23 +99,7 @@ export function renderQpcrPlateDesigner(state, plate, { allAnimals = [], allCryo
   const emptyCount = Math.max(0, totalCap - occupiedCount);
 
   return `
-    <section class="lab-card lab-stack-md">
-      <div class="lab-row-between lab-wrap">
-        <div>
-          <h2 class="lab-title-md">${escapeHtml(plate.name)}</h2>
-        </div>
-        <div class="lab-btn-row lab-wrap">
-          <button
-            type="button"
-            class="lab-btn lab-btn--secondary lab-btn--sm"
-            data-action="open-qpcr-auto-layout-modal"
-            data-assay-id="${escapeHtml(plate.assayId)}"
-          >
-            ${iconHtml('sparkles', 'w-3 h-3')} 一键自动排板
-          </button>
-        </div>
-      </div>
-
+    <section class="lab-card lab-stack-sm">
       <div class="lab-q3-layout" data-q3-assay-id="${escapeHtml(plate.assayId)}">
         <!-- Left Sidebar: Targets & Samples -->
         <aside class="lab-q3-sidebar">
