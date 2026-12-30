@@ -570,7 +570,7 @@ function renderQpcrTabView(state, allPlates) {
             data-action="open-qpcr-auto-layout-modal"
             data-assay-id="${escapeHtml(plate.assayId)}"
           >
-            ${iconHtml('sparkles', 'w-3 h-3')} 一键自动排板向导
+            自动排板向导
           </button>
           <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="open-new-plate-modal" data-default-subtype="qPCR">
             ${iconHtml('plus', 'w-3 h-3')} 新建 qPCR 板
@@ -594,24 +594,18 @@ function renderQpcrTabView(state, allPlates) {
       <div class="lab-qpcr-stepper" role="tablist" aria-label="qPCR 一站式流程">
         <button type="button" class="lab-qpcr-step-btn ${step === 'design' ? 'is-active' : ''}" data-action="set-qpcr-step" data-step="design">
           <span class="lab-qpcr-step-num">1</span>
-          <span>
-            <strong style="display: block; font-size: 14px;">布板与配液</strong>
-            <span class="lab-text-xs lab-text-muted">${geneMix.geneCount} 基因 · ${mix.occupiedCount} 孔</span>
-          </span>
+          <span class="lab-qpcr-step-label">布板与配液</span>
+          <span class="lab-text-xs lab-text-muted lab-mono">${geneMix.geneCount} 基因 · ${mix.occupiedCount} 孔</span>
         </button>
         <button type="button" class="lab-qpcr-step-btn ${step === 'bench' ? 'is-active' : ''}" data-action="set-qpcr-step" data-step="bench">
           <span class="lab-qpcr-step-num">2</span>
-          <span>
-            <strong style="display: block; font-size: 14px;">加样打卡</strong>
-            <span class="lab-text-xs lab-text-muted">已加 ${mix.checkedCount} / ${mix.occupiedCount} 孔</span>
-          </span>
+          <span class="lab-qpcr-step-label">加样打卡</span>
+          <span class="lab-text-xs lab-text-muted lab-mono">${mix.checkedCount}/${mix.occupiedCount} 孔</span>
         </button>
         <button type="button" class="lab-qpcr-step-btn ${step === 'analyze' ? 'is-active' : ''}" data-action="set-qpcr-step" data-step="analyze">
           <span class="lab-qpcr-step-num">3</span>
-          <span>
-            <strong style="display: block; font-size: 14px;">Ct 导入与分析出图</strong>
-            <span class="lab-text-xs lab-text-muted">MIQE 2.0 · ${ctFilledCount} 孔有 Ct</span>
-          </span>
+          <span class="lab-qpcr-step-label">Ct 导入与分析</span>
+          <span class="lab-text-xs lab-text-muted lab-mono">${ctFilledCount} 孔 Ct</span>
         </button>
       </div>
 

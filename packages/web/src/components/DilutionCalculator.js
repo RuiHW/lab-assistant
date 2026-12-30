@@ -92,7 +92,7 @@ function statusBadgeHtml(res) {
   if (res.status === 'insufficient') {
     return `<span class="lab-badge lab-badge--danger">原液浓度不足</span>`;
   }
-  return `<span class="lab-badge lab-badge--neutral">待输入浓度</span>`;
+  return '';
 }
 
 function renderPlanSwitcherHtml(activeView, recommended, valid) {
@@ -112,8 +112,16 @@ function renderPipettePresetBarHtml(draft) {
   const minP = Number(draft.minPipetteUl ?? 0.2);
   const isP2 = Math.abs(minP - 0.2) < 1e-6;
   const isP10 = Math.abs(minP - 1) < 1e-6;
+  const isFixedStock = draft.calcMode !== 'fixed_final';
   return `
     <div class="lab-dilution-control-bar">
+      <div class="lab-row-inline lab-wrap">
+        <span class="lab-label-sm">计算基准</span>
+        <div class="lab-pill-group lab-pill-group--segmented">
+          <button type="button" class="lab-pill ${isFixedStock ? 'is-active' : ''}" data-action="dilution-set-calc-mode" data-mode="fixed_stock">按原液体积 (V₁)</button>
+          <button type="button" class="lab-pill ${!isFixedStock ? 'is-active' : ''}" data-action="dilution-set-calc-mode" data-mode="fixed_final">按目标终体积 (V₂)</button>
+        </div>
+      </div>
       <div class="lab-row-inline lab-wrap">
         <span class="lab-label-sm">常用枪下限</span>
         <div class="lab-pill-group lab-pill-group--segmented">
@@ -519,12 +527,7 @@ function renderVolumeModeFieldHtml(draft) {
   const isFixedStock = draft.calcMode !== 'fixed_final';
   return `
     <div class="lab-field">
-      <div class="lab-dilution-mode-head">
-        <div class="lab-pill-group lab-pill-group--segmented">
-          <button type="button" class="lab-pill ${isFixedStock ? 'is-active' : ''}" data-action="dilution-set-calc-mode" data-mode="fixed_stock">按原液体积 (V₁)</button>
-          <button type="button" class="lab-pill ${!isFixedStock ? 'is-active' : ''}" data-action="dilution-set-calc-mode" data-mode="fixed_final">按目标终体积 (V₂)</button>
-        </div>
-      </div>
+      <span class="lab-label-sm">${isFixedStock ? '原液体积 (V₁, µL) *' : '目标终体积 (V₂, µL) *'}</span>
       ${
         isFixedStock
           ? `<input type="number" step="any" min="0.05" class="lab-input lab-mono" value="${escapeHtml(String(draft.fixedStockUl ?? 1))}" data-action="dilution-param-input" data-field="fixedStockUl" aria-label="原液体积 (V₁, µL)" placeholder="默认原液体积 (µL)" />
@@ -583,6 +586,8 @@ export function renderDilutionCalculator(state) {
         ${
           draft.inputMode === 'single'
             ? `
+              ${renderPipettePresetBarHtml(draft)}
+
               <div class="lab-dilution-simple-grid">
                 <label class="lab-field">
                   <span class="lab-label-sm">初始浓度 (C₁) *</span>
@@ -629,14 +634,14 @@ export function renderDilutionCalculator(state) {
                 ${renderVolumeModeFieldHtml(draft)}
               </div>
 
-              ${renderPipettePresetBarHtml(draft)}
-
               <div data-dilution-single-output="true">
                 ${renderSingleOutputHtml(singleResult, draft)}
               </div>
             `
             : `
               <div class="lab-stack-sm">
+                ${renderPipettePresetBarHtml(draft)}
+
                 <div class="lab-dilution-simple-grid">
                   <label class="lab-field">
                     <span class="lab-label-sm">目标终浓度 (C₂) *</span>
@@ -661,8 +666,6 @@ export function renderDilutionCalculator(state) {
 
                   ${renderVolumeModeFieldHtml(draft)}
                 </div>
-
-                ${renderPipettePresetBarHtml(draft)}
 
                 <div class="lab-toolbar lab-row-between lab-wrap" style="gap: 8px;">
                   <div class="lab-btn-row-tight lab-wrap">

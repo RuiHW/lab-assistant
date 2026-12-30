@@ -450,6 +450,23 @@ export function renderSettingsModal(state) {
   };
   const activePanelHtml = panels[activeSection] || appearancePanelHtml;
 
+  const privacyHref =
+    typeof window !== 'undefined' &&
+    (window.location?.protocol === 'http:' || window.location?.protocol === 'https:') &&
+    !state.runtime?.isNative
+      ? './privacy.html'
+      : 'https://ruihw.github.io/lab-assistant/privacy.html';
+  const aboutFootHtml = `
+    <div class="lab-settings-about-foot">
+      <span>Lab Assistant</span>
+      <div class="lab-settings-about-links">
+        <a href="${privacyHref}" target="_blank" rel="noopener noreferrer">隐私政策</a>
+        <span aria-hidden="true">·</span>
+        <a href="https://github.com/RuiHW/lab-assistant" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </div>
+    </div>
+  `;
+
   let bodyHtml = '';
   if (isMobile) {
     if (!modal.mobileDetail) {
@@ -469,6 +486,7 @@ export function renderSettingsModal(state) {
               </button>
             `
           ).join('')}
+          ${aboutFootHtml}
         </div>
       `;
     } else {
@@ -489,19 +507,22 @@ export function renderSettingsModal(state) {
     bodyHtml = `
       <div class="lab-settings-shell">
         <nav class="lab-settings-nav" aria-label="设置分类">
-          ${SETTINGS_SECTIONS.map(
-            (sec) => `
-              <button
-                type="button"
-                class="lab-settings-nav-item ${activeSection === sec.id ? 'is-active' : ''}"
-                data-action="settings-select-section"
-                data-section="${escapeHtml(sec.id)}"
-              >
-                ${iconHtml(sec.icon, 'w-4 h-4')}
-                <span>${escapeHtml(sec.label)}</span>
-              </button>
-            `
-          ).join('')}
+          <div class="lab-settings-nav-items">
+            ${SETTINGS_SECTIONS.map(
+              (sec) => `
+                <button
+                  type="button"
+                  class="lab-settings-nav-item ${activeSection === sec.id ? 'is-active' : ''}"
+                  data-action="settings-select-section"
+                  data-section="${escapeHtml(sec.id)}"
+                >
+                  ${iconHtml(sec.icon, 'w-4 h-4')}
+                  <span>${escapeHtml(sec.label)}</span>
+                </button>
+              `
+            ).join('')}
+          </div>
+          ${aboutFootHtml}
         </nav>
         <div class="lab-settings-pane">${activePanelHtml}</div>
       </div>
@@ -513,6 +534,6 @@ export function renderSettingsModal(state) {
     size: 'settings',
     bodyNoPadding: true,
     bodyHtml,
-    footerHtml: `<button type="button" class="lab-btn lab-btn--secondary" data-action="close-modal">完成</button>`
+    footerHtml: ''
   });
 }

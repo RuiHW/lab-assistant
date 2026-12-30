@@ -280,11 +280,11 @@ export class LabStore {
   toast(message, kind = 'success', action = null) {
     const id = uid('toast');
     const item = { id, message, kind, action };
-    this.state.toasts = [...this.state.toasts, item].slice(-2);
+    this.state.toasts = [...this.state.toasts, item].slice(-1);
     this.emit('toast');
     setTimeout(() => {
       this.dismissToast(id);
-    }, 4500);
+    }, 2800);
   }
 
   dismissToast(id) {
@@ -957,7 +957,10 @@ export class LabStore {
       return false;
     }
     await this.adapter.put('schedules', res.data);
-    this.state.todaySelectedDate = newStep ? scheduledDate : startDate;
+    const jumpDate = newStep ? scheduledDate : startDate;
+    if (jumpDate >= today) {
+      this.state.todaySelectedDate = jumpDate;
+    }
     await this.reloadAll();
     this.toast(
       newStep ? `已添加实验步骤「${stepTitle}」` : `已新建排期「${res.data.title}」`,
