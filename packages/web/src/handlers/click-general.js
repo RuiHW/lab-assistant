@@ -57,6 +57,17 @@ export async function handleGeneralClick(ctx, action, actionEl) {
       case 'toggle-today-archived-schedules':
         store.setState({ todayArchivedSchedulesExpanded: !store.state.todayArchivedSchedulesExpanded });
         break;
+      case 'toggle-sidebar':
+        store.toggleSidebar();
+        break;
+      case 'toggle-cage-expand': {
+        const cageId = actionEl.dataset.cageId;
+        if (cageId) {
+          const prev = store.state.expandedCageIds || {};
+          store.setState({ expandedCageIds: { ...prev, [cageId]: !prev[cageId] } });
+        }
+        break;
+      }
       case 'clear-vision-ai-config':
         clearVisionConfig();
         store.toast('已清除本机视觉 AI API Key', 'info');

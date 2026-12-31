@@ -84,104 +84,98 @@ export function renderTodayTab(state) {
       .join('');
 
     activeCardHtml = `
-      <section class="lab-card lab-card--active-step">
-        <div class="lab-card-header lab-active-step-top">
-          <div class="lab-active-step-title">
-            <div class="lab-eyebrow">
-              <span class="lab-status-dot is-live"></span>
-              正在进行 · ${escapeHtml(schedule.title)}
+      <section class="lab-timer-strip is-running" aria-label="当前进行中实验步骤">
+        <div class="lab-timer-strip-row">
+          <div class="lab-timer-strip-left">
+            <span class="lab-status-dot is-live"></span>
+            <div class="lab-timer-strip-meta">
+              <div class="lab-timer-strip-title">${escapeHtml(step.title)}</div>
+              <div class="lab-timer-strip-sub">${escapeHtml(schedule.title)}${cagePills || samplePills ? ' · 已关联资源' : ''}</div>
             </div>
-            <h2 class="lab-title-lg">${escapeHtml(step.title)}</h2>
           </div>
-          <div class="lab-active-step-right">
-            <div class="lab-timer-box ${timer.overdue ? 'is-overdue' : ''}">
-              <span class="lab-timer-label">${timer.overdue ? '已超时' : '剩余'}</span>
-              <span
-                class="lab-timer-clock lab-mono"
-                data-countdown-display="true"
-                data-started-at="${escapeHtml(step.startedAt)}"
-                data-duration-minutes="${step.durationMinutes}"
-              >${formatTimeClock(timer.remainingSec)}</span>
-            </div>
-            <div class="lab-btn-row-tight lab-wrap">
-              <button
-                type="button"
-                class="lab-btn lab-btn--secondary lab-btn--sm"
-                data-action="restart-step-timer"
-                data-schedule-id="${escapeHtml(schedule.scheduleId)}"
-                data-step-id="${escapeHtml(step.stepId)}"
-              >
-                重新计时
-              </button>
-              <button
-                type="button"
-                class="lab-btn lab-btn--primary lab-btn--sm"
-                data-action="complete-step"
-                data-schedule-id="${escapeHtml(schedule.scheduleId)}"
-                data-step-id="${escapeHtml(step.stepId)}"
-              >
-                ${iconHtml('check', 'w-4 h-4')} 标记完成
-              </button>
-            </div>
+          <div class="lab-timer-strip-right">
+            <span class="lab-timer-badge ${timer.overdue ? 'is-overdue' : ''}">${timer.overdue ? '已超时' : '剩余'}</span>
+            <span
+              class="lab-timer-clock lab-mono ${timer.overdue ? 'is-overdue' : ''}"
+              data-countdown-display="true"
+              data-started-at="${escapeHtml(step.startedAt)}"
+              data-duration-minutes="${step.durationMinutes}"
+            >${formatTimeClock(timer.remainingSec)}</span>
+            <button
+              type="button"
+              class="lab-btn lab-btn--secondary lab-btn--sm"
+              data-action="restart-step-timer"
+              data-schedule-id="${escapeHtml(schedule.scheduleId)}"
+              data-step-id="${escapeHtml(step.stepId)}"
+            >
+              重新计时
+            </button>
+            <button
+              type="button"
+              class="lab-btn lab-btn--primary lab-btn--sm"
+              data-action="complete-step"
+              data-schedule-id="${escapeHtml(schedule.scheduleId)}"
+              data-step-id="${escapeHtml(step.stepId)}"
+            >
+              ${iconHtml('check', 'w-4 h-4')} 标记完成
+            </button>
           </div>
         </div>
 
-        <div class="lab-progress-track">
-          <div class="lab-progress-fill ${timer.overdue ? 'is-overdue' : ''}" data-countdown-bar="true" style="width: ${timer.progressPct}%"></div>
-        </div>
-
-        ${
-          cagePills || samplePills
-            ? `<div class="lab-link-strip">
-                <span class="lab-text-muted lab-text-xs">关联资源：</span>
-                ${cagePills}
-                ${samplePills}
-              </div>`
-            : ''
-        }
-
-        <form class="lab-obs-form" data-form="step-observation" data-schedule-id="${escapeHtml(schedule.scheduleId)}" data-step-id="${escapeHtml(step.stepId)}">
+        <form class="lab-obs-form lab-obs-form--inline" data-form="step-observation" data-schedule-id="${escapeHtml(schedule.scheduleId)}" data-step-id="${escapeHtml(step.stepId)}">
           <input
             type="text"
             name="observationText"
             class="lab-input lab-input--sm"
-            placeholder="快速记录观察（如：试剂混匀无气泡 / 室温 23℃）..."
+            placeholder="快速记录观察（如：试剂混匀无气泡 / 室温 23℃）…"
           />
-          <button type="submit" class="lab-btn lab-btn--secondary lab-btn--sm">快速记录观察</button>
+          <button type="submit" class="lab-btn lab-btn--secondary lab-btn--sm">记录观察</button>
         </form>
 
         ${
+          cagePills || samplePills
+            ? `<div class="lab-link-strip">${cagePills}${samplePills}</div>`
+            : ''
+        }
+
+        ${
           obsList
-            ? `<div class="lab-obs-list">
-                <div class="lab-label-sm">本步骤已挂载观察记录 (${step.observations.length})</div>
+            ? `<div class="lab-obs-list lab-obs-list--compact">
+                <span class="lab-text-xs lab-text-muted">观察 (${step.observations.length})</span>
                 ${obsList}
               </div>`
             : ''
         }
+
+        <div class="lab-progress-track lab-progress-track--flush">
+          <div class="lab-progress-fill ${timer.overdue ? 'is-overdue' : ''}" data-countdown-bar="true" style="width: ${timer.progressPct}%"></div>
+        </div>
       </section>
     `;
   } else if (nextTodayPending) {
     const { schedule, step } = nextTodayPending;
     activeCardHtml = `
-      <section class="lab-card lab-card--active-step">
-        <div class="lab-row-between lab-wrap">
-          <div>
-            <div class="lab-eyebrow">当前无进行中计时 · 下一待办步骤</div>
-            <h2 class="lab-title-lg">${escapeHtml(step.title)}</h2>
-            <p class="lab-help-text">所属排期：${escapeHtml(schedule.title)} · ${escapeHtml(step.scheduledDate)} ${escapeHtml(step.scheduledTime)} · 计划耗时 ${step.durationMinutes} 分钟</p>
+      <section class="lab-timer-strip is-pending" aria-label="下一待办步骤">
+        <div class="lab-timer-strip-row">
+          <div class="lab-timer-strip-left">
+            <span class="lab-status-dot"></span>
+            <div class="lab-timer-strip-meta">
+              <div class="lab-timer-strip-title">${escapeHtml(step.title)}</div>
+              <div class="lab-timer-strip-sub">${escapeHtml(schedule.title)} · ${escapeHtml(step.scheduledDate)} ${escapeHtml(step.scheduledTime)} · ${step.durationMinutes} min</div>
+            </div>
           </div>
-          <div class="lab-btn-row lab-wrap">
+          <div class="lab-timer-strip-right">
             <button
               type="button"
-              class="lab-btn lab-btn--primary lab-btn--glove"
+              class="lab-btn lab-btn--primary lab-btn--sm"
               data-action="start-step"
               data-schedule-id="${escapeHtml(schedule.scheduleId)}"
               data-step-id="${escapeHtml(step.stepId)}"
             >
-              开始此步骤计时
+              开始计时
             </button>
-            <button type="button" class="lab-btn lab-btn--secondary" data-action="open-new-schedule-modal">
-              ${iconHtml('plus', 'w-4 h-4')} 新建日程 / 步骤
+            <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="open-new-schedule-modal">
+              ${iconHtml('plus', 'w-3 h-3')} 新建日程
             </button>
           </div>
         </div>
@@ -189,16 +183,17 @@ export function renderTodayTab(state) {
     `;
   } else {
     activeCardHtml = `
-      <section class="lab-card">
-        <div class="lab-row-between lab-wrap">
-          <div>
-            <h2 class="lab-title-md">${allSteps.length === 0 ? '暂无实验排期与步骤' : '当前排期步骤已全部完成'}</h2>
+      <section class="lab-timer-strip is-idle" aria-label="当前实验状态">
+        <div class="lab-timer-strip-row">
+          <div class="lab-timer-strip-left">
+            <span class="lab-status-dot"></span>
+            <div class="lab-timer-strip-title lab-text-muted">${allSteps.length === 0 ? '暂无进行中实验步骤' : '当前排期步骤已全部完成'}</div>
           </div>
-          <div class="lab-btn-row lab-wrap">
-            <button type="button" class="lab-btn lab-btn--primary lab-btn--glove" data-action="open-new-schedule-modal">
-              ${iconHtml('plus', 'w-4 h-4')} 新建日程 / 步骤
+          <div class="lab-timer-strip-right">
+            <button type="button" class="lab-btn lab-btn--primary lab-btn--sm" data-action="open-new-schedule-modal">
+              ${iconHtml('plus', 'w-3 h-3')} 新建日程 / 步骤
             </button>
-            <button type="button" class="lab-btn lab-btn--secondary" data-action="go-sop-tab">SOP 模板库</button>
+            <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="go-sop-tab">SOP 模板库</button>
           </div>
         </div>
       </section>
@@ -739,7 +734,7 @@ export function renderTodayTab(state) {
                 ${steps
                   .map(
                     (st) => `
-                      <div class="lab-row-between lab-wrap" style="padding: 8px; background: var(--lab-surface); border-radius: 8px; border: 1px solid var(--lab-border);">
+                      <div class="lab-row-between lab-wrap lab-schedule-step-row">
                         <div class="lab-row-inline lab-wrap">
                           <span class="lab-mono lab-text-xs lab-text-muted">${escapeHtml(st.scheduledDate)} ${escapeHtml(st.scheduledTime)}</span>
                           <span class="lab-text-sm lab-text-strong">${escapeHtml(st.title)}</span>
@@ -811,173 +806,140 @@ export function renderTodayTab(state) {
       : '';
 
   return `
-    <div class="lab-stack-lg">
-      ${activeCardHtml}
+    <div class="lab-today-split">
+      <div class="lab-today-main">
+        ${activeCardHtml}
 
-      ${
-        groupedByBox.size > 0
-          ? `<div class="lab-grid-2">
-              <section class="lab-card">
-                <div class="lab-card-subhead">
-                  <div>
-                    <h3 class="lab-title-md">今日需处理动物笼位</h3>
-                  </div>
-                  <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="switch-tab" data-tab="animals">
-                    全部笼位 ${iconHtml('arrowRight', 'w-3 h-3')}
-                  </button>
-                </div>
-                <div class="lab-stack-sm">${cageChecklistHtml}</div>
-              </section>
+        <section class="lab-cal-section" aria-label="实验日历">
+          <div class="lab-cal-toolbar">
+            <div class="lab-row-inline lab-wrap">
+              <h2 class="lab-title-md lab-mono" style="min-width: 104px;">${escapeHtml(calTitle)}</h2>
+              <div class="lab-btn-row-tight">
+                <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="today-cal-nav" data-dir="prev" aria-label="上一周期">‹</button>
+                <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="today-cal-nav" data-dir="today">今天</button>
+                <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="today-cal-nav" data-dir="next" aria-label="下一周期">›</button>
+              </div>
+            </div>
 
-              <section class="lab-card">
-                <div class="lab-card-subhead">
-                  <div>
-                    <h3 class="lab-title-md">${selectedDate === today ? '今日' : escapeHtml(selectedDate)} 取样清单</h3>
-                  </div>
-                  <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="switch-tab" data-tab="biobank">
-                    查看冻存盒 ${iconHtml('arrowRight', 'w-3 h-3')}
-                  </button>
-                </div>
-                <div class="lab-stack-sm">${samplePullHtml}</div>
-              </section>
-            </div>`
-          : `<div class="lab-stack-sm">
-              <section class="lab-card">
-                <div class="lab-card-subhead">
-                  <div>
-                    <h3 class="lab-title-md">今日需处理动物笼位</h3>
-                  </div>
-                  <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="switch-tab" data-tab="animals">
-                    全部笼位 ${iconHtml('arrowRight', 'w-3 h-3')}
-                  </button>
-                </div>
-                <div class="lab-stack-sm">${cageChecklistHtml}</div>
-              </section>
-
-              <section class="lab-card lab-card--slim">
-                <div class="lab-row-between lab-wrap">
-                  <div class="lab-row-inline lab-wrap">
-                    <h3 class="lab-title-sm">${selectedDate === today ? '今日' : escapeHtml(selectedDate)} 取样清单</h3>
-                    <span class="lab-text-xs lab-text-muted">该日期暂无待取样本</span>
-                  </div>
-                  <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="switch-tab" data-tab="biobank">
-                    查看冻存盒 ${iconHtml('arrowRight', 'w-3 h-3')}
-                  </button>
-                </div>
-              </section>
-            </div>`
-      }
-
-      <section class="lab-card">
-        <div class="lab-cal-toolbar">
-          <div class="lab-row-inline lab-wrap">
-            <h3 class="lab-title-md lab-mono" style="min-width: 112px;">${escapeHtml(calTitle)}</h3>
-            <div class="lab-btn-row-tight">
-              <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="today-cal-nav" data-dir="prev" aria-label="上一周期">‹</button>
-              <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="today-cal-nav" data-dir="today">今天</button>
-              <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="today-cal-nav" data-dir="next" aria-label="下一周期">›</button>
+            <div class="lab-row-inline lab-wrap">
+              <div class="lab-pill-group lab-pill-group--segmented" role="tablist" aria-label="日历视图切换">
+                <button type="button" class="lab-pill ${calMode === 'month' ? 'is-active' : ''}" data-action="today-cal-mode" data-mode="month">月视图</button>
+                <button type="button" class="lab-pill ${calMode === 'week' ? 'is-active' : ''}" data-action="today-cal-mode" data-mode="week">周视图</button>
+              </div>
+              <button type="button" class="lab-btn lab-btn--primary lab-btn--sm" data-action="open-new-schedule-modal" data-date="${escapeHtml(selectedDate)}">
+                ${iconHtml('plus', 'w-3 h-3')} 新建日程
+              </button>
             </div>
           </div>
 
-          <div class="lab-row-inline lab-wrap">
-            <div class="lab-pill-group lab-pill-group--segmented" role="tablist" aria-label="日历视图切换">
-              <button type="button" class="lab-pill ${calMode === 'month' ? 'is-active' : ''}" data-action="today-cal-mode" data-mode="month">月视图</button>
-              <button type="button" class="lab-pill ${calMode === 'week' ? 'is-active' : ''}" data-action="today-cal-mode" data-mode="week">周视图</button>
-            </div>
-            <button type="button" class="lab-btn lab-btn--primary lab-btn--sm" data-action="open-new-schedule-modal" data-date="${escapeHtml(selectedDate)}">
-              ${iconHtml('plus', 'w-3 h-3')} 新建日程
-            </button>
+          <div class="lab-cal-filters">
+            <button type="button" class="lab-pill ${calFilter === 'all' ? 'is-active' : ''}" data-action="today-cal-filter" data-filter="all">全部</button>
+            <button type="button" class="lab-pill ${calFilter === 'step' ? 'is-active' : ''}" data-action="today-cal-filter" data-filter="step"><span class="lab-cal-dot is-step"></span> 步骤</button>
+            <button type="button" class="lab-pill ${calFilter === 'cage_check' ? 'is-active' : ''}" data-action="today-cal-filter" data-filter="cage_check"><span class="lab-cal-dot is-cage"></span> 巡检</button>
+            <button type="button" class="lab-pill ${calFilter === 'breeding_milestone' ? 'is-active' : ''}" data-action="today-cal-filter" data-filter="breeding_milestone"><span class="lab-cal-dot is-breeding"></span> 繁育</button>
           </div>
-        </div>
 
-        <div class="lab-cal-filters">
-          <button type="button" class="lab-pill ${calFilter === 'all' ? 'is-active' : ''}" data-action="today-cal-filter" data-filter="all">全部</button>
-          <button type="button" class="lab-pill ${calFilter === 'step' ? 'is-active' : ''}" data-action="today-cal-filter" data-filter="step"><span class="lab-cal-dot is-step"></span> 实验步骤</button>
-          <button type="button" class="lab-pill ${calFilter === 'cage_check' ? 'is-active' : ''}" data-action="today-cal-filter" data-filter="cage_check"><span class="lab-cal-dot is-cage"></span> 笼位巡检</button>
-          <button type="button" class="lab-pill ${calFilter === 'breeding_milestone' ? 'is-active' : ''}" data-action="today-cal-filter" data-filter="breeding_milestone"><span class="lab-cal-dot is-breeding"></span> 繁育 P14/P21</button>
-        </div>
-
-        <div class="lab-cal-layout">
           <div class="lab-cal-main">
             ${calMode === 'week' ? weekGridHtml : monthGridHtml}
           </div>
+        </section>
 
-          <aside class="lab-cal-agenda">
-            <div class="lab-row-between lab-wrap" style="margin-bottom: 8px;">
-              <div>
-                <div class="lab-label-sm lab-mono">${selectedDate === today ? `今天 · ${escapeHtml(selectedDate)}` : escapeHtml(selectedDate)}</div>
-                <div class="lab-text-xs lab-text-muted">当日汇总 ${selectedDateEvents.length} 项${calFilter !== 'all' && selectedDateAllEvents.length > selectedDateEvents.length ? `（已筛选，共 ${selectedDateAllEvents.length} 项）` : ''}</div>
-              </div>
-              <button
-                type="button"
-                class="lab-btn lab-btn--secondary lab-btn--sm"
-                data-action="open-new-schedule-modal"
-                data-date="${escapeHtml(selectedDate)}"
-              >
-                ${iconHtml('plus', 'w-3 h-3')} 当日新建步骤
-              </button>
+        <section class="lab-collapsible-section ${state.todaySchedulesExpanded ? 'is-expanded' : ''}">
+          <button
+            type="button"
+            class="lab-collapsible-trigger"
+            data-action="toggle-today-schedules"
+            aria-expanded="${state.todaySchedulesExpanded ? 'true' : 'false'}"
+          >
+            <span class="lab-row-inline" style="gap: 8px;">
+              <span class="lab-collapsible-chevron">${iconHtml(state.todaySchedulesExpanded ? 'chevronDown' : 'chevronRight', 'w-4 h-4')}</span>
+              <span class="lab-title-sm">全部排期与步骤管理 (${activeSchedules.length} 进行中${archivedSchedules.length > 0 ? ` · ${archivedSchedules.length} 已归档` : ''})</span>
+            </span>
+            <span class="lab-text-xs lab-text-muted">${state.todaySchedulesExpanded ? '收起' : '展开'}</span>
+          </button>
+          ${
+            state.todaySchedulesExpanded
+              ? `<div class="lab-collapsible-body lab-stack-md">${activeSchedulesManageHtml}${archivedSchedulesManageHtml}</div>`
+              : ''
+          }
+        </section>
+      </div>
+
+      <aside class="lab-today-rail" aria-label="当日行动栏">
+        <section class="lab-rail-section">
+          <div class="lab-rail-section-head">
+            <div>
+              <div class="lab-rail-section-title lab-mono">${selectedDate === today ? `今天 · ${escapeHtml(selectedDate)}` : escapeHtml(selectedDate)}</div>
+              <div class="lab-text-xs lab-text-muted">${selectedDateEvents.length} 项日程${calFilter !== 'all' && selectedDateAllEvents.length > selectedDateEvents.length ? `（共 ${selectedDateAllEvents.length}）` : ''}</div>
             </div>
-            <div class="lab-stack-xs">
-              ${
-                selectedDateRangeSchedules.length > 0
-                  ? selectedDateRangeSchedules
-                      .map((sched) => {
-                        const isArch = computeScheduleDisplayArchived(sched, today);
-                        const colorHex = isArch ? '#8C929C' : (sched.color || '#1E5A94');
-                        return `
-                          <button
-                            type="button"
-                            class="lab-cal-agenda-item lab-row-clickable is-span ${isArch ? 'is-archived' : ''}"
-                            data-action="open-edit-schedule-modal"
-                            data-schedule-id="${escapeHtml(sched.scheduleId)}"
-                          >
-                            <div class="lab-todo-body">
-                              <div class="lab-row-inline lab-wrap" style="gap: 8px;">
-                                <span class="lab-cal-dot" style="background: ${escapeHtml(colorHex)}; width: 8px; height: 8px;"></span>
-                                <span class="lab-text-strong lab-text-sm">${escapeHtml(sched.title)}</span>
-                                ${isArch ? `<span class="lab-badge lab-badge--neutral">已归档</span>` : ''}
-                              </div>
-                              <div class="lab-text-xs lab-text-muted lab-mono" style="margin-top: 4px;">${escapeHtml(sched.startDate)} ~ ${escapeHtml(sched.endDate)}</div>
+            <button
+              type="button"
+              class="lab-btn lab-btn--secondary lab-btn--sm"
+              data-action="open-new-schedule-modal"
+              data-date="${escapeHtml(selectedDate)}"
+            >
+              ${iconHtml('plus', 'w-3 h-3')} 添加
+            </button>
+          </div>
+          <div class="lab-stack-xs">
+            ${
+              selectedDateRangeSchedules.length > 0
+                ? selectedDateRangeSchedules
+                    .map((sched) => {
+                      const isArch = computeScheduleDisplayArchived(sched, today);
+                      const colorHex = isArch ? '#8C929C' : (sched.color || '#164E87');
+                      return `
+                        <button
+                          type="button"
+                          class="lab-cal-agenda-item lab-row-clickable is-span ${isArch ? 'is-archived' : ''}"
+                          data-action="open-edit-schedule-modal"
+                          data-schedule-id="${escapeHtml(sched.scheduleId)}"
+                        >
+                          <div class="lab-todo-body">
+                            <div class="lab-row-inline lab-wrap" style="gap: 8px;">
+                              <span class="lab-cal-dot" style="background: ${escapeHtml(colorHex)}; width: 8px; height: 8px;"></span>
+                              <span class="lab-text-strong lab-text-sm">${escapeHtml(sched.title)}</span>
+                              ${isArch ? `<span class="lab-badge lab-badge--neutral">已归档</span>` : ''}
                             </div>
-                            <span class="lab-text-xs lab-text-muted">编辑排期 ›</span>
-                          </button>
-                        `;
-                      })
-                      .join('')
+                            <div class="lab-text-xs lab-text-muted lab-mono" style="margin-top: 4px;">${escapeHtml(sched.startDate)} ~ ${escapeHtml(sched.endDate)}</div>
+                          </div>
+                          <span class="lab-text-xs lab-text-muted">编辑</span>
+                        </button>
+                      `;
+                    })
+                    .join('')
+                : ''
+            }
+            ${
+              selectedDateEvents.length > 0
+                ? selectedDateEvents.map(renderAgendaItem).join('')
+                : selectedDateRangeSchedules.length === 0
+                  ? `<div class="lab-empty-inline">${escapeHtml(selectedDate)} 暂无${calFilter === 'all' ? '日程、巡检或繁育节点' : '该分类事项'}</div>`
                   : ''
-              }
-              ${
-                selectedDateEvents.length > 0
-                  ? selectedDateEvents.map(renderAgendaItem).join('')
-                  : selectedDateRangeSchedules.length === 0
-                    ? `<div class="lab-empty-inline">${escapeHtml(selectedDate)} 暂无${calFilter === 'all' ? '日程、巡检或繁育节点' : '该分类事项'}</div>`
-                    : ''
-              }
-            </div>
-          </aside>
-        </div>
-      </section>
+            }
+          </div>
+        </section>
 
-      <section class="lab-card lab-collapsible-card ${state.todaySchedulesExpanded ? 'is-expanded' : ''}">
-        <button
-          type="button"
-          class="lab-collapsible-trigger"
-          data-action="toggle-today-schedules"
-          aria-expanded="${state.todaySchedulesExpanded ? 'true' : 'false'}"
-          style="margin-bottom: ${state.todaySchedulesExpanded ? '16px' : '0'};"
-        >
-          <span class="lab-row-inline" style="gap: 8px;">
-            <span class="lab-collapsible-chevron">${iconHtml(state.todaySchedulesExpanded ? 'chevronDown' : 'chevronRight', 'w-4 h-4')}</span>
-            <span class="lab-title-md">全部排期与步骤管理 (${activeSchedules.length} 进行中${archivedSchedules.length > 0 ? ` · ${archivedSchedules.length} 已归档` : ''})</span>
-          </span>
-          <span class="lab-text-xs lab-text-muted">${state.todaySchedulesExpanded ? '收起' : '展开'}</span>
-        </button>
-        ${
-          state.todaySchedulesExpanded
-            ? `<div class="lab-stack-md">${activeSchedulesManageHtml}${archivedSchedulesManageHtml}</div>`
-            : ''
-        }
-      </section>
+        <section class="lab-rail-section">
+          <div class="lab-rail-section-head">
+            <h3 class="lab-rail-section-title">今日需处理动物笼位</h3>
+            <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="switch-tab" data-tab="animals">全部笼位</button>
+          </div>
+          <div class="lab-stack-xs">${cageChecklistHtml}</div>
+        </section>
+
+        <section class="lab-rail-section">
+          <div class="lab-rail-section-head">
+            <h3 class="lab-rail-section-title">${selectedDate === today ? '今日' : escapeHtml(selectedDate)} 取样清单</h3>
+            <button type="button" class="lab-btn lab-btn--ghost lab-btn--sm" data-action="switch-tab" data-tab="biobank">查看冻存盒</button>
+          </div>
+          ${
+            groupedByBox.size > 0
+              ? `<div class="lab-stack-xs">${samplePullHtml}</div>`
+              : `<div class="lab-empty-inline">该日期暂无待取样本</div>`
+          }
+        </section>
+      </aside>
     </div>
   `;
 }

@@ -811,7 +811,7 @@ export function renderBiobankTab(state) {
   const isMobile = Boolean(state.isMobileViewport);
   const rawSubTab = state.biobankSubTab || (isMobile ? 'hub' : 'cryobox');
   if (isMobile && !['cryobox', 'reagents', 'dilution', 'recipes', 'sop_audit'].includes(rawSubTab)) {
-    return renderModuleHub({
+    return `<div class="lab-page-pad">${renderModuleHub({
       actionName: 'set-biobank-subtab',
       items: [
         {
@@ -840,7 +840,7 @@ export function renderBiobankTab(state) {
           label: 'SOP 模板与变更记录'
         }
       ]
-    });
+    })}</div>`;
   }
 
   const activeSubTab = ['cryobox', 'reagents', 'dilution', 'recipes', 'sop_audit'].includes(rawSubTab)
@@ -912,20 +912,22 @@ export function renderBiobankTab(state) {
     `;
 
   return `
-    <div class="lab-stack-lg">
+    <div class="lab-tab-frame">
       ${navHeaderHtml}
 
-      ${
-        activeSubTab === 'cryobox'
-          ? cryoboxContent
-          : activeSubTab === 'reagents'
-            ? renderReagentInventory(state)
-            : activeSubTab === 'dilution'
-              ? renderDilutionCalculator(state)
-              : activeSubTab === 'recipes'
-                ? renderRecipesView(state)
-                : renderSopAndAuditView(state)
-      }
+      <div class="lab-page-pad">
+        ${
+          activeSubTab === 'cryobox'
+            ? cryoboxContent
+            : activeSubTab === 'reagents'
+              ? renderReagentInventory(state)
+              : activeSubTab === 'dilution'
+                ? renderDilutionCalculator(state)
+                : activeSubTab === 'recipes'
+                  ? renderRecipesView(state)
+                  : renderSopAndAuditView(state)
+        }
+      </div>
     </div>
   `;
 }

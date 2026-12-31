@@ -397,10 +397,10 @@ function renderQpcrTabView(state, allPlates) {
   let bodyHtml = '';
   if (step === 'design') {
     bodyHtml = `
-      <div class="lab-stack-lg">
+      <div class="lab-q3-design-wrap">
         ${renderQpcrPlateDesigner(state, plate, { allAnimals, allCryoSamples, groupsById })}
 
-        <section class="lab-card lab-stack-md">
+        <section class="lab-q3-mix-strip lab-stack-md">
           <div class="lab-card-subhead lab-wrap">
             <div>
               <h3 class="lab-title-md">每基因 Master Mix 配液单（+${geneMix.overagePercent}% 余量）</h3>
@@ -478,7 +478,7 @@ function renderQpcrTabView(state, allPlates) {
           }
           <div class="lab-row-between lab-wrap" style="justify-content: flex-end;">
             <button type="button" class="lab-btn lab-btn--primary lab-btn--sm" data-action="set-qpcr-step" data-step="bench">
-              下一步：加样打卡 →
+              下一步：加样打卡
             </button>
           </div>
         </section>
@@ -487,7 +487,7 @@ function renderQpcrTabView(state, allPlates) {
   } else if (step === 'bench') {
     const pct = mix.occupiedCount > 0 ? Math.round((mix.checkedCount / mix.occupiedCount) * 100) : 0;
     bodyHtml = `
-      <div class="lab-stack-md">
+      <div class="lab-page-pad lab-stack-md">
         <section class="lab-card lab-stack-md">
           <div class="lab-row-between lab-wrap">
             <div>
@@ -499,7 +499,7 @@ function renderQpcrTabView(state, allPlates) {
                 全屏台面模式
               </button>
               <button type="button" class="lab-btn lab-btn--primary lab-btn--sm" data-action="set-qpcr-step" data-step="analyze">
-                已完成加样 → 导入 Ct 分析
+                导入 Ct 分析
               </button>
             </div>
           </div>
@@ -544,14 +544,14 @@ function renderQpcrTabView(state, allPlates) {
       </div>
     `;
   } else {
-    bodyHtml = renderQpcrWorkbench(state, plate);
+    bodyHtml = `<div class="lab-page-pad">${renderQpcrWorkbench(state, plate)}</div>`;
   }
 
   return `
-    <div class="lab-stack-lg">
-      <section class="lab-toolbar">
-        <div class="lab-row-inline lab-wrap">
-          <select class="lab-select" data-action="select-qpcr-plate" aria-label="选择 qPCR 实验板">
+    <div class="lab-qpcr-shell">
+      <section class="lab-qpcr-toolbar">
+        <div class="lab-qpcr-toolbar-left lab-wrap">
+          <select class="lab-select lab-select--compact" data-action="select-qpcr-plate" aria-label="选择 qPCR 实验板">
             ${qpcrPlates
               .map(
                 (p) =>
@@ -559,24 +559,38 @@ function renderQpcrTabView(state, allPlates) {
               )
               .join('')}
           </select>
-          <span class="lab-badge lab-badge--neutral">${plate.rows}×${plate.cols}</span>
-          <span class="lab-badge lab-badge--neutral lab-mono">已设 ${mix.occupiedCount} 孔 · Ct ${ctFilledCount} 孔</span>
+          <span class="lab-text-xs lab-text-muted lab-mono">${plate.rows}×${plate.cols} · ${mix.occupiedCount} 孔 · Ct ${ctFilledCount}</span>
         </div>
 
-        <div class="lab-btn-row lab-wrap">
+        <div class="lab-qpcr-stepper" role="tablist" aria-label="qPCR 一站式流程">
+          <button type="button" class="lab-qpcr-step-btn ${step === 'design' ? 'is-active' : ''}" data-action="set-qpcr-step" data-step="design">
+            <span class="lab-qpcr-step-num">1</span>
+            <span class="lab-qpcr-step-label">布板配液</span>
+          </button>
+          <button type="button" class="lab-qpcr-step-btn ${step === 'bench' ? 'is-active' : ''}" data-action="set-qpcr-step" data-step="bench">
+            <span class="lab-qpcr-step-num">2</span>
+            <span class="lab-qpcr-step-label">加样打卡</span>
+          </button>
+          <button type="button" class="lab-qpcr-step-btn ${step === 'analyze' ? 'is-active' : ''}" data-action="set-qpcr-step" data-step="analyze">
+            <span class="lab-qpcr-step-num">3</span>
+            <span class="lab-qpcr-step-label">Ct 分析</span>
+          </button>
+        </div>
+
+        <div class="lab-btn-row-tight lab-wrap">
           <button
             type="button"
             class="lab-btn lab-btn--primary lab-btn--sm"
             data-action="open-qpcr-auto-layout-modal"
             data-assay-id="${escapeHtml(plate.assayId)}"
           >
-            自动排板向导
+            自动排板
           </button>
           <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="open-new-plate-modal" data-default-subtype="qPCR">
-            ${iconHtml('plus', 'w-3 h-3')} 新建 qPCR 板
+            ${iconHtml('plus', 'w-3 h-3')} 新建板
           </button>
           <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="enter-bench-mode">
-            全屏加样打卡
+            全屏打卡
           </button>
           <button
             type="button"
@@ -590,24 +604,6 @@ function renderQpcrTabView(state, allPlates) {
           </button>
         </div>
       </section>
-
-      <div class="lab-qpcr-stepper" role="tablist" aria-label="qPCR 一站式流程">
-        <button type="button" class="lab-qpcr-step-btn ${step === 'design' ? 'is-active' : ''}" data-action="set-qpcr-step" data-step="design">
-          <span class="lab-qpcr-step-num">1</span>
-          <span class="lab-qpcr-step-label">布板与配液</span>
-          <span class="lab-text-xs lab-text-muted lab-mono">${geneMix.geneCount} 基因 · ${mix.occupiedCount} 孔</span>
-        </button>
-        <button type="button" class="lab-qpcr-step-btn ${step === 'bench' ? 'is-active' : ''}" data-action="set-qpcr-step" data-step="bench">
-          <span class="lab-qpcr-step-num">2</span>
-          <span class="lab-qpcr-step-label">加样打卡</span>
-          <span class="lab-text-xs lab-text-muted lab-mono">${mix.checkedCount}/${mix.occupiedCount} 孔</span>
-        </button>
-        <button type="button" class="lab-qpcr-step-btn ${step === 'analyze' ? 'is-active' : ''}" data-action="set-qpcr-step" data-step="analyze">
-          <span class="lab-qpcr-step-num">3</span>
-          <span class="lab-qpcr-step-label">Ct 导入与分析</span>
-          <span class="lab-text-xs lab-text-muted lab-mono">${ctFilledCount} 孔 Ct</span>
-        </button>
-      </div>
 
       ${bodyHtml}
     </div>
@@ -1080,7 +1076,7 @@ export function renderMolecularTab(state) {
   const isMobile = Boolean(state.isMobileViewport);
   const rawSubTab = state.molecularSubTab || (isMobile ? 'hub' : 'gel');
   if (isMobile && !['gel', 'crispr', 'qpcr', 'plate'].includes(rawSubTab)) {
-    return renderModuleHub({
+    return `<div class="lab-page-pad">${renderModuleHub({
       actionName: 'set-molecular-subtab',
       cols: 2,
       items: [
@@ -1105,7 +1101,7 @@ export function renderMolecularTab(state) {
           label: '孔板加样'
         }
       ]
-    });
+    })}</div>`;
   }
 
   const activeSubTab = ['gel', 'crispr', 'qpcr', 'plate'].includes(rawSubTab) ? rawSubTab : 'gel';
@@ -1143,17 +1139,17 @@ export function renderMolecularTab(state) {
       </div>
     `;
     activeContent = `
-      <div class="lab-stack-md">
+      <div class="lab-page-pad lab-stack-md">
         ${switcherHtml}
         ${gelCategory === 'wb' ? renderWbWorkbench(state, wbs) : renderGelView(state, gels)}
       </div>
     `;
   } else if (activeSubTab === 'crispr') {
-    activeContent = renderCrisprQcView(state, crisprs);
+    activeContent = `<div class="lab-page-pad">${renderCrisprQcView(state, crisprs)}</div>`;
   } else if (activeSubTab === 'qpcr') {
     activeContent = renderQpcrTabView(state, plates);
   } else {
-    activeContent = renderPlateView(state, plates);
+    activeContent = `<div class="lab-page-pad">${renderPlateView(state, plates)}</div>`;
   }
 
   const navHeaderHtml = isMobile
@@ -1200,7 +1196,7 @@ export function renderMolecularTab(state) {
     `;
 
   const mainHtml = `
-    <div class="lab-stack-lg">
+    <div class="lab-tab-frame">
       ${navHeaderHtml}
 
       ${activeContent}
