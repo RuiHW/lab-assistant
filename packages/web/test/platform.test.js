@@ -345,7 +345,7 @@ test('prepareWebDist & configureAndroidProject bundle dist/web and patch Android
       assert.equal(bundleJs.includes(forbidden), false, `Bundle must not include forbidden string: ${forbidden}`);
     }
 
-    assert.equal(computeAndroidVersionCode('2.0.0'), 20000);
+    assert.equal(computeAndroidVersionCode('3.0.0'), 30000);
     assert.equal(computeAndroidVersionCode('1.2.3'), 10203);
 
     const mobileDir = path.join(tmpDir, 'mobile');
@@ -376,13 +376,13 @@ test('prepareWebDist & configureAndroidProject bundle dist/web and patch Android
     await configureAndroidProject(mobileDir, {
       reversedClientId: 'com.googleusercontent.apps.999-test',
       repoRoot,
-      versionName: '2.0.0'
+      versionName: '3.0.0'
     });
     // Run twice to ensure idempotency
     await configureAndroidProject(mobileDir, {
       reversedClientId: 'com.googleusercontent.apps.999-test',
       repoRoot,
-      versionName: '2.0.0'
+      versionName: '3.0.0'
     });
 
     const patchedManifest = await fs.readFile(path.join(manifestDir, 'AndroidManifest.xml'), 'utf8');
@@ -403,8 +403,8 @@ test('prepareWebDist & configureAndroidProject bundle dist/web and patch Android
 
     const patchedGradle = await fs.readFile(path.join(mobileDir, 'android/app/build.gradle'), 'utf8');
     assert.match(patchedGradle, /ANDROID_KEYSTORE_PATH/);
-    assert.match(patchedGradle, /versionCode 20000/);
-    assert.match(patchedGradle, /versionName "2\.0\.0"/);
+    assert.match(patchedGradle, /versionCode 30000/);
+    assert.match(patchedGradle, /versionName "3\.0\.0"/);
 
     const directGradle = patchAppBuildGradle(
       'android { defaultConfig { versionCode 2\n versionName "0.2" } buildTypes { release { minifyEnabled false } } }',
@@ -889,7 +889,7 @@ test('prepareWebDist emits privacy.html, .nojekyll, and injects window.__LAB_CON
     await fs.stat(path.join(plainOut, '.nojekyll'));
 
     const sw = await fs.readFile(path.join(plainOut, 'sw.js'), 'utf8');
-    assert.match(sw, /lab-assistant-dist-v13/);
+    assert.match(sw, /lab-assistant-dist-v14/);
     assert.match(sw, /\.\/privacy\.html/);
 
     const ciOut = path.join(tmpDir, 'ci');
