@@ -68,16 +68,9 @@ export function renderAnimalsTab(state) {
                 const cageAnimals = (cohort.animals || []).filter((a) => a.cageId === cage.cageId);
                 const aliveCount = cageAnimals.filter((a) => a.status === 'alive').length;
                 const isHighlighted = state.highlightedCageId === cage.cageId;
+                const isExpanded = Boolean((state.expandedCageIds || {})[cage.cageId] || isHighlighted);
 
-                const statusBannerClass =
-                  checkStatus.state === 'overdue'
-                    ? 'is-overdue'
-                    : checkStatus.state === 'today'
-                      ? 'is-today'
-                      : checkStatus.state === 'upcoming'
-                        ? 'is-upcoming'
-                        : 'is-ok';
-
+                const showAlertBadge = checkStatus.state === 'overdue' || checkStatus.state === 'today';
                 const badgeClass =
                   checkStatus.state === 'overdue'
                     ? 'lab-badge--danger'
@@ -90,20 +83,146 @@ export function renderAnimalsTab(state) {
                   ? rawLabel.slice(cage.cageId.length).replace(/^[\s·\-:]+/, '').trim()
                   : rawLabel;
 
-                return `
-                  <article class="lab-cage-card ${isHighlighted ? 'is-highlighted' : ''}" id="cage-${escapeHtml(cage.cageId)}">
-                    <div class="lab-cage-top lab-row-between lab-wrap">
-                      <div>
-                        <div class="lab-row-inline lab-wrap">
-                          <span class="lab-cage-id lab-mono">${escapeHtml(cage.cageId)}</span>
-                          ${cleanLabel ? `<span class="lab-text-strong">${escapeHtml(cleanLabel)}</span>` : ''}
-                          <span class="lab-badge lab-badge--neutral">${aliveCount}/${cageAnimals.length} 只在笼</span>
+                const inlineMouseStripHtml =
+                  cageAnimals.length > 0
+                    ? `<div class="lab-mouse-strip" aria-label="${escapeHtml(cage.cageId)} 笼内小鼠">
+                        ${cageAnimals
+                          .map(
+                            (animal) => `
+                              <button
+                                type="button"
+                                class="lab-mouse-chip lab-mouse-chip--inline ${animal.status !== 'alive' ? 'is-inactive' : ''}"
+                                data-action="open-animal-detail"
+                                data-cohort-id="${escapeHtml(cohort.cohortId)}"
+                                data-animal-id="${escapeHtml(animal.animalId)}"
+                              >
+                                <span class="lab-mono lab-text-strong">${escapeHtml(animal.animalId)}</span>
+                                <span class="lab-mouse-chip-sep">·</span>
+                                <span class="lab-mouse-chip-geno ${animal.genotype === 'KO' ? 'is-ko' : animal.genotype === 'Het' ? 'is-het' : animal.genotype === 'WT' ? 'is-wt' : ''}">${escapeHtml(animal.genotype || '待鉴定')}</span>
+                                <span class="lab-text-xs lab-text-muted">${escapeHtml(animal.earTag)} ${escapeHtml(animal.sex)}</span>
+                              </button>
+                            `
+                          )
+                          .join('')}
+                      </div>`
+                    : '';
+
+                const expandedDrawerHtml = isExpanded
+                  ? `<div class="lab-cage-detail-drawer">
+                      <div class="lab-cage-detail-meta">
+                        <div class="lab-row-inline lab-wrap" style="gap: 16px;">
+                          <span class="lab-text-xs lab-text-muted">目的：<strong class="lab-text-body">${escapeHtml(cage.checkPurpose || '常规巡检')}</strong></span>
+                          <span class="lab-text-xs lab-text-muted lab-mono">周期：每 ${cage.checkIntervalDays} 天</span>
+                          <span class="lab-text-xs lab-text-muted lab-mono">上次：${cage.lastCheckedAt ? escapeHtml(cage.lastCheckedAt) : '暂无'}${cage.checkHistory?.[0]?.note ? ` · ${escapeHtml(cage.checkHistory[0].note)}` : ''}</span>
                         </div>
-                        <div class="lab-text-xs lab-text-muted" style="margin-top: 4px;">
-                          位置：${escapeHtml(cage.location || '未填写')} · 分组：${escapeHtml(cage.group || '默认')}
+                        <div class="lab-btn-row-tight lab-wrap">
+                          <button
+                            type="button"
+                            class="lab-btn lab-btn--ghost lab-btn--sm"
+                            data-action="open-edit-cage-check-modal"
+                            data-cohort-id="${escapeHtml(cohort.cohortId)}"
+                            data-cage-id="${escapeHtml(cage.cageId)}"
+                          >调整计划</button>
+                          <button
+                            type="button"
+                            class="lab-btn lab-btn--ghost lab-btn--sm"
+                            data-action="open-cage-history-modal"
+                            data-cohort-id="${escapeHtml(cohort.cohortId)}"
+                            data-cage-id="${escapeHtml(cage.cageId)}"
+                          >巡检记录 (${(cage.checkHistory || []).length})</button>
+                          <button
+                            type="button"
+                            class="lab-btn lab-btn--secondary lab-btn--sm"
+                            data-action="open-add-animal-modal"
+                            data-cohort-id="${escapeHtml(cohort.cohortId)}"
+                            data-cage-id="${escapeHtml(cage.cageId)}"
+                          >${iconHtml('plus', 'w-3 h-3')} 新增小鼠</button>
                         </div>
                       </div>
-                      <div class="lab-btn-row-tight">
+                      ${
+                        cageAnimals.length > 0
+                          ? `<div class="lab-table-wrap">
+                              <table class="lab-table lab-cage-mouse-table">
+                                <thead>
+                                  <tr>
+                                    <th>编号</th>
+                                    <th>耳标</th>
+                                    <th>性别</th>
+                                    <th>基因型</th>
+                                    <th>分组</th>
+                                    <th>状态</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  ${cageAnimals
+                                    .map(
+                                      (animal) => `
+                                        <tr
+                                          class="lab-table-row-clickable ${animal.status !== 'alive' ? 'is-inactive' : ''}"
+                                          data-action="open-animal-detail"
+                                          data-cohort-id="${escapeHtml(cohort.cohortId)}"
+                                          data-animal-id="${escapeHtml(animal.animalId)}"
+                                        >
+                                          <td><span class="lab-mono lab-text-strong">${escapeHtml(animal.animalId)}</span></td>
+                                          <td class="lab-mono">${escapeHtml(animal.earTag)}</td>
+                                          <td>${escapeHtml(animal.sex)}</td>
+                                          <td><span class="lab-badge ${genotypeBadgeClass(animal.genotype)}">${escapeHtml(animal.genotype || '待鉴定')}</span></td>
+                                          <td>${escapeHtml(animal.group || '默认')}</td>
+                                          <td class="lab-text-xs ${animal.status !== 'alive' ? 'lab-text-amber' : 'lab-text-muted'}">${animal.status === 'alive' ? '在笼' : animal.status === 'harvested' ? '已取材入库' : escapeHtml(animal.status)}</td>
+                                        </tr>
+                                      `
+                                    )
+                                    .join('')}
+                                </tbody>
+                              </table>
+                            </div>`
+                          : `<div class="lab-empty-inline">该笼位暂无小鼠记录</div>`
+                      }
+                    </div>`
+                  : inlineMouseStripHtml;
+
+                return `
+                  <article class="lab-cage-card ${isHighlighted ? 'is-highlighted' : ''} ${isExpanded ? 'is-expanded' : ''}" id="cage-${escapeHtml(cage.cageId)}">
+                    <div class="lab-cage-row">
+                      <button
+                        type="button"
+                        class="lab-cage-row-main"
+                        data-action="toggle-cage-expand"
+                        data-cage-id="${escapeHtml(cage.cageId)}"
+                        aria-expanded="${isExpanded ? 'true' : 'false'}"
+                      >
+                        <span class="lab-cage-chevron">${iconHtml(isExpanded ? 'chevronDown' : 'chevronRight', 'w-4 h-4')}</span>
+                        <span class="lab-cage-id lab-mono">${escapeHtml(cage.cageId)}</span>
+                        <span class="lab-cage-row-info">
+                          <span class="lab-text-strong lab-cage-label">${escapeHtml(cleanLabel || cage.group || '常规笼位')}</span>
+                          <span class="lab-text-xs lab-text-muted lab-cage-meta">${escapeHtml(cage.location || '未填位置')} · ${escapeHtml(cage.group || '默认')} · ${aliveCount}/${cageAnimals.length} 只${cage.checkPurpose ? ` · ${escapeHtml(cage.checkPurpose)}` : ''}</span>
+                        </span>
+                        <span class="lab-cage-row-status">
+                          ${
+                            showAlertBadge
+                              ? `<span class="lab-badge ${badgeClass}">${escapeHtml(checkStatus.label)}</span>`
+                              : `<span class="lab-text-xs lab-text-muted lab-mono">下次 ${escapeHtml(cage.nextCheckAt)}</span>`
+                          }
+                        </span>
+                      </button>
+
+                      <div class="lab-cage-row-actions">
+                        <button
+                          type="button"
+                          class="lab-btn ${showAlertBadge ? 'lab-btn--primary' : 'lab-btn--secondary'} lab-btn--sm"
+                          data-action="open-complete-check-modal"
+                          data-cohort-id="${escapeHtml(cohort.cohortId)}"
+                          data-cage-id="${escapeHtml(cage.cageId)}"
+                        >
+                          ${iconHtml('check', 'w-3 h-3')} 检查
+                        </button>
+                        <button
+                          type="button"
+                          class="lab-btn lab-btn--ghost lab-btn--sm"
+                          data-action="open-batch-weight-modal"
+                          data-cohort-id="${escapeHtml(cohort.cohortId)}"
+                          data-cage-id="${escapeHtml(cage.cageId)}"
+                        >称重</button>
                         <button
                           type="button"
                           class="lab-btn lab-btn--ghost lab-btn--sm"
@@ -119,108 +238,10 @@ export function renderAnimalsTab(state) {
                           data-parent-id="${escapeHtml(cohort.cohortId)}"
                           data-entity-id="${escapeHtml(cage.cageId)}"
                           data-label="笼位「${escapeHtml(cage.cageId)}」"
-                        >删除笼位</button>
+                        >删除</button>
                       </div>
                     </div>
-
-                    <div class="lab-check-banner ${statusBannerClass}">
-                      <div class="lab-check-banner-main">
-                        <div class="lab-row-inline">
-                          <span class="lab-badge ${badgeClass}">${escapeHtml(checkStatus.label)}</span>
-                          <span class="lab-mono lab-text-sm">下次检查：<strong>${escapeHtml(cage.nextCheckAt)}</strong></span>
-                          <span class="lab-text-xs lab-text-muted">（每 ${cage.checkIntervalDays} 天一次）</span>
-                        </div>
-                        <div class="lab-text-sm" style="margin-top: 4px;">检查目的：${escapeHtml(cage.checkPurpose)}</div>
-                        <div class="lab-text-xs lab-text-muted" style="margin-top: 4px;">
-                          上次检查：${cage.lastCheckedAt ? escapeHtml(cage.lastCheckedAt) : '暂无记录'}
-                          ${cage.checkHistory?.[0]?.note ? ` · ${escapeHtml(cage.checkHistory[0].note)}` : ''}
-                        </div>
-                      </div>
-
-                      <div class="lab-check-banner-actions">
-                        <button
-                          type="button"
-                          class="lab-btn lab-btn--primary lab-btn--glove"
-                          data-action="open-complete-check-modal"
-                          data-cohort-id="${escapeHtml(cohort.cohortId)}"
-                          data-cage-id="${escapeHtml(cage.cageId)}"
-                        >
-                          ${iconHtml('check', 'w-4 h-4')} 完成本次检查
-                        </button>
-                        <div class="lab-btn-row-tight">
-                          <button
-                            type="button"
-                            class="lab-btn lab-btn--secondary lab-btn--sm"
-                            data-action="open-edit-cage-check-modal"
-                            data-cohort-id="${escapeHtml(cohort.cohortId)}"
-                            data-cage-id="${escapeHtml(cage.cageId)}"
-                          >
-                            调整计划
-                          </button>
-                          <button
-                            type="button"
-                            class="lab-btn lab-btn--ghost lab-btn--sm"
-                            data-action="open-batch-weight-modal"
-                            data-cohort-id="${escapeHtml(cohort.cohortId)}"
-                            data-cage-id="${escapeHtml(cage.cageId)}"
-                          >
-                            称重
-                          </button>
-                          <button
-                            type="button"
-                            class="lab-btn lab-btn--ghost lab-btn--sm"
-                            data-action="open-cage-history-modal"
-                            data-cohort-id="${escapeHtml(cohort.cohortId)}"
-                            data-cage-id="${escapeHtml(cage.cageId)}"
-                          >
-                            巡检记录 (${(cage.checkHistory || []).length})
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div class="lab-cage-animals-head">
-                      <span class="lab-label-sm">笼内小鼠</span>
-                      <button
-                        type="button"
-                        class="lab-btn lab-btn--ghost lab-btn--sm"
-                        data-action="open-add-animal-modal"
-                        data-cohort-id="${escapeHtml(cohort.cohortId)}"
-                        data-cage-id="${escapeHtml(cage.cageId)}"
-                      >
-                        ${iconHtml('plus', 'w-3 h-3')} 新增小鼠
-                      </button>
-                    </div>
-
-                    <div class="lab-mouse-grid">
-                      ${cageAnimals
-                        .map(
-                          (animal) => `
-                            <button
-                              type="button"
-                              class="lab-mouse-chip ${animal.status !== 'alive' ? 'is-inactive' : ''}"
-                              data-action="open-animal-detail"
-                              data-cohort-id="${escapeHtml(cohort.cohortId)}"
-                              data-animal-id="${escapeHtml(animal.animalId)}"
-                            >
-                              <div class="lab-row-between">
-                                <span class="lab-mono lab-text-strong">${escapeHtml(animal.animalId)}</span>
-                                <span class="lab-badge ${genotypeBadgeClass(animal.genotype)}">${escapeHtml(animal.genotype || '待鉴定')}</span>
-                              </div>
-                              <div class="lab-row-between lab-text-xs lab-text-muted" style="margin-top: 4px;">
-                                <span>耳标 ${escapeHtml(animal.earTag)} · ${escapeHtml(animal.sex)}</span>
-                                <span>${escapeHtml(animal.group)}</span>
-                              </div>
-                              ${
-                                animal.status !== 'alive'
-                                  ? `<div class="lab-text-xs lab-text-amber" style="margin-top: 4px;">状态：${animal.status === 'harvested' ? '已取材入库' : escapeHtml(animal.status)}</div>`
-                                  : ''
-                              }
-                            </button>
-                          `
-                        )
-                        .join('')}
-                    </div>
+                    ${expandedDrawerHtml}
                   </article>
                 `;
               })
@@ -228,15 +249,13 @@ export function renderAnimalsTab(state) {
           : `<div class="lab-empty-inline">该筛选条件下暂无笼位</div>`;
 
       return `
-        <section class="lab-card">
-          <div class="lab-card-subhead lab-wrap">
-            <div>
-              <div class="lab-row-inline lab-wrap">
-                <h2 class="lab-title-md">${escapeHtml(cohort.name)}</h2>
-                <span class="lab-badge lab-badge--neutral">${escapeHtml(cohort.strain)}</span>
-              </div>
-              <p class="lab-help-text">造模方式：${escapeHtml(cohort.modelingMethod)} · 起始日期 ${escapeHtml(cohort.startDate)}</p>
-              ${cohort.notes ? `<p class="lab-text-xs lab-text-muted" style="margin-top: 4px;">${escapeHtml(cohort.notes)}</p>` : ''}
+        <section class="lab-cohort-section">
+          <div class="lab-cohort-header lab-wrap">
+            <div class="lab-row-inline lab-wrap" style="gap: 8px;">
+              <h2 class="lab-cohort-title">${escapeHtml(cohort.name)}</h2>
+              <span class="lab-badge lab-badge--neutral">${escapeHtml(cohort.strain)}</span>
+              <span class="lab-text-xs lab-text-muted lab-mono">${escapeHtml(cohort.modelingMethod)} · ${escapeHtml(cohort.startDate)}</span>
+              ${cohort.notes ? `<span class="lab-text-xs lab-text-muted">· ${escapeHtml(cohort.notes)}</span>` : ''}
             </div>
             <div class="lab-btn-row-tight lab-wrap">
               <button
@@ -245,7 +264,7 @@ export function renderAnimalsTab(state) {
                 data-action="open-add-cage-modal"
                 data-cohort-id="${escapeHtml(cohort.cohortId)}"
               >
-                ${iconHtml('plus', 'w-4 h-4')} 新增笼位
+                ${iconHtml('plus', 'w-3 h-3')} 新增笼位
               </button>
               <button
                 type="button"
@@ -268,7 +287,7 @@ export function renderAnimalsTab(state) {
             </div>
           </div>
 
-          <div class="lab-stack-md">${cagesHtml}</div>
+          <div class="lab-cohort-list">${cagesHtml}</div>
         </section>
       `;
     })
@@ -277,7 +296,7 @@ export function renderAnimalsTab(state) {
   const isMobile = Boolean(state.isMobileViewport);
   const rawSubTab = state.animalsSubTab || (isMobile ? 'hub' : 'cohorts');
   if (isMobile && !['cohorts', 'breeding', 'weights'].includes(rawSubTab)) {
-    return renderModuleHub({
+    return `<div class="lab-page-pad">${renderModuleHub({
       actionName: 'set-animals-subtab',
       items: [
         {
@@ -297,7 +316,7 @@ export function renderAnimalsTab(state) {
           label: '体重曲线'
         }
       ]
-    });
+    })}</div>`;
   }
 
   const activeSubTab = ['cohorts', 'breeding', 'weights'].includes(rawSubTab) ? rawSubTab : 'cohorts';
@@ -342,46 +361,46 @@ export function renderAnimalsTab(state) {
     `;
 
   if (activeSubTab === 'breeding') {
-    return `<div class="lab-stack-lg">${navHeaderHtml}${renderBreedingWorkbench(state)}</div>`;
+    return `<div class="lab-tab-frame">${navHeaderHtml}<div class="lab-page-pad">${renderBreedingWorkbench(state)}</div></div>`;
   }
   if (activeSubTab === 'weights') {
-    return `<div class="lab-stack-lg">${navHeaderHtml}${renderWeightTracker(state)}</div>`;
+    return `<div class="lab-tab-frame">${navHeaderHtml}<div class="lab-page-pad">${renderWeightTracker(state)}</div></div>`;
   }
 
   return `
-    <div class="lab-stack-lg">
+    <div class="lab-tab-frame">
       ${navHeaderHtml}
-      <section class="lab-stat-bar" aria-label="动物笼位汇总">
-        <span class="lab-stat-item"><span class="lab-text-muted">笼位</span> <strong class="lab-mono">${totalCages}</strong></span>
-        <span class="lab-stat-sep" aria-hidden="true">·</span>
-        <span class="lab-stat-item"><span class="lab-text-muted">在笼存活</span> <strong class="lab-mono">${totalAliveMice}</strong> <span class="lab-text-muted">只</span></span>
-        <span class="lab-stat-sep" aria-hidden="true">·</span>
-        <span class="lab-stat-item">
-          ${dueNowCages > 0 ? `<span class="lab-badge lab-badge--amber lab-mono">今日 / 逾期需查 ${dueNowCages} 笼</span>` : `<span class="lab-text-muted">今日 / 逾期需查</span> <strong class="lab-mono">0</strong>`}
-        </span>
-        <span class="lab-stat-sep" aria-hidden="true">·</span>
-        <span class="lab-stat-item"><span class="lab-text-muted">明天待查</span> <strong class="lab-mono">${upcomingCages}</strong> <span class="lab-text-muted">笼</span></span>
-      </section>
-
-      <section class="lab-toolbar">
-        <div class="lab-pill-group">
-          <button
-            type="button"
-            class="lab-pill ${state.animalFilter === 'all' ? 'is-active' : ''}"
-            data-action="set-animal-filter"
-            data-filter="all"
-          >
-            全部笼位 (${totalCages})
-          </button>
-          <button
-            type="button"
-            class="lab-pill ${state.animalFilter === 'due' ? 'is-active' : ''}"
-            data-action="set-animal-filter"
-            data-filter="due"
-          >
-            只看近期/需检查 (${dueNowCages + upcomingCages})
-          </button>
-          <select class="lab-select" data-action="set-cohort-filter" aria-label="按批次筛选">
+      <section class="lab-summary-bar" aria-label="动物笼位汇总与筛选">
+        <div class="lab-summary-bar-left lab-wrap">
+          <div class="lab-stat-inline">
+            <span class="lab-stat-item"><span class="lab-text-muted">笼位</span> <strong class="lab-mono">${totalCages}</strong></span>
+            <span class="lab-stat-sep" aria-hidden="true">·</span>
+            <span class="lab-stat-item"><span class="lab-text-muted">在笼</span> <strong class="lab-mono">${totalAliveMice}</strong> <span class="lab-text-muted">只</span></span>
+            <span class="lab-stat-sep" aria-hidden="true">·</span>
+            <span class="lab-stat-item">
+              ${dueNowCages > 0 ? `<span class="lab-badge lab-badge--amber lab-mono">待查 ${dueNowCages} 笼</span>` : `<span class="lab-text-muted">待查</span> <strong class="lab-mono">0</strong>`}
+            </span>
+            ${upcomingCages > 0 ? `<span class="lab-stat-sep" aria-hidden="true">·</span><span class="lab-stat-item"><span class="lab-text-muted">明天</span> <strong class="lab-mono">${upcomingCages}</strong></span>` : ''}
+          </div>
+          <div class="lab-pill-group lab-pill-group--segmented">
+            <button
+              type="button"
+              class="lab-pill ${state.animalFilter === 'all' ? 'is-active' : ''}"
+              data-action="set-animal-filter"
+              data-filter="all"
+            >
+              全部笼位 (${totalCages})
+            </button>
+            <button
+              type="button"
+              class="lab-pill ${state.animalFilter === 'due' ? 'is-active' : ''}"
+              data-action="set-animal-filter"
+              data-filter="due"
+            >
+              近期/需查 (${dueNowCages + upcomingCages})
+            </button>
+          </div>
+          <select class="lab-select lab-select--compact" data-action="set-cohort-filter" aria-label="按批次筛选">
             <option value="all" ${state.selectedCohortFilter === 'all' ? 'selected' : ''}>所有动物批次</option>
             ${state.cohorts
               .map(
@@ -392,17 +411,19 @@ export function renderAnimalsTab(state) {
           </select>
         </div>
 
-        <div class="lab-btn-row">
-          <button type="button" class="lab-btn lab-btn--secondary lab-btn--glove" data-action="open-new-cohort-modal">
-            ${iconHtml('plus', 'w-4 h-4')} 新建批次/笼位
+        <div class="lab-btn-row-tight lab-wrap">
+          <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="open-new-cohort-modal">
+            ${iconHtml('plus', 'w-3 h-3')} 新建批次/笼位
           </button>
-          <button type="button" class="lab-btn lab-btn--primary lab-btn--glove" data-action="open-harvest-modal">
+          <button type="button" class="lab-btn lab-btn--primary lab-btn--sm" data-action="open-harvest-modal">
             一键终点取材入库
           </button>
         </div>
       </section>
 
-      ${cohortsHtml || '<div class="lab-card"><div class="lab-empty-inline">暂无动物批次</div></div>'}
+      <div class="lab-page-pad lab-stack-lg">
+        ${cohortsHtml || '<div class="lab-empty-inline">暂无动物批次</div>'}
+      </div>
     </div>
   `;
 }

@@ -140,53 +140,43 @@ function renderLoadingSkeletonShell() {
     <div class="lab-shell" aria-busy="true" aria-label="正在加载工作台">
       <aside class="lab-rail" aria-hidden="true">
         <div class="lab-rail-top">
-          <div class="lab-skel" style="width: 34px; height: 34px; border-radius: 8px;"></div>
+          <div class="lab-skel" style="width: 24px; height: 24px; border-radius: 6px;"></div>
+          <div class="lab-skel lab-rail-label" style="width: 96px; height: 14px;"></div>
         </div>
         <div class="lab-rail-nav">
-          ${[0, 1, 2, 3, 4].map(() => `<div class="lab-skel" style="width: 44px; height: 42px; border-radius: 8px;"></div>`).join('')}
+          ${[0, 1, 2, 3, 4].map(() => `<div class="lab-skel" style="width: 100%; height: 34px; border-radius: 6px;"></div>`).join('')}
         </div>
         <div class="lab-rail-bottom">
-          <div class="lab-skel" style="width: 32px; height: 32px; border-radius: 8px;"></div>
-          <div class="lab-skel" style="width: 32px; height: 32px; border-radius: 8px;"></div>
+          <div class="lab-skel" style="width: 100%; height: 34px; border-radius: 6px;"></div>
+          <div class="lab-skel" style="width: 100%; height: 34px; border-radius: 6px;"></div>
         </div>
       </aside>
       <div class="lab-workspace">
         <header class="lab-header">
           <div class="lab-header-inner">
-            <div class="lab-stack-xs" style="gap: 8px;">
-              <div class="lab-skel" style="width: 72px; height: 22px;"></div>
-              <div class="lab-skel" style="width: 210px; height: 12px;"></div>
-            </div>
+            <div class="lab-skel" style="width: 84px; height: 20px;"></div>
             <div class="lab-row-inline" style="gap: 8px;">
-              <div class="lab-skel" style="width: 90px; height: 28px; border-radius: 9999px;"></div>
-              <div class="lab-skel" style="width: 68px; height: 24px; border-radius: 9999px;"></div>
-              <div class="lab-skel" style="width: 32px; height: 32px; border-radius: 8px;"></div>
+              <div class="lab-skel" style="width: 160px; height: 28px; border-radius: 6px;"></div>
+              <div class="lab-skel" style="width: 64px; height: 24px; border-radius: 6px;"></div>
             </div>
           </div>
         </header>
         <main class="lab-main">
-          <div class="lab-stack-lg">
-            <section class="lab-card lab-stack-sm">
-              <div class="lab-skel" style="width: 140px; height: 12px;"></div>
-              <div class="lab-skel" style="width: 260px; height: 24px;"></div>
-              <div class="lab-skel" style="width: 62%; height: 14px;"></div>
-            </section>
-            <div class="lab-grid-2">
-              <section class="lab-card lab-stack-sm">
-                <div class="lab-skel" style="width: 150px; height: 18px;"></div>
-                <div class="lab-skel" style="width: 100%; height: 52px;"></div>
-                <div class="lab-skel" style="width: 100%; height: 52px;"></div>
-              </section>
-              <section class="lab-card lab-stack-sm">
-                <div class="lab-skel" style="width: 130px; height: 18px;"></div>
-                <div class="lab-skel" style="width: 100%; height: 52px;"></div>
-                <div class="lab-skel" style="width: 100%; height: 52px;"></div>
-              </section>
+          <div class="lab-today-split">
+            <div class="lab-today-main">
+              <div class="lab-page-pad lab-stack-md">
+                <div class="lab-skel" style="width: 100%; height: 48px; border-radius: 8px;"></div>
+                <div class="lab-skel" style="width: 100%; height: 420px; border-radius: 8px;"></div>
+              </div>
             </div>
-            <section class="lab-card lab-stack-sm">
-              <div class="lab-skel" style="width: 180px; height: 20px;"></div>
-              <div class="lab-skel" style="width: 100%; height: 220px; border-radius: 8px;"></div>
-            </section>
+            <aside class="lab-today-rail">
+              <div class="lab-stack-md">
+                <div class="lab-skel" style="width: 140px; height: 16px;"></div>
+                <div class="lab-skel" style="width: 100%; height: 84px; border-radius: 6px;"></div>
+                <div class="lab-skel" style="width: 100%; height: 84px; border-radius: 6px;"></div>
+                <div class="lab-skel" style="width: 100%; height: 84px; border-radius: 6px;"></div>
+              </div>
+            </aside>
           </div>
         </main>
       </div>
@@ -224,13 +214,13 @@ function getDrivePillState(ds = {}) {
 
 function renderAppShellInner(state) {
   const themeMeta = getThemeMeta(state.theme);
-  const theme = themeMeta.id;
   if (!state.ready) {
     return renderLoadingSkeletonShell();
   }
 
   const dueCount = countDueCages(state);
   const { dotClass: driveDotClass, text: driveBadgeText } = getDrivePillState(state.driveStatus);
+  const collapsed = Boolean(state.sidebarCollapsed);
 
   const currentTabMeta = TABS.find((t) => t.id === state.activeTab) || TABS[0];
   const tabHtml =
@@ -254,10 +244,23 @@ function renderAppShellInner(state) {
           : '临时会话';
 
   return `
-      <div class="lab-shell">
+      <div class="lab-shell ${collapsed ? 'is-sidebar-collapsed' : ''}" data-theme-active="${escapeHtml(themeMeta.id)}">
         <aside class="lab-rail" aria-label="主导航">
           <div class="lab-rail-top">
-            <span class="lab-brand-mark" title="湿实验科学助手">${iconHtml('flask', 'w-5 h-5')}</span>
+            <div class="lab-rail-brand" title="Lab Assistant · 湿实验科学助手">
+              <span class="lab-brand-mark">${iconHtml('flask', 'w-4 h-4')}</span>
+              <span class="lab-rail-brand-text lab-rail-label">Lab Assistant</span>
+            </div>
+            <button
+              type="button"
+              class="lab-rail-collapse-btn"
+              data-action="toggle-sidebar"
+              aria-label="${collapsed ? '展开侧栏' : '折叠侧栏'}"
+              aria-expanded="${collapsed ? 'false' : 'true'}"
+              title="${collapsed ? '展开侧栏' : '折叠侧栏'}"
+            >
+              ${iconHtml('panelLeft', 'w-4 h-4')}
+            </button>
           </div>
 
           <nav class="lab-rail-nav" aria-label="功能切换">
@@ -270,8 +273,8 @@ function renderAppShellInner(state) {
                   data-tab="${t.id}"
                   title="${t.label}"
                 >
-                  ${iconHtml(t.icon, 'w-5 h-5')}
-                  <span>${t.label}</span>
+                  ${iconHtml(t.icon, 'w-4 h-4')}
+                  <span class="lab-rail-label">${t.label}</span>
                   ${t.id === 'animals' && dueCount > 0 ? `<span class="lab-rail-dot">${dueCount}</span>` : ''}
                 </button>
               `
@@ -281,12 +284,23 @@ function renderAppShellInner(state) {
           <div class="lab-rail-bottom">
             <button
               type="button"
-              class="lab-icon-btn"
+              class="lab-sync-pill lab-rail-sync"
+              data-action="open-settings-modal"
+              data-section="sync"
+              title="Google Drive 同步与存储设置"
+            >
+              <span class="lab-sync-dot ${driveDotClass}" data-drive-pill-dot="true"></span>
+              <span class="lab-rail-label lab-rail-sync-text" data-drive-pill-text="true">Drive ${escapeHtml(driveBadgeText)}</span>
+            </button>
+            <button
+              type="button"
+              class="lab-rail-btn lab-rail-settings"
               data-action="open-settings-modal"
               title="设置"
               aria-label="打开设置"
             >
               ${iconHtml('settings', 'w-4 h-4')}
+              <span class="lab-rail-label">设置</span>
             </button>
           </div>
         </aside>
@@ -295,10 +309,8 @@ function renderAppShellInner(state) {
           <header class="lab-header">
             <div class="lab-header-inner">
               <div class="lab-brand">
-                <span class="lab-brand-mark lab-brand-mark--mobile">${iconHtml('flask', 'w-5 h-5')}</span>
-                <div>
-                  <h1 class="lab-brand-title">${escapeHtml(currentTabMeta.label)}</h1>
-                </div>
+                <span class="lab-brand-mark lab-brand-mark--mobile">${iconHtml('flask', 'w-4 h-4')}</span>
+                <h1 class="lab-brand-title">${escapeHtml(currentTabMeta.label)}</h1>
               </div>
 
               <div class="lab-header-actions">
@@ -309,7 +321,7 @@ function renderAppShellInner(state) {
                   title="全局检索"
                 >
                   ${iconHtml('search', 'w-3 h-3')}
-                  <span>搜索…</span>
+                  <span>搜索样本、笼位、记录…</span>
                 </button>
                 <button
                   type="button"
@@ -322,15 +334,15 @@ function renderAppShellInner(state) {
                 </button>
                 <button
                   type="button"
-                  class="lab-sync-pill"
+                  class="lab-sync-pill lab-sync-pill--mobile"
                   data-action="open-settings-modal"
                   data-section="sync"
                   title="Google Drive 同步与存储设置"
+                  aria-label="Drive ${escapeHtml(driveBadgeText)}"
                 >
                   <span class="lab-sync-dot ${driveDotClass}" data-drive-pill-dot="true"></span>
-                  <span data-drive-pill-text="true">Drive ${escapeHtml(driveBadgeText)}</span>
                 </button>
-                <span class="lab-badge ${state.backendInfo.persistent ? 'lab-badge--neutral' : 'lab-badge--amber'}">
+                <span class="lab-badge lab-header-storage ${state.backendInfo.persistent ? 'lab-badge--neutral' : 'lab-badge--amber'}">
                   ${escapeHtml(storageShortLabel)}
                 </span>
                 <button
@@ -567,14 +579,12 @@ export function mountLabApp(rootEl) {
 
   const renderDrivePill = () => {
     const { dotClass, text } = getDrivePillState(store.state.driveStatus);
-    const dotEl = rootEl.querySelector('[data-drive-pill-dot="true"]');
-    const textEl = rootEl.querySelector('[data-drive-pill-text="true"]');
-    if (dotEl) {
+    rootEl.querySelectorAll('[data-drive-pill-dot="true"]').forEach((dotEl) => {
       dotEl.className = dotClass ? `lab-sync-dot ${dotClass}` : 'lab-sync-dot';
-    }
-    if (textEl) {
+    });
+    rootEl.querySelectorAll('[data-drive-pill-text="true"]').forEach((textEl) => {
       textEl.textContent = `Drive ${text}`;
-    }
+    });
     if (store.state.modal?.type === 'settings' && !isEditingFieldInModal()) {
       renderModal();
     }

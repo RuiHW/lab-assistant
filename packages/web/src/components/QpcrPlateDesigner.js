@@ -99,7 +99,7 @@ export function renderQpcrPlateDesigner(state, plate, { allAnimals = [], allCryo
   const emptyCount = Math.max(0, totalCap - occupiedCount);
 
   return `
-    <section class="lab-card lab-stack-sm">
+    <section class="lab-q3-canvas-wrap">
       <div class="lab-q3-layout" data-q3-assay-id="${escapeHtml(plate.assayId)}">
         <!-- Left Sidebar: Targets & Samples -->
         <aside class="lab-q3-sidebar">

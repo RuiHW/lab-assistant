@@ -42,6 +42,7 @@ import { biobankMethods } from './store-biobank.js';
 import { notebookMethods } from './store-notebook.js';
 
 const LS_THEME_KEY = 'lab_assistant_theme_v1';
+const LS_SIDEBAR_KEY = 'lab_assistant_sidebar_collapsed';
 
 function safeReadTheme() {
   try {
@@ -49,6 +50,14 @@ function safeReadTheme() {
     return normalizeThemeId(val);
   } catch (_err) {
     return normalizeThemeId('');
+  }
+}
+
+function safeReadSidebarCollapsed() {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(LS_SIDEBAR_KEY) === '1';
+  } catch (_err) {
+    return false;
   }
 }
 
@@ -137,6 +146,8 @@ export class LabStore {
       mcpConfigSnippet: '',
       theme: safeReadTheme(), // 7-theme ID, default 'tongji-light'
       isMobileViewport: initialMobile,
+      sidebarCollapsed: safeReadSidebarCollapsed(),
+      expandedCageIds: {},
       shortcuts: loadShortcuts(),
       activeTab: 'today', // 'today' | 'animals' | 'molecular' | 'biobank' | 'notebook'
       animalsSubTab: initialMobile ? 'hub' : 'cohorts', // 'hub' | 'cohorts' | 'breeding' | 'weights'
@@ -522,6 +533,18 @@ export class LabStore {
 
   toggleTheme() {
     this.setTheme(getToggledThemeId(this.state.theme));
+  }
+
+  toggleSidebar() {
+    const next = !this.state.sidebarCollapsed;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(LS_SIDEBAR_KEY, next ? '1' : '0');
+      }
+    } catch (_err) {
+      // Ignore storage quota errors
+    }
+    this.setState({ sidebarCollapsed: next });
   }
 
   setGelCategory(category) {

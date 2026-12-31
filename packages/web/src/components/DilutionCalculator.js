@@ -281,7 +281,7 @@ function renderSingleOutputHtml(res, draft) {
               ${res.warnings?.length ? `<div class="lab-text-xs lab-text-amber">${escapeHtml(res.warnings.join('；'))}</div>` : ''}
               ${res.exactPlan ? `<div class="lab-dilution-plan-item">${escapeHtml(res.exactPlan.summary)}</div>` : ''}
               ${res.enlargedPlan ? `<div class="lab-dilution-plan-item">${escapeHtml(res.enlargedPlan.summary)}</div>` : ''}
-              ${hasTwoStep && recommended === 'two_step' ? `<button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" style="margin-top: 4px;" data-action="dilution-set-plan-view" data-plan-view="two_step">查看两步中间稀释方案 →</button>` : ''}
+              ${hasTwoStep && recommended === 'two_step' ? `<button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" style="margin-top: 4px;" data-action="dilution-set-plan-view" data-plan-view="two_step">查看两步中间稀释方案</button>` : ''}
             </div>`
           : res.dilutionFactor === 1
             ? `<div class="lab-text-xs lab-text-sage" style="margin-top: 8px;">${escapeHtml(res.suggestionText)}</div>`
@@ -570,8 +570,8 @@ export function renderDilutionCalculator(state) {
 
   return `
     <div class="lab-stack-md">
-      <section class="lab-card lab-stack-md">
-        <div class="lab-card-subhead lab-wrap">
+      <section class="lab-dilution-shell">
+        <div class="lab-dilution-header lab-wrap">
           <h2 class="lab-title-md">稀释计算器</h2>
           <div class="lab-pill-group lab-pill-group--segmented">
             <button type="button" class="lab-pill ${draft.inputMode === 'single' ? 'is-active' : ''}" data-action="dilution-set-input-mode" data-mode="single">
@@ -586,60 +586,73 @@ export function renderDilutionCalculator(state) {
         ${
           draft.inputMode === 'single'
             ? `
-              ${renderPipettePresetBarHtml(draft)}
+              <div class="lab-dilution-split">
+                <div class="lab-dilution-form-pane lab-stack-md">
+                  ${renderPipettePresetBarHtml(draft)}
 
-              <div class="lab-dilution-simple-grid">
-                <label class="lab-field">
-                  <span class="lab-label-sm">初始浓度 (C₁) *</span>
-                  <div class="lab-dilution-unit-pair">
-                    <input
-                      type="number"
-                      step="any"
-                      min="0"
-                      class="lab-input lab-mono"
-                      value="${escapeHtml(String(draft.singleItem?.stockConc ?? ''))}"
-                      data-action="dilution-single-input"
-                      data-field="stockConc"
-                      placeholder="例如：330"
-                    />
-                    <select class="lab-select lab-select--compact" data-action="dilution-single-unit" aria-label="初始浓度单位">
-                      ${DILUTION_UNITS.map(
-                        (u) => `<option value="${escapeHtml(u)}" ${(draft.singleItem?.stockUnit || 'ng/µL') === u ? 'selected' : ''}>${escapeHtml(u)}</option>`
-                      ).join('')}
-                    </select>
+                  <div class="lab-stack-sm">
+                    <label class="lab-field">
+                      <span class="lab-label-sm">初始浓度 (C₁) *</span>
+                      <div class="lab-dilution-unit-pair">
+                        <input
+                          type="number"
+                          step="any"
+                          min="0"
+                          class="lab-input lab-mono"
+                          value="${escapeHtml(String(draft.singleItem?.stockConc ?? ''))}"
+                          data-action="dilution-single-input"
+                          data-field="stockConc"
+                          placeholder="例如：330"
+                        />
+                        <select class="lab-select lab-select--compact" data-action="dilution-single-unit" aria-label="初始浓度单位">
+                          ${DILUTION_UNITS.map(
+                            (u) => `<option value="${escapeHtml(u)}" ${(draft.singleItem?.stockUnit || 'ng/µL') === u ? 'selected' : ''}>${escapeHtml(u)}</option>`
+                          ).join('')}
+                        </select>
+                      </div>
+                    </label>
+
+                    <label class="lab-field">
+                      <span class="lab-label-sm">目标终浓度 (C₂) *</span>
+                      <div class="lab-dilution-unit-pair">
+                        <input
+                          type="number"
+                          step="any"
+                          min="0.0001"
+                          class="lab-input lab-mono"
+                          value="${escapeHtml(String(draft.targetConc ?? 50))}"
+                          data-action="dilution-param-input"
+                          data-field="targetConc"
+                          placeholder="例如：100"
+                        />
+                        <select class="lab-select lab-select--compact" data-action="dilution-param-select" data-field="targetUnit" aria-label="目标浓度单位">
+                          ${DILUTION_UNITS.map(
+                            (u) => `<option value="${escapeHtml(u)}" ${draft.targetUnit === u ? 'selected' : ''}>${escapeHtml(u)}</option>`
+                          ).join('')}
+                        </select>
+                      </div>
+                    </label>
+
+                    ${renderVolumeModeFieldHtml(draft)}
                   </div>
-                </label>
 
-                <label class="lab-field">
-                  <span class="lab-label-sm">目标终浓度 (C₂) *</span>
-                  <div class="lab-dilution-unit-pair">
-                    <input
-                      type="number"
-                      step="any"
-                      min="0.0001"
-                      class="lab-input lab-mono"
-                      value="${escapeHtml(String(draft.targetConc ?? 50))}"
-                      data-action="dilution-param-input"
-                      data-field="targetConc"
-                      placeholder="例如：100"
-                    />
-                    <select class="lab-select lab-select--compact" data-action="dilution-param-select" data-field="targetUnit" aria-label="目标浓度单位">
-                      ${DILUTION_UNITS.map(
-                        (u) => `<option value="${escapeHtml(u)}" ${draft.targetUnit === u ? 'selected' : ''}>${escapeHtml(u)}</option>`
-                      ).join('')}
-                    </select>
+                  ${renderAdvancedSettingsHtml(draft, mwDa, activePreset, crossFamily)}
+                </div>
+
+                <div class="lab-dilution-readout-pane">
+                  <div data-dilution-single-output="true">
+                    ${renderSingleOutputHtml(singleResult, draft)}
                   </div>
-                </label>
 
-                ${renderVolumeModeFieldHtml(draft)}
-              </div>
-
-              <div data-dilution-single-output="true">
-                ${renderSingleOutputHtml(singleResult, draft)}
+                  <div class="lab-dilution-actions">
+                    <button type="button" class="lab-btn lab-btn--primary lab-btn--sm" data-action="dilution-save-record">保存记录</button>
+                    <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="dilution-export-csv">导出 CSV</button>
+                  </div>
+                </div>
               </div>
             `
             : `
-              <div class="lab-stack-sm">
+              <div class="lab-dilution-batch-pane lab-stack-sm">
                 ${renderPipettePresetBarHtml(draft)}
 
                 <div class="lab-dilution-simple-grid">
@@ -758,14 +771,21 @@ export function renderDilutionCalculator(state) {
             `
         }
 
-        ${renderAdvancedSettingsHtml(draft, mwDa, activePreset, crossFamily)}
-
-        <div class="lab-row-between lab-wrap" style="justify-content: flex-end;">
-          <div class="lab-btn-row-tight lab-wrap">
-            <button type="button" class="lab-btn lab-btn--primary lab-btn--sm" data-action="dilution-save-record">保存记录</button>
-            <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="dilution-export-csv">导出 CSV</button>
-          </div>
-        </div>
+        ${
+          draft.inputMode === 'batch'
+            ? `
+              <div class="lab-dilution-batch-footer lab-stack-sm">
+                ${renderAdvancedSettingsHtml(draft, mwDa, activePreset, crossFamily)}
+                <div class="lab-row-between lab-wrap" style="justify-content: flex-end;">
+                  <div class="lab-btn-row-tight lab-wrap">
+                    <button type="button" class="lab-btn lab-btn--primary lab-btn--sm" data-action="dilution-save-record">保存记录</button>
+                    <button type="button" class="lab-btn lab-btn--secondary lab-btn--sm" data-action="dilution-export-csv">导出 CSV</button>
+                  </div>
+                </div>
+              </div>
+            `
+            : ''
+        }
       </section>
 
       <details class="lab-dilution-advanced" ${draft.historyOpen ? 'open' : ''}>

@@ -4,18 +4,18 @@ export const THEME_CATALOG = [
   {
     id: 'tongji-light',
     name: '同济蓝白',
-    subtitle: '纯白卡片 · 浅冰蓝底 · 经典同济蓝',
+    subtitle: '实验室白瓷 · 中性冷灰侧栏 · 克制同济钴蓝',
     scheme: 'light',
-    metaColor: '#1E5A94',
-    swatches: ['#F4F7FB', '#FFFFFF', '#1E5A94', '#1A4B7A']
+    metaColor: '#164E87',
+    swatches: ['#FFFFFF', '#F6F7F9', '#164E87', '#1A1A1A']
   },
   {
     id: 'tongji-dark',
     name: '午夜同济深蓝',
     subtitle: '深海蓝黑 · 暗室看荧光胶/WB 护眼',
     scheme: 'dark',
-    metaColor: '#0D1520',
-    swatches: ['#0D1520', '#152030', '#5A9AD6', '#2B67A1']
+    metaColor: '#0C1219',
+    swatches: ['#0C1219', '#101822', '#64A2DD', '#E8EEF5']
   },
   {
     id: 'light',
@@ -39,7 +39,7 @@ export const THEME_CATALOG = [
     subtitle: '纯白学术纸感 · 墨黑高对比强调',
     scheme: 'light',
     metaColor: '#18181B',
-    swatches: ['#F7F7F7', '#FFFFFF', '#18181B', '#52525B']
+    swatches: ['#FFFFFF', '#F5F5F6', '#18181B', '#52525B']
   },
   {
     id: 'academic-violet',

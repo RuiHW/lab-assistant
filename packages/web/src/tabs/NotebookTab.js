@@ -111,7 +111,7 @@ export function renderNotebookTab(state) {
   const activeProj = projects.find((p) => p.projectId === state.selectedProjectId) || projects[0] || null;
 
   return `
-    <div class="lab-stack-lg">
+    <div class="lab-page-pad lab-stack-lg">
       <section class="lab-toolbar lab-wrap">
         <div class="lab-row-inline lab-wrap">
           ${
